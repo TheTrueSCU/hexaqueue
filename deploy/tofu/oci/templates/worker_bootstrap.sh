@@ -8,14 +8,31 @@ echo "==> Bootstrapping Hexaqueue Worker node..."
 # Ensure non-interactive environment
 export DEBIAN_FRONTEND=noninteractive
 
-# Install uv if missing (uv provisions standalone Python and .venv without apt)
+# Install uv (SHA-256 verified) if missing (uv provisions standalone Python and .venv without apt)
 if ! command -v uv &>/dev/null; then
-  echo "==> Installing uv..."
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  cp /root/.local/bin/uv /usr/local/bin/uv
-  if [ -f /root/.local/bin/uvx ]; then
-    cp /root/.local/bin/uvx /usr/local/bin/uvx
-  fi
+  echo "==> Installing uv 0.13.12 (SHA-256 verified)..."
+  ARCH=$(uname -m)
+  case "$ARCH" in
+    x86_64)
+      UV_TARGET="uv-x86_64-unknown-linux-gnu"
+      UV_SHA256="0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
+      ;;
+    aarch64|arm64)
+      UV_TARGET="uv-aarch64-unknown-linux-gnu"
+      UV_SHA256="33566e9a9736a658745e843cae59e9d749c46b370ec1a96394a1bbae4cfc64bc"
+      ;;
+    *)
+      echo "Unsupported architecture: $ARCH" >&2
+      exit 1
+      ;;
+  esac
+  UV_TARBALL="/tmp/$UV_TARGET.tar.gz"
+  curl -fsSL "https://github.com/astral-sh/uv/releases/download/0.13.12/$UV_TARGET.tar.gz" -o "$UV_TARBALL"
+  echo "$UV_SHA256  $UV_TARBALL" | sha256sum -c -
+  tar -xzf "$UV_TARBALL" -C /tmp
+  install -m 0755 "/tmp/$UV_TARGET/uv" /usr/local/bin/uv
+  install -m 0755 "/tmp/$UV_TARGET/uvx" /usr/local/bin/uvx
+  rm -rf "$UV_TARBALL" "/tmp/$UV_TARGET"
 fi
 
 # Clone hexaqueue repository to /opt/hexaqueue
