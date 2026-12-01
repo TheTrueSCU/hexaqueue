@@ -7,6 +7,8 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from nicegui import ui
 
 from hexaqueue_core.domain.job import JobSpec
@@ -140,6 +142,41 @@ def resolve_run_display_status(run: RunStatusReport) -> str:
     return str(run.state)
 
 
+def resolve_group_display_status(group_jobs: Sequence[JobSpec]) -> str:
+    """Resolve user-facing badge status string for a hierarchical job group.
+
+    Applies operator precedence ``RUNNING > FAILED/PARTIALLY_FAILED > PENDING >
+    CANCELLED > COMPLETED`` across all jobs inside the group subtree.
+
+    Args:
+        group_jobs: Jobs belonging to the group (and its nested subgroups).
+
+    Returns:
+        Normalized display status string.
+
+    Notes/Architectural Intent:
+        Reuses ``resolve_job_display_status`` so group roll-up badges use the
+        exact WCAG 2.1 AA ``STATUS_BADGE_COLORS`` palette as run and job badges.
+    """
+    if not group_jobs:
+        return "PENDING"
+    statuses = {resolve_job_display_status(job) for job in group_jobs}
+    active_exec = {"RUNNING", "CLEANUP", "PROVISIONING"}
+    if statuses & active_exec:
+        return "RUNNING"
+    failure_states = {"FAILED", "PARTIALLY_FAILED", "TIMED_OUT", "BLOCKED"}
+    if "PARTIALLY_FAILED" in statuses:
+        return "PARTIALLY_FAILED"
+    if statuses & failure_states:
+        return "FAILED" if statuses <= failure_states else "PARTIALLY_FAILED"
+    queued_states = {"PENDING", "SUBMITTED", "HELD"}
+    if statuses & queued_states:
+        return "HELD" if statuses == {"HELD"} else "PENDING"
+    if "CANCELLED" in statuses:
+        return "CANCELLED"
+    return "COMPLETED"
+
+
 def render_live_status_widget(script_url: str | None, *, mode: str = "full") -> None:
     """Render an accessible heartbeat badge polling `/dashboard/health` and SSE.
 
@@ -193,6 +230,7 @@ __all__ = [
     "JOB_STATUS_FILTER_OPTIONS",
     "matches_status_filter",
     "render_live_status_widget",
+    "resolve_group_display_status",
     "resolve_job_display_status",
     "resolve_run_display_status",
     "RUN_STATUS_FILTER_OPTIONS",

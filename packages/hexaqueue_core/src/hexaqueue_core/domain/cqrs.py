@@ -10,7 +10,7 @@ Notes/Architectural Intent:
 """
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
 from hexastack_core.domain import Command, Query
@@ -34,6 +34,7 @@ _ALLOWED_JOB_KEYS: frozenset[str] = frozenset(
         "container",
         "created_at",
         "env",
+        "group_path",
         "id",
         "name",
         "notifications",
@@ -202,6 +203,49 @@ class CancelRunCommand(Command):
     user_id: str = Field(default="default", description="Requesting user identity")
 
 
+class CancelGroupCommand(Command):
+    """Command to cancel all non-terminal jobs within a run group prefix.
+
+    Args:
+        run_id: Pipeline run identifier.
+        group_path: Hierarchical group path segments identifying the target subtree.
+        user_id: Natural identity of requesting user.
+        elevate: Explicit administrative privilege elevation flag.
+
+    Notes/Architectural Intent:
+        Cancels intermediate group subtrees (such as a specific slice or stage
+        within a package run) without terminating unrelated sibling groups.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    group_path: tuple[str, ...] = Field(
+        min_length=1,
+        description="Hierarchical group path prefix segments to cancel",
+    )
+    run_id: str = Field(description="Pipeline run identifier containing the group")
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+    @model_validator(mode="after")
+    def _validate_group_target(self) -> Self:
+        """Validate run identifier and hierarchical group path segments."""
+        if not self.run_id.strip():
+            msg = "run_id cannot be empty"
+            raise ValueError(msg)
+        for seg in self.group_path:
+            stripped = seg.strip()
+            if not stripped or stripped in (".", "..") or "/" in seg or "\\" in seg:
+                msg = (
+                    f"Invalid group_path segment {seg!r}: segments must be non-empty "
+                    "and cannot contain path separators or traversal tokens"
+                )
+                raise ValueError(msg)
+        return self
+
+
 class HoldJobCommand(Command):
     """Command to place an administrative hold on a job.
 
@@ -243,12 +287,16 @@ class CancelJobCommand(Command):
 
     Args:
         job_id: Unique job identifier.
+        cascade: Also cancel transitive downstream DAG dependents.
         user_id: Natural identity of requesting user.
         elevate: Explicit administrative privilege elevation flag.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    cascade: bool = Field(
+        default=False, description="Also cancel transitive downstream DAG dependents"
+    )
     elevate: bool = Field(
         default=False, description="Explicit administrative elevation flag"
     )
@@ -1260,6 +1308,7 @@ class GetClusterMetricsQuery(Query):
 
 __all__ = [
     "BudgetReportResponse",
+    "CancelGroupCommand",
     "CancelJobCommand",
     "CancelRunCommand",
     "ClusterMetricsReport",

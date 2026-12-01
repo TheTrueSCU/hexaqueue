@@ -1,7 +1,10 @@
 """Unit tests for CQRS command and query domain models."""
 
+import pytest
+
 from hexaqueue_core.domain.collateral import CollateralKind, CollateralTier
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelJobCommand,
     CancelRunCommand,
     CreateBastionSessionCommand,
@@ -248,3 +251,39 @@ def test_node_and_dlq_cqrs_models() -> None:
     dlq_rep = DeadLetterQueueReport(records=[record], total_count=1)
     dlq_count = dlq_rep.total_count
     assert dlq_count == 1
+
+
+def test_submit_run_preserves_group_path_and_cancel_commands() -> None:
+    """Verify SubmitRunCommand retains group_path and CancelGroup/CancelJob validate."""
+    sub = SubmitRunCommand(
+        run_spec={"id": "r-grp", "name": "grp-run"},  # type: ignore[arg-type]
+        jobs=[
+            {
+                "id": "j1",
+                "run_id": "r-grp",
+                "name": "j1",
+                "command": "echo hi",
+                "group_path": ("packages", "core"),
+            }
+        ],
+    )
+    job_gp = sub.jobs[0].group_path
+    assert job_gp == ("packages", "core")
+
+    default_cancel = CancelJobCommand(job_id="j1")
+    assert default_cancel.cascade is False
+    cascade_cancel = CancelJobCommand(job_id="j1", cascade=True)
+    assert cascade_cancel.cascade is True
+
+    grp_cmd = CancelGroupCommand(run_id="r-grp", group_path=("packages", "core"))
+    assert grp_cmd.group_path == ("packages", "core")
+
+    with pytest.raises(ValueError, match="run_id cannot be empty"):
+        CancelGroupCommand(run_id="   ", group_path=("packages",))
+    with pytest.raises(
+        ValueError, match="Tuple should have at least 1 item|group_path cannot be empty"
+    ):
+        CancelGroupCommand(run_id="r-grp", group_path=())
+    for bad in [("",), ("..",), ("a/b",), ("a\\b",)]:
+        with pytest.raises(ValueError, match="Invalid group_path segment"):
+            CancelGroupCommand(run_id="r-grp", group_path=bad)

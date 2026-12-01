@@ -237,3 +237,60 @@ def test_runs_rewind_endpoint(hermetic_api_client: TestClient) -> None:
     assert data["run_id"] == "run-rewind-api"
     assert "job-r1" in data["rewound_job_ids"]
     assert "job-r2" in data["rewound_job_ids"]
+
+
+def test_cancel_group_api_endpoint_and_validation(
+    hermetic_api_client: TestClient,
+) -> None:
+    """Verify POST /v1/runs/{run_id}/groups/{group_path}/cancel and 422 validation."""
+    client = hermetic_api_client
+    payload = {
+        "run_spec": {
+            "id": "run-grp-api",
+            "name": "grp-api-run",
+            "tags": ["owner:alice"],
+        },
+        "jobs": [
+            {
+                "id": "job-ga-1",
+                "run_id": "run-grp-api",
+                "name": "ga-1",
+                "command": "echo 1",
+                "group_path": ["pkg", "core"],
+                "tags": ["owner:alice"],
+            },
+            {
+                "id": "job-gb-1",
+                "run_id": "run-grp-api",
+                "name": "gb-1",
+                "command": "echo 2",
+                "group_path": ["pkg", "cli"],
+                "tags": ["owner:alice"],
+            },
+        ],
+    }
+    sub_resp = client.post(
+        "/v1/runs", json=payload, headers={"X-Hexaqueue-User": "alice"}
+    )
+    sub_code = sub_resp.status_code
+    assert sub_code == 201
+
+    resp = client.post(
+        "/v1/runs/run-grp-api/groups/pkg/core/cancel",
+        headers={"X-Hexaqueue-User": "alice"},
+    )
+    cancel_code = resp.status_code
+    assert cancel_code == 200
+    assert resp.json()["run_id"] == "run-grp-api"
+
+    ga_resp = client.get("/v1/jobs/job-ga-1", headers={"X-Hexaqueue-User": "alice"})
+    gb_resp = client.get("/v1/jobs/job-gb-1", headers={"X-Hexaqueue-User": "alice"})
+    assert ga_resp.json()["status"]["outcome"] == "CANCELLED"
+    assert gb_resp.json()["status"]["outcome"] is None
+
+    bad_resp = client.post(
+        "/v1/runs/run-grp-api/groups/pkg//cancel",
+        headers={"X-Hexaqueue-User": "alice"},
+    )
+    bad_code = bad_resp.status_code
+    assert bad_code == 422

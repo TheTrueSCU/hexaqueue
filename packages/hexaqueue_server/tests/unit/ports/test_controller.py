@@ -86,13 +86,27 @@ async def test_scheduler_controller_port_concrete_implementation() -> None:
                 total_jobs=1,
             )
 
+        async def cancel_group(
+            self, run_id: str, group_path: Sequence[str]
+        ) -> RunStatusReport:
+            return RunStatusReport(
+                completed_jobs=0,
+                created_at=datetime.now(UTC),
+                failed_jobs=0,
+                pending_jobs=0,
+                run_id=run_id,
+                running_jobs=0,
+                state=RunState.DONE,
+                total_jobs=1,
+            )
+
         async def list_jobs(self) -> list[JobSpec]:
             return []
 
         async def list_runs(self) -> list[RunStatusReport]:
             return []
 
-        async def cancel_job(self, job_id: str) -> JobSpec:
+        async def cancel_job(self, job_id: str, *, cascade: bool = False) -> JobSpec:
             return JobSpec(
                 id=job_id,
                 run_id="r1",

@@ -51,7 +51,8 @@ Usage: hq [OPTIONS] COMMAND [ARGS]...
 │ jobs        List registered jobs across runs or within a specific run.       │
 │ status      Check status of a run or job.                                    │
 │ logs        View stdout and stderr logs for a job.                           │
-│ cancel      Cancel an active pipeline run or individual job.                 │
+│ cancel      Cancel an active pipeline run or individual job, or a run group  │
+│             subtree.                                                         │
 │ hold        Place an administrative hold on a pending job.                   │
 │ release     Release an administrative hold on a job back to the queue.       │
 │ stat        Display high-level cluster state and backlog statistics.         │
@@ -201,23 +202,29 @@ Usage: hq auth rotate-password [OPTIONS]
 ```text
 Usage: hq cancel [OPTIONS] {target_id}
 
- Cancel an active pipeline run or individual job.
+ Cancel an active pipeline run or individual job, or a run group subtree.
 
  Args:
      target_id: Identifier of the run or job to cancel.
+     group: Optional slash-separated group path prefix within a run.
+     cascade: When cancelling a job, also cancel downstream DAG dependents.
      admin: Assert explicit administrative elevation.
      user: Requesting user identity.
      url: Optional remote controller base URL.
 
  Notes/Architectural Intent:
-     Attempts run cancellation first, falling back to individual job
- cancellation.
-     Requires explicit --admin elevation for cross-user mutations.
+     Supports subtree group cancellation via ``--group`` and transitive DAG
+     cancellation via ``--cascade`` alongside standard run-then-job lookup.
+     Requires explicit ``--admin`` elevation for cross-user mutations.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────╮
 │ *    target_id      <str>  Run ID or Job ID to cancel [required]             │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --group                 -g      <str>   Optional slash-separated group path  │
+│                                         prefix when cancelling a run subtree │
+│ --cascade                       <bool>  Also cancel transitive downstream    │
+│                                         DAG dependents when cancelling a job │
 │ --admin                         <bool>  Assert explicit administrative       │
 │                                         elevation for cross-user             │
 │                                         cancellation                         │
@@ -1411,7 +1418,7 @@ Usage: hq run [OPTIONS] COMMAND [ARGS]...
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
 │ submit  Submit a DAG pipeline definition file.                               │
 │ list    List pipeline runs visible to the caller.                            │
-│ cancel  Cancel an active pipeline run.                                       │
+│ cancel  Cancel an active pipeline run or hierarchical group subtree.         │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1420,10 +1427,12 @@ Usage: hq run [OPTIONS] COMMAND [ARGS]...
 ```text
 Usage: hq run cancel [OPTIONS] {run_id}
 
- Cancel an active pipeline run.
+ Cancel an active pipeline run or hierarchical group subtree.
 
  Args:
      run_id: Pipeline run identifier.
+     group: Optional slash-separated group path prefix to cancel only that
+ subtree.
      admin: Explicit administrative elevation.
      user: Requesting user identity.
      url: Optional remote controller base URL.
@@ -1431,12 +1440,19 @@ Usage: hq run cancel [OPTIONS] {run_id}
  Notes/Architectural Intent:
      Enforces least privilege: administrative cancellation of runs submitted by
  other
-     users requires explicit positive elevation (--admin).
+     users requires explicit positive elevation (--admin). When ``--group`` is
+ supplied,
+     cancels only active jobs matching the hierarchical prefix without stopping
+ sibling
+     groups in the run.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────╮
 │ *    run_id      <str>  Run ID to cancel [required]                          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --group                 -g      <str>   Optional slash-separated group path  │
+│                                         prefix within the run (e.g.          │
+│                                         'suite-a/unit')                      │
 │ --admin                         <bool>  Assert explicit administrative       │
 │                                         elevation for cross-user             │
 │                                         cancellation                         │

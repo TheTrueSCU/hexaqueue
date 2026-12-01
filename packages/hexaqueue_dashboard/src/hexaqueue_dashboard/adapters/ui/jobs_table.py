@@ -22,6 +22,7 @@ from hexaqueue_dashboard.adapters.ui.inspection_drawer import (
     dispatch_lifecycle_action,
     open_cancel_run_dialog,
     open_job_inspection_drawer,
+    request_job_cancellation,
 )
 from hexaqueue_dashboard.adapters.ui.state import (
     DrawerUIState,
@@ -121,8 +122,14 @@ def filter_jobs(
         if not matches_status_filter(display_status, target_status):
             continue
         if needle:
+            group_str = "/".join(job.group_path)
+            group_prefixes = " ".join(
+                f"{job.run_id}:{'/'.join(job.group_path[:idx])}"
+                for idx in range(1, len(job.group_path) + 1)
+            )
             haystack = (
-                f"{job.id} {job.run_id} {job.name} {job.owner} {job.assigned_worker_id or ''}"
+                f"{job.id} {job.run_id} {job.name} {job.owner} "
+                f"{job.assigned_worker_id or ''} {group_str} {group_prefixes}"
             ).casefold()
             if needle not in haystack:
                 continue
@@ -321,8 +328,15 @@ def _wire_jobs_table_events(
 
     async def _on_cancel_job(ev: object) -> None:
         args = getattr(ev, "args", {}) or {}
-        await dispatch_lifecycle_action(
-            pipeline, identity, "cancel_job", str(args.get("job_id", "")), on_mutated
+        job_id = str(args.get("job_id", ""))
+        target_job = jobs_by_id.get(job_id)
+        await request_job_cancellation(
+            pipeline,
+            identity,
+            job_id,
+            run_report=runs_by_id.get(target_job.run_id) if target_job else None,
+            all_jobs=resolved_jobs,
+            on_mutated=on_mutated,
         )
 
     def _on_cancel_run(ev: object) -> None:

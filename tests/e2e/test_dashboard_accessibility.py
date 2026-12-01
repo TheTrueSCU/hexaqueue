@@ -53,6 +53,30 @@ asyncio.run(
         )
     )
 )
+asyncio.run(
+    controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id="a11y-run-2", name="a11y-grouped-run"),
+            jobs=[
+                JobSpec(
+                    id="a11y-job-2a",
+                    run_id="a11y-run-2",
+                    name="grouped_parent_job",
+                    group_path=("packages", "core"),
+                    command="echo parent",
+                ),
+                JobSpec(
+                    id="a11y-job-2b",
+                    run_id="a11y-run-2",
+                    name="grouped_child_job",
+                    group_path=("packages", "core"),
+                    command="echo child",
+                ),
+            ],
+            dependencies={{"a11y-job-2b": ["a11y-job-2a"]}},
+        )
+    )
+)
 pipeline = create_hexaqueue_execution_pipeline(controller=controller)
 auth_manager = DashboardAuthManager(
     jwt_secret="e2e-a11y-test-secret-key-0123456789abcdef",
@@ -272,3 +296,58 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
     assert crit_drawer_count == 0, (
         f"Accessibility violations in inspection drawer: {critical_drawer}"
     )
+
+    # 3b. Open Cancel Job + Downstream Dependents dialog on grouped parent job and audit
+    await page.get_by_role("button", name="Close inspection drawer").click()
+    await page.get_by_role("button", name="Inspect job a11y-job-2a").click()
+    await page.mouse.move(0, 0)
+    await page.wait_for_timeout(350)
+    await page.get_by_role("button", name="Kill inspected job").click()
+    await page.wait_for_timeout(250)
+    await expect(page.get_by_text("Cancel Job a11y-job-2a?")).to_be_visible()
+
+    cancel_job_violations = await run_axe_scan(page)
+    critical_cancel_job = [
+        v for v in cancel_job_violations if v.get("impact") in ("critical", "serious")
+    ]
+    crit_cancel_job_count = len(critical_cancel_job)
+    assert crit_cancel_job_count == 0, (
+        f"Accessibility violations in Cancel Job cascade dialog: {critical_cancel_job}"
+    )
+    await page.get_by_role("button", name="Dismiss cancel job dialog").click()
+
+    # 4. Expand grouped run in Runs & DAG view, inspect Group Drawer & Cancel Group dialog
+    await page.get_by_role("button", name="Switch to Runs and DAG view").click()
+    await expect(page.get_by_text("a11y-grouped-run")).to_be_visible()
+    grouped_row = (
+        page.locator(".q-tree__node").filter(has_text="a11y-grouped-run").first
+    )
+    await grouped_row.locator(".q-tree__arrow").click()
+    await page.wait_for_timeout(200)
+    await page.get_by_text("packages — 0/2 jobs").click()
+    await page.mouse.move(0, 0)
+    await page.wait_for_timeout(350)
+    await expect(page.get_by_text("Group: packages", exact=True)).to_be_visible()
+
+    group_drawer_violations = await run_axe_scan(page)
+    critical_group_drawer = [
+        v for v in group_drawer_violations if v.get("impact") in ("critical", "serious")
+    ]
+    crit_group_drawer_count = len(critical_group_drawer)
+    assert crit_group_drawer_count == 0, (
+        f"Accessibility violations in Group Inspection Drawer: {critical_group_drawer}"
+    )
+
+    await page.get_by_role("button", name="Cancel group packages").click()
+    await page.wait_for_timeout(250)
+    await expect(page.get_by_text("Cancel Group packages?")).to_be_visible()
+
+    cancel_group_violations = await run_axe_scan(page)
+    critical_cancel_group = [
+        v for v in cancel_group_violations if v.get("impact") in ("critical", "serious")
+    ]
+    crit_cancel_group_count = len(critical_cancel_group)
+    assert crit_cancel_group_count == 0, (
+        f"Accessibility violations in Cancel Group dialog: {critical_cancel_group}"
+    )
+    await page.get_by_role("button", name="Dismiss cancel group dialog").click()

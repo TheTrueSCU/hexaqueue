@@ -11,6 +11,7 @@ from fastapi import (
     APIRouter,
     Body,
     Depends,
+    HTTPException,
     Query,
     Request,
     status,
@@ -20,6 +21,7 @@ from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_fastapi.adapters.dependencies import get_pipeline
 
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelRunCommand,
     GetRunStatusQuery,
     ListRunsQuery,
@@ -162,6 +164,39 @@ def create_runs_router() -> APIRouter:
     ) -> RunStatusReport:
         user_id, is_elevated = auth
         cmd = CancelRunCommand(run_id=run_id, user_id=user_id, elevate=is_elevated)
+        return _dispatch(pipeline, cmd)
+
+    # 4a. Cancel Group Subtree
+    @router.post(
+        "/runs/{run_id}/groups/{group_path:path}/cancel",
+        response_model=RunStatusReport,
+        summary="Cancel group subtree within pipeline run",
+    )
+    def cancel_group(
+        run_id: str,
+        group_path: str,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> RunStatusReport:
+        segments = tuple(group_path.split("/"))
+        if (
+            not group_path.strip()
+            or not all(seg.strip() for seg in segments)
+            or any(seg.strip() in (".", "..") or "\\" in seg for seg in segments)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Invalid group_path '{group_path}': empty segments or traversal tokens are not allowed."
+                ),
+            )
+        user_id, is_elevated = auth
+        cmd = CancelGroupCommand(
+            run_id=run_id,
+            group_path=segments,
+            user_id=user_id,
+            elevate=is_elevated,
+        )
         return _dispatch(pipeline, cmd)
 
     # 4b. Abort Run (workflow alias)

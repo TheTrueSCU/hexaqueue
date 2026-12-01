@@ -1,6 +1,7 @@
 """Tests for ClientPort interface."""
 
 import inspect
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import pytest
@@ -87,6 +88,24 @@ class DummyClient(ClientPort):
             created_at=datetime.now(UTC),
         )
 
+    async def cancel_group(
+        self,
+        run_id: str,
+        group_path: Sequence[str],
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> RunStatusReport:
+        return RunStatusReport(
+            run_id=run_id,
+            state=RunState.DONE,
+            total_jobs=1,
+            completed_jobs=0,
+            failed_jobs=0,
+            running_jobs=0,
+            pending_jobs=0,
+            created_at=datetime.now(UTC),
+        )
+
     async def get_logs(
         self,
         job_id: str,
@@ -153,7 +172,12 @@ class DummyClient(ClientPort):
         )
 
     async def cancel_job(
-        self, job_id: str, user_id: str = "default", elevate: bool = False
+        self,
+        job_id: str,
+        user_id: str = "default",
+        elevate: bool = False,
+        *,
+        cascade: bool = False,
     ) -> JobSpec:
         return JobSpec(id=job_id, run_id="r1", name="j1", command="echo 1")
 
@@ -381,6 +405,7 @@ def test_client_port_is_abstract() -> None:
 def test_client_port_abstract_methods() -> None:
     """Verify abstract methods on ClientPort."""
     expected = {
+        "cancel_group",
         "cancel_job",
         "cancel_run",
         "create_bastion_session",

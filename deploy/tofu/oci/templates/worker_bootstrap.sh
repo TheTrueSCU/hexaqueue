@@ -5,14 +5,10 @@ export HOME=/root
 
 echo "==> Bootstrapping Hexaqueue Worker node..."
 
-# Ensure non-interactive apt
+# Ensure non-interactive environment
 export DEBIAN_FRONTEND=noninteractive
 
-# Install curl, jq, git, python3-venv if not present
-apt-get update -y
-apt-get install -y --no-install-recommends curl jq git python3-venv ca-certificates
-
-# Install uv if missing
+# Install uv if missing (uv provisions standalone Python and .venv without apt)
 if ! command -v uv &>/dev/null; then
   echo "==> Installing uv..."
   curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -38,7 +34,7 @@ cd /opt/hexaqueue
 
 # Configure worker agent environment
 mkdir -p /etc/hexaqueue
-PRIVATE_IP=$(curl -s -H "Authorization: Bearer Oracle" http://169.254.169.254/opc/v2/vnics/ | jq -r '.[0].privateIp // empty')
+PRIVATE_IP=$(curl -s -H "Authorization: Bearer Oracle" http://169.254.169.254/opc/v2/vnics/ | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d[0].get("privateIp", "") if d else "")')
 WORKER_HOSTNAME=$(hostname)
 IP_SUFFIX="$${PRIVATE_IP//./-}"
 if [ -n "$IP_SUFFIX" ]; then

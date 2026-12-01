@@ -94,6 +94,23 @@ class SchedulerControllerPort(ABC):
         """
 
     @abstractmethod
+    async def cancel_group(
+        self, run_id: str, group_path: Sequence[str]
+    ) -> RunStatusReport:
+        """Cancel all non-terminal jobs within a run matching a group_path prefix.
+
+        Args:
+            run_id: Pipeline run identifier containing the target group.
+            group_path: Hierarchical group path segments from outermost to innermost.
+
+        Returns:
+            Updated RunStatusReport reflecting cancelled subtree jobs.
+
+        Raises:
+            HexaqueueError: If run or matching group jobs are not found.
+        """
+
+    @abstractmethod
     async def list_jobs(self) -> list[JobSpec]:
         """Retrieve all currently registered jobs across runs.
 
@@ -110,11 +127,12 @@ class SchedulerControllerPort(ABC):
         """
 
     @abstractmethod
-    async def cancel_job(self, job_id: str) -> JobSpec:
-        """Cancel an individual job.
+    async def cancel_job(self, job_id: str, *, cascade: bool = False) -> JobSpec:
+        """Cancel an individual job and optionally its downstream DAG dependents.
 
         Args:
             job_id: Unique job identifier.
+            cascade: If True, also cancel transitive downstream DAG dependents.
 
         Returns:
             Updated JobSpec with CANCELLED outcome.

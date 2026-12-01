@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from hexastack_auth.domain.models import Identity
@@ -17,6 +18,7 @@ from nicegui import ui
 
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_dashboard.adapters.ui.inspection_drawer import (
+    open_group_inspection_drawer,
     open_job_inspection_drawer,
     open_run_inspection_drawer,
 )
@@ -28,6 +30,7 @@ from hexaqueue_dashboard.adapters.ui.state import (
 from hexaqueue_dashboard.adapters.ui.status import (
     STATUS_BADGE_COLORS,
     matches_status_filter,
+    resolve_group_display_status,
     resolve_job_display_status,
     resolve_run_display_status,
 )
@@ -76,11 +79,98 @@ def build_dag_job_subtree(
     return node
 
 
+@dataclass
+class _GroupTrieNode:
+    """Internal prefix trie node grouping jobs sharing a ``group_path`` prefix."""
+
+    segment: str
+    prefix: tuple[str, ...]
+    direct_jobs: list[JobSpec] = field(default_factory=list)
+    children: dict[str, _GroupTrieNode] = field(default_factory=dict)
+
+
+def _build_bucket_job_subtrees(
+    bucket_jobs: list[JobSpec],
+    dependencies: dict[str, list[str]],
+) -> list[dict[str, object]]:
+    """Build DAG-nested job tree nodes scoped to one group or root bucket."""
+    jobs_by_id = {job.id: job for job in bucket_jobs}
+    children_map: dict[str, list[str]] = {}
+    for child_id, parents in dependencies.items():
+        if child_id not in jobs_by_id:
+            continue
+        for parent_id in parents:
+            if parent_id in jobs_by_id:
+                children_map.setdefault(parent_id, []).append(child_id)
+
+    has_intra_parent = {
+        child_id
+        for child_id, parents in dependencies.items()
+        if any(parent_id in jobs_by_id for parent_id in parents)
+    }
+    root_jobs = [
+        job for job in bucket_jobs if job.id not in has_intra_parent
+    ] or bucket_jobs
+    visited: set[str] = set()
+    subtrees = [
+        build_dag_job_subtree(job, jobs_by_id, children_map, visited)
+        for job in root_jobs
+    ]
+    for job in bucket_jobs:
+        if job.id not in visited:
+            subtrees.append(
+                build_dag_job_subtree(job, jobs_by_id, children_map, visited)
+            )
+    return subtrees
+
+
+def _collect_group_subtree_jobs(node: _GroupTrieNode) -> list[JobSpec]:
+    """Collect all jobs in a group trie node and its nested child groups."""
+    collected = list(node.direct_jobs)
+    for child in node.children.values():
+        collected.extend(_collect_group_subtree_jobs(child))
+    return collected
+
+
+def _build_group_tree_node(
+    run_id: str,
+    trie_node: _GroupTrieNode,
+    dependencies: dict[str, list[str]],
+) -> dict[str, object]:
+    """Convert a group trie node recursively into a NiceGUI ``ui.tree`` dictionary."""
+    subtree_jobs = _collect_group_subtree_jobs(trie_node)
+    group_status = resolve_group_display_status(subtree_jobs)
+    completed_count = sum(
+        1
+        for job in subtree_jobs
+        if resolve_job_display_status(job) in {"COMPLETED", "SUCCEEDED"}
+    )
+    child_group_nodes = [
+        _build_group_tree_node(run_id, child_trie, dependencies)
+        for child_trie in trie_node.children.values()
+    ]
+    direct_job_nodes = _build_bucket_job_subtrees(trie_node.direct_jobs, dependencies)
+    group_path_str = "/".join(trie_node.prefix)
+    return {
+        "id": f"group:{run_id}:{group_path_str}",
+        "label": f"{trie_node.segment} — {completed_count}/{len(subtree_jobs)} jobs",
+        "status": group_status,
+        "badge_bg": STATUS_BADGE_COLORS.get(group_status, "#374151"),
+        "kind": "group",
+        "run_id": run_id,
+        "group_path": trie_node.prefix,
+        "group_path_str": group_path_str,
+        "total_jobs": len(subtree_jobs),
+        "completed_jobs": completed_count,
+        "children": [*child_group_nodes, *direct_job_nodes],
+    }
+
+
 def build_single_run_tree_node(
     run: RunStatusReport,
     run_jobs: list[JobSpec],
 ) -> dict[str, object]:
-    """Build a single Run tree node with its nested DAG job children.
+    """Build a single Run tree node with hierarchical groups and nested DAG jobs.
 
     Args:
         run: Aggregated RunStatusReport.
@@ -90,23 +180,30 @@ def build_single_run_tree_node(
         NiceGUI ``ui.tree`` root node dictionary.
     """
     run_status = resolve_run_display_status(run)
-    jobs_by_id = {j.id: j for j in run_jobs}
-    children_map: dict[str, list[str]] = {}
-    for child_id, parents in run.dependencies.items():
-        for parent_id in parents:
-            children_map.setdefault(parent_id, []).append(child_id)
+    root_jobs: list[JobSpec] = []
+    top_groups: dict[str, _GroupTrieNode] = {}
 
-    root_jobs = [j for j in run_jobs if not run.dependencies.get(j.id)] or run_jobs
-    visited: set[str] = set()
-    job_children = [
-        build_dag_job_subtree(job, jobs_by_id, children_map, visited)
-        for job in root_jobs
-    ]
     for job in run_jobs:
-        if job.id not in visited:
-            job_children.append(
-                build_dag_job_subtree(job, jobs_by_id, children_map, visited)
-            )
+        if not job.group_path:
+            root_jobs.append(job)
+            continue
+        cursor = top_groups
+        prefix_accum: tuple[str, ...] = ()
+        current_node: _GroupTrieNode | None = None
+        for segment in job.group_path:
+            prefix_accum = (*prefix_accum, segment)
+            if segment not in cursor:
+                cursor[segment] = _GroupTrieNode(segment=segment, prefix=prefix_accum)
+            current_node = cursor[segment]
+            cursor = current_node.children
+        if current_node is not None:
+            current_node.direct_jobs.append(job)
+
+    group_children = [
+        _build_group_tree_node(run.run_id, trie_node, run.dependencies)
+        for trie_node in top_groups.values()
+    ]
+    root_job_children = _build_bucket_job_subtrees(root_jobs, run.dependencies)
 
     run_label = f"{run.name or run.run_id} [{run.owner}] — {run.completed_jobs}/{run.total_jobs} jobs"
     return {
@@ -117,7 +214,7 @@ def build_single_run_tree_node(
         "kind": "run",
         "run_id": run.run_id,
         "owner": run.owner,
-        "children": job_children,
+        "children": [*group_children, *root_job_children],
     }
 
 
@@ -128,12 +225,12 @@ def build_run_tree_nodes(
     search_text: str = "",
     status_filter: str = "ALL",
 ) -> list[dict[str, object]]:
-    """Build hierarchical ui.tree nodes for runs and nested hexaflow DAG jobs.
+    """Build hierarchical ui.tree nodes for runs, groups, and nested hexaflow DAG jobs.
 
     Args:
         runs: List of RunStatusReport instances.
         jobs: List of JobSpec instances across runs.
-        search_text: Optional search substring matched against run ID and name.
+        search_text: Optional search substring matched against run ID, name, owner, or group paths.
         status_filter: Display status filter or ``ALL``.
 
     Returns:
@@ -150,14 +247,17 @@ def build_run_tree_nodes(
         run_status = resolve_run_display_status(run)
         if not matches_status_filter(run_status, target_status):
             continue
+        run_jobs = jobs_by_run.get(run.run_id, [])
+        group_haystack = " ".join(
+            "/".join(job.group_path) for job in run_jobs if job.group_path
+        )
         if (
             needle
-            and needle not in f"{run.run_id} {run.name or ''} {run.owner}".casefold()
+            and needle
+            not in f"{run.run_id} {run.name or ''} {run.owner} {group_haystack}".casefold()
         ):
             continue
-        tree_nodes.append(
-            build_single_run_tree_node(run, jobs_by_run.get(run.run_id, []))
-        )
+        tree_nodes.append(build_single_run_tree_node(run, run_jobs))
     return tree_nodes
 
 
@@ -172,7 +272,7 @@ def _build_tree_selection_handler(
     resolved_host: Any,
     drawer_state: DrawerUIState | None,
 ) -> Callable[[object], Awaitable[None]]:
-    """Build async tree-node selection handler opening Run or Job drawers."""
+    """Build async tree-node selection handler opening Run, Group, or Job drawers."""
     runs_by_id = {r.run_id: r for r in runs}
     jobs_by_id = {j.id: j for j in jobs}
 
@@ -185,6 +285,23 @@ def _build_tree_selection_handler(
                     pipeline,
                     identity,
                     run_report,
+                    jobs,
+                    on_mutated=on_mutated,
+                    on_filter_run=on_filter_run,
+                    drawer_host=resolved_host,
+                    drawer_state=drawer_state,
+                )
+        elif node_key.startswith("group:"):
+            target = node_key.split(":", 1)[1]
+            run_id, _, group_str = target.partition(":")
+            run_report = runs_by_id.get(run_id)
+            group_path = tuple(group_str.split("/")) if group_str else ()
+            if run_report is not None and group_path:
+                await open_group_inspection_drawer(
+                    pipeline,
+                    identity,
+                    run_report,
+                    group_path,
                     jobs,
                     on_mutated=on_mutated,
                     on_filter_run=on_filter_run,

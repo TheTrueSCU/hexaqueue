@@ -9,7 +9,7 @@ Notes/Architectural Intent:
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,7 @@ from hexaqueue_core.domain.collateral import (
     CollateralTier,
 )
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelJobCommand,
     CancelRunCommand,
     CreateBastionSessionCommand,
@@ -287,11 +288,68 @@ class LocalClientAdapter(ClientPort):
         )
         return res
 
+    async def cancel_group(
+        self,
+        run_id: str,
+        group_path: Sequence[str],
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> RunStatusReport:
+        """Cancel all active jobs within a hierarchical group path via CQRS.
+
+        Args:
+            run_id: Identifier of the target run.
+            group_path: Hierarchical group path prefix segments to cancel.
+            user_id: Requesting actor identity.
+            elevate: Whether explicit admin elevation was requested.
+
+        Returns:
+            Updated run status report after group cancellation.
+
+        Notes/Architectural Intent:
+            Routes both local and remote HTTP clients through ``CancelGroupCommand``
+            so RBAC ownership checks and admin elevation apply uniformly.
+        """
+        cmd = CancelGroupCommand(
+            run_id=run_id,
+            group_path=tuple(group_path),
+            user_id=user_id,
+            elevate=elevate,
+        )
+        res: RunStatusReport = await self._execute_async(
+            cmd, user_id=user_id, elevate=elevate
+        )
+        return res
+
     async def cancel_job(
-        self, job_id: str, user_id: str = "default", elevate: bool = False
+        self,
+        job_id: str,
+        user_id: str = "default",
+        elevate: bool = False,
+        *,
+        cascade: bool = False,
     ) -> JobSpec:
-        """Cancel an individual job via CQRS."""
-        cmd = CancelJobCommand(job_id=job_id, user_id=user_id, elevate=elevate)
+        """Cancel an individual job via CQRS, optionally cascading downstream.
+
+        Args:
+            job_id: Identifier of the target job.
+            user_id: Requesting actor identity.
+            elevate: Whether explicit admin elevation was requested.
+            cascade: When ``True``, also cancel transitive downstream dependents.
+
+        Returns:
+            Updated job specification after cancellation.
+
+        Notes/Architectural Intent:
+            Forwards ``cascade`` inside ``CancelJobCommand`` so DAG dependent
+            cancellation works identically over local and remote execution paths.
+        """
+        cmd = CancelJobCommand(
+            job_id=job_id,
+            cascade=cascade,
+            user_id=user_id,
+            elevate=elevate,
+        )
         res: JobSpec = await self._execute_async(cmd, user_id=user_id, elevate=elevate)
         return res
 

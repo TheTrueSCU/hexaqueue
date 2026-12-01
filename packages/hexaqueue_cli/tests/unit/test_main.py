@@ -5,7 +5,7 @@ import hashlib
 import json
 from collections.abc import AsyncIterator, Generator
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -495,3 +495,129 @@ def test_main_cli_remote_e2e_mock_transport(
         )
         assert fs_res.exit_code == 0
         assert json.loads(fs_res.stdout)["root"]["id"] == "root"
+
+
+def test_cli_top_level_cancel_group_and_cascade_options() -> None:
+    """Verify top-level hq cancel supports --group, --cascade, and mutual exclusion."""
+    now = datetime.now(UTC)
+    report = RunStatusReport(
+        run_id="run-top-1",
+        owner="alice",
+        state=RunState.RUNNING,
+        total_jobs=2,
+        completed_jobs=0,
+        failed_jobs=0,
+        running_jobs=1,
+        pending_jobs=0,
+        created_at=now,
+        updated_at=now,
+    )
+    cancelled_job = JobSpec(
+        id="j-top-1", run_id="run-top-1", name="j1", command="echo 1"
+    )
+    mock_client = MagicMock()
+    mock_client.cancel_group = AsyncMock(return_value=report)
+    mock_client.cancel_job = AsyncMock(return_value=cancelled_job)
+
+    with patch("hexaqueue_cli.main.LocalClientAdapter", return_value=mock_client):
+        grp_res = runner.invoke(
+            app, ["cancel", "run-top-1", "-g", "pkg/core", "--user", "alice"]
+        )
+        cas_res = runner.invoke(
+            app, ["cancel", "j-top-1", "--cascade", "--user", "alice", "--admin"]
+        )
+        conflict_res = runner.invoke(
+            app, ["cancel", "run-top-1", "--group", "pkg", "--cascade"]
+        )
+
+    assert grp_res.exit_code == 0
+    assert "Group 'pkg/core' in run 'run-top-1' cancelled" in grp_res.stdout
+    mock_client.cancel_group.assert_awaited_once_with(
+        "run-top-1", ("pkg", "core"), user_id="alice", elevate=False
+    )
+
+    assert cas_res.exit_code == 0
+    assert "and downstream dependents cancelled" in cas_res.stdout
+    mock_client.cancel_job.assert_awaited_once_with(
+        "j-top-1", user_id="alice", elevate=True, cascade=True
+    )
+
+    assert conflict_res.exit_code == 1
+    assert "cannot be combined" in conflict_res.stdout
+
+
+def test_cli_top_live_loop_and_extract_job_owner() -> None:
+    """Verify hq top live loop handles KeyboardInterrupt and _extract_job_owner resolves owners."""
+    from types import SimpleNamespace
+
+    from hexaqueue_cli.main import _extract_job_owner
+
+    tagged_owner = _extract_job_owner(
+        SimpleNamespace(tags=["owner:bob"], user="default")
+    )
+    user_owner = _extract_job_owner(SimpleNamespace(tags=[], user="carol"))
+    env_owner = _extract_job_owner(
+        SimpleNamespace(tags=[], user="default", env={"HEXAQUEUE_OWNER": "dave"})
+    )
+    assert tagged_owner == "bob"
+    assert user_owner == "carol"
+    assert env_owner == "dave"
+
+    mock_client = MagicMock()
+    mock_client.get_cluster_stats = AsyncMock(
+        return_value=ClusterStatsReport(
+            total_runs=1,
+            total_jobs=2,
+            running_jobs=1,
+            active_workers=1,
+        )
+    )
+    mock_client.get_nodes = AsyncMock(return_value=[])
+    mock_client.list_jobs = AsyncMock(return_value=[])
+
+    with (
+        patch("hexaqueue_cli.main.LocalClientAdapter", return_value=mock_client),
+        patch(
+            "hexaqueue_cli.main.asyncio.sleep", side_effect=[None, KeyboardInterrupt()]
+        ),
+    ):
+        top_res = runner.invoke(app, ["top", "--interval", "0.1"])
+
+    top_code = top_res.exit_code
+    assert top_code == 0
+    assert mock_client.get_cluster_stats.await_count >= 2
+
+
+def test_cli_stat_nodes_quota_error_handling() -> None:
+    """Verify stat, nodes, and quota exit with code 1 on controller errors."""
+    mock_client = MagicMock()
+    mock_client.get_cluster_stats = AsyncMock(side_effect=RuntimeError("boom"))
+    mock_client.get_nodes = AsyncMock(side_effect=RuntimeError("boom"))
+    mock_client.get_fairshare_tree = AsyncMock(side_effect=RuntimeError("boom"))
+
+    with patch("hexaqueue_cli.main.LocalClientAdapter", return_value=mock_client):
+        stat_res = runner.invoke(app, ["stat"])
+        nodes_res = runner.invoke(app, ["nodes"])
+        quota_res = runner.invoke(app, ["quota"])
+
+    stat_code = stat_res.exit_code
+    nodes_code = nodes_res.exit_code
+    quota_code = quota_res.exit_code
+    assert stat_code == 1
+    assert nodes_code == 1
+    assert quota_code == 1
+
+
+def test_cli_exec_and_attach_error_handling() -> None:
+    """Verify exec and attach exit with code 1 when job lookup fails."""
+    mock_client = MagicMock()
+    mock_client.get_job = AsyncMock(side_effect=RuntimeError("not found"))
+
+    with patch("hexaqueue_cli.main.LocalClientAdapter", return_value=mock_client):
+        exec_res = runner.invoke(app, ["exec", "job-missing", "bash"])
+        attach_res = runner.invoke(app, ["attach", "job-missing"])
+
+    exec_code = exec_res.exit_code
+    attach_code = attach_res.exit_code
+    assert exec_code == 1
+    assert attach_code == 1

@@ -34,6 +34,10 @@ def test_dashboard_job_action_model() -> None:
     assert action.action == "hold"
     assert action.reason == "Investigating spike"
     assert action.elevate is True
+    assert action.cascade is False
+
+    cascade_cancel = DashboardJobAction(action="cancel", cascade=True)
+    assert cascade_cancel.cascade is True
 
 
 def test_dashboard_collateral_request_model() -> None:

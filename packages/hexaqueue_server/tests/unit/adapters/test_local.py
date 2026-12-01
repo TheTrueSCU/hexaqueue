@@ -1611,3 +1611,131 @@ async def test_hydrate_reconciles_stranded_pending_and_running_jobs_to_cancelled
     assert running_report.state == RunState.DONE
     assert running_outcome == RunOutcome.CANCELLED
     assert done_outcome == RunOutcome.SUCCEEDED
+
+
+@pytest.mark.anyio
+async def test_cancel_group_cancels_only_target_subtree_and_evicts_leases() -> None:
+    """Verify subtree cancel leaves sibling groups running and evicts only target leases."""
+    queue = InMemoryJobQueueAdapter()
+    coord = SliceLeaseCoordinator()
+    ctrl = LocalSchedulerControllerAdapter(queue=queue, lease_coordinator=coord)
+
+    sub = RunSubmission(
+        run_spec=RunSpec(id="run-grp-1", name="grouped-run"),
+        jobs=[
+            JobSpec(
+                id="job-a1",
+                run_id="run-grp-1",
+                name="a1",
+                command="sleep 10",
+                group_path=("packages", "core", "unit"),
+            ),
+            JobSpec(
+                id="job-a2",
+                run_id="run-grp-1",
+                name="a2",
+                command="sleep 10",
+                group_path=("packages", "core", "fuzz"),
+            ),
+            JobSpec(
+                id="job-b1",
+                run_id="run-grp-1",
+                name="b1",
+                command="sleep 10",
+                group_path=("packages", "cli", "unit"),
+            ),
+        ],
+    )
+    await ctrl.submit_run(sub)
+    leases = [
+        await coord.lease_slice("worker-1"),
+        await coord.lease_slice("worker-2"),
+        await coord.lease_slice("worker-3"),
+    ]
+    leases_by_job = {
+        lse.task.slice_id: lse.lease_id for lse in leases if lse is not None
+    }
+    assert set(leases_by_job) == {"job-a1", "job-a2", "job-b1"}
+
+    report = await ctrl.cancel_group("run-grp-1", ("packages", "core"))
+    rep_state = report.state
+    assert rep_state == RunState.RUNNING
+
+    job_a1 = await ctrl.get_job("job-a1")
+    job_a2 = await ctrl.get_job("job-a2")
+    job_b1 = await ctrl.get_job("job-b1")
+    assert job_a1.outcome == TerminalOutcome.CANCELLED
+    assert job_a2.outcome == TerminalOutcome.CANCELLED
+    assert job_b1.outcome is None
+    assert job_b1.state != JobState.DONE
+
+    evicted = coord.get_cancelled_lease_ids(list(leases_by_job.values()))
+    assert leases_by_job["job-a1"] in evicted
+    assert leases_by_job["job-a2"] in evicted
+    assert leases_by_job["job-b1"] not in evicted
+
+    # Cancelling remaining sibling group completes the run
+    final_report = await ctrl.cancel_group("run-grp-1", ("packages", "cli"))
+    final_state = final_report.state
+    final_outcome = final_report.outcome
+    assert final_state == RunState.DONE
+    assert final_outcome == RunOutcome.CANCELLED
+
+
+@pytest.mark.anyio
+async def test_cancel_job_cascade_cancels_transitive_dependents() -> None:
+    """Verify cancel_job cascades to DAG dependents only when cascade=True."""
+    queue = InMemoryJobQueueAdapter()
+    coord = SliceLeaseCoordinator()
+    ctrl = LocalSchedulerControllerAdapter(queue=queue, lease_coordinator=coord)
+
+    await ctrl.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id="run-cas-off", name="cascade-off"),
+            jobs=[
+                JobSpec(id="a1", run_id="run-cas-off", name="a1", command="echo 1"),
+                JobSpec(id="b1", run_id="run-cas-off", name="b1", command="echo 2"),
+                JobSpec(id="c1", run_id="run-cas-off", name="c1", command="echo 3"),
+            ],
+            dependencies={"c1": ["b1"], "b1": ["a1"]},
+        )
+    )
+    cancelled_single = await ctrl.cancel_job("a1", cascade=False)
+    assert cancelled_single.outcome == TerminalOutcome.CANCELLED
+    child_non_cascade = await ctrl.get_job("b1")
+    assert child_non_cascade.outcome is None
+
+    coord2 = SliceLeaseCoordinator()
+    ctrl2 = LocalSchedulerControllerAdapter(
+        queue=InMemoryJobQueueAdapter(), lease_coordinator=coord2
+    )
+    await ctrl2.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id="run-cas-on", name="cascade-on"),
+            jobs=[
+                JobSpec(id="a2", run_id="run-cas-on", name="a2", command="echo 1"),
+                JobSpec(id="b2", run_id="run-cas-on", name="b2", command="echo 2"),
+                JobSpec(id="c2", run_id="run-cas-on", name="c2", command="echo 3"),
+                JobSpec(id="d2", run_id="run-cas-on", name="d2", command="echo 4"),
+            ],
+            dependencies={"c2": ["b2"], "b2": ["a2"]},
+        )
+    )
+    leases2 = [await coord2.lease_slice("w1"), await coord2.lease_slice("w2")]
+    leases_by_job2 = {
+        lse.task.slice_id: lse.lease_id for lse in leases2 if lse is not None
+    }
+    assert set(leases_by_job2) == {"a2", "d2"}
+
+    cancelled_root = await ctrl2.cancel_job("a2", cascade=True)
+    assert cancelled_root.outcome == TerminalOutcome.CANCELLED
+    b2 = await ctrl2.get_job("b2")
+    c2 = await ctrl2.get_job("c2")
+    d2 = await ctrl2.get_job("d2")
+    assert b2.outcome == TerminalOutcome.CANCELLED
+    assert c2.outcome == TerminalOutcome.CANCELLED
+    assert d2.outcome is None
+    evicted2 = coord2.get_cancelled_lease_ids(
+        [leases_by_job2["a2"], leases_by_job2["d2"]]
+    )
+    assert evicted2 == [leases_by_job2["a2"]]

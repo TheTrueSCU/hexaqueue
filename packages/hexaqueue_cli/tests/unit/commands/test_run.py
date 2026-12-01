@@ -306,3 +306,78 @@ def test_cli_run_submit_detached_does_not_start_worker_and_watch_stops_worker(
     assert watched_code == 0
     assert "Run completed" in watched_res.stdout
     assert worker_running_after_watch is False
+
+
+def test_cli_run_cancel_group_subtree_and_invalid_group() -> None:
+    """Verify hq run cancel --group routes subtree cancellation and rejects bad paths."""
+    mock_client = MagicMock()
+    now = datetime.now(UTC)
+    mock_report = RunStatusReport(
+        run_id="run-cli-grp",
+        owner="alice",
+        state=RunState.RUNNING,
+        total_jobs=2,
+        completed_jobs=0,
+        failed_jobs=0,
+        running_jobs=1,
+        pending_jobs=0,
+        created_at=now,
+        updated_at=now,
+    )
+    mock_client.cancel_group = AsyncMock(return_value=mock_report)
+
+    with patch(
+        "hexaqueue_cli.commands.run.LocalClientAdapter", return_value=mock_client
+    ):
+        res = runner.invoke(
+            app,
+            ["run", "cancel", "run-cli-grp", "--group", "pkg/core", "--user", "alice"],
+        )
+        bad_res = runner.invoke(
+            app,
+            ["run", "cancel", "run-cli-grp", "-g", "pkg/..", "--user", "alice"],
+        )
+
+    ok_code = res.exit_code
+    bad_code = bad_res.exit_code
+    assert ok_code == 0
+    assert "Group 'pkg/core' in run 'run-cli-grp' cancelled" in res.stdout
+    mock_client.cancel_group.assert_awaited_once_with(
+        "run-cli-grp", ("pkg", "core"), user_id="alice", elevate=False
+    )
+    assert bad_code == 1
+    assert "Invalid group_path segment" in bad_res.stdout
+
+
+def test_cli_run_cancel_full_run() -> None:
+    """Verify hq run cancel without --group cancels the entire run."""
+    mock_client = MagicMock()
+    now = datetime.now(UTC)
+    mock_report = RunStatusReport(
+        run_id="run-cli-full",
+        owner="alice",
+        state=RunState.RUNNING,
+        total_jobs=2,
+        completed_jobs=0,
+        failed_jobs=0,
+        running_jobs=0,
+        pending_jobs=0,
+        created_at=now,
+        updated_at=now,
+    )
+    mock_client.cancel_run = AsyncMock(return_value=mock_report)
+
+    with patch(
+        "hexaqueue_cli.commands.run.LocalClientAdapter", return_value=mock_client
+    ):
+        res = runner.invoke(
+            app,
+            ["run", "cancel", "run-cli-full", "--user", "alice", "--admin"],
+        )
+
+    exit_code = res.exit_code
+    assert exit_code == 0
+    assert "Run 'run-cli-full' cancelled" in res.stdout
+    mock_client.cancel_run.assert_awaited_once_with(
+        "run-cli-full", user_id="alice", elevate=True
+    )

@@ -37,8 +37,10 @@ class DashboardJobAction(BaseModel):
 
     Args:
         action: Target lifecycle action ('hold', 'release', 'cancel').
-        reason: Optional human-readable reason for audit log.
+        admin_token: Optional administrative elevation token.
+        cascade: When ``True`` and ``action == 'cancel'``, cancel downstream DAG dependents.
         elevate: Positive confirmation to use administrative override.
+        reason: Optional human-readable reason for audit log.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -47,6 +49,10 @@ class DashboardJobAction(BaseModel):
     admin_token: str | None = Field(
         default=None,
         description="Administrative elevation token",
+    )
+    cascade: bool = Field(
+        default=False,
+        description="Also cancel transitive downstream dependents when action is cancel",
     )
     elevate: bool = Field(
         default=False,

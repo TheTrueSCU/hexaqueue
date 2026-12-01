@@ -224,3 +224,21 @@ def test_job_template_env_interpolation():
     resolved = engine.expand_groups(groups=[group])
     assert resolved.jobs[0].env["OUTPUT_PATH"] == "/var/app/out.log"
     assert resolved.jobs[0].command == "write --path /var/app/out.log"
+
+
+def test_group_expansion_stamps_nested_and_interpolated_group_path() -> None:
+    """Verify nested group expansion preserves interpolated group_path segments."""
+    engine = GroupExpansionEngine(run_id="hier-run")
+    leaf = JobGroupSpec(
+        id="tier-{{ env }}",
+        matrix={"env": ["dev", "prod"]},
+        jobs=[JobTemplateSpec(id="check-{{ env }}", command="echo {{ env }}")],
+    )
+    parent = JobGroupSpec(id="platform", groups=[leaf])
+    resolved = engine.expand_groups(groups=[parent])
+
+    by_id = {job.id: job for job in resolved.jobs}
+    dev_path = by_id["check-dev"].group_path
+    prod_path = by_id["check-prod"].group_path
+    assert dev_path == ("platform", "tier-dev")
+    assert prod_path == ("platform", "tier-prod")
