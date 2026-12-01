@@ -15,6 +15,59 @@ concurrency:
 
 jobs:
   # =========================================================================
+  # Stage 0: Path & Surface Classification (Fast Fail-Safe Scope Detection)
+  # =========================================================================
+  changes:
+    name: Detect Changed CI Surfaces
+    runs-on: ubuntu-latest
+    outputs:
+      iac: ${{ steps.filter.outputs.iac }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+      diagrams: ${{ steps.filter.outputs.diagrams }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify Changed Paths
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            {
+              echo "iac=true"
+              echo "e2e=true"
+              echo "diagrams=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          else
+            CHANGED=$(git diff --name-only "${{ github.event.before }}..${{ github.sha }}" 2>/dev/null || git diff --name-only HEAD~1..HEAD)
+          fi
+
+          iac="false"
+          e2e="false"
+          diagrams="false"
+
+          if echo "$CHANGED" | grep -qE '^(deploy/|.*\.tf$|.*\.tfvars$|.*\.sh$|.*Dockerfile|\.github/workflows/ci\.yml$)'; then
+            iac="true"
+          fi
+          if echo "$CHANGED" | grep -qE '^(packages/hexaqueue_dashboard/|packages/hexaqueue_server/|packages/hexaqueue_core/|tests/e2e/|pyproject\.toml$|uv\.lock$|\.github/workflows/ci\.yml$)'; then
+            e2e="true"
+          fi
+          if echo "$CHANGED" | grep -qE '^(packages/.*/src/|docs/assets/|scripts/docs/|pyproject\.toml$|\.github/workflows/ci\.yml$)'; then
+            diagrams="true"
+          fi
+
+          {
+            echo "iac=$iac"
+            echo "e2e=$e2e"
+            echo "diagrams=$diagrams"
+          } >> "$GITHUB_OUTPUT"
+
+  # =========================================================================
   # Stage 1: Fast Quality Gate & Schema Governance (Fail-Fast Static Checks)
   # =========================================================================
   quality-gate:
@@ -53,6 +106,8 @@ jobs:
   # =========================================================================
   iac-gate:
     name: IaC Quality & Security Gate
+    needs: [changes]
+    if: needs.changes.outputs.iac == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -215,8 +270,8 @@ jobs:
 
   architecture-diagrams:
     name: Architecture Diagram Verification
-    needs: [quality-gate]
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: [changes, quality-gate]
+    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.diagrams == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -391,7 +446,8 @@ jobs:
   # =========================================================================
   e2e-a11y:
     name: E2E Browser & A11y Verification
-    needs: [test-suite]
+    needs: [changes, test-suite]
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -432,6 +488,7 @@ jobs:
   ci-success:
     name: CI Success (All Required Checks)
     needs:
+      - changes
       - quality-gate
       - iac-gate
       - cluster-probe
@@ -478,6 +535,7 @@ jobs:
       - name: Verify All Upstream Jobs Succeeded or Skipped
         run: |
           echo "Evaluating CI pipeline status:"
+          echo "  Changed CI Surfaces:          ${{ needs.changes.result }}"
           echo "  Pre-Commit Quality Gate:      ${{ needs.quality-gate.result }}"
           echo "  IaC Quality & Security Gate:  ${{ needs.iac-gate.result }}"
           echo "  Cluster Discovery Probe:      ${{ needs.cluster-probe.result }}"
@@ -488,6 +546,7 @@ jobs:
           echo "  Mutation Verification:        ${{ needs.mutation-verification.result }}"
 
           results=(
+            "${{ needs.changes.result }}"
             "${{ needs.quality-gate.result }}"
             "${{ needs.iac-gate.result }}"
             "${{ needs.cluster-probe.result }}"
