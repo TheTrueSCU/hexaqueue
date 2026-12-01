@@ -29,6 +29,7 @@ class JobSpec(BaseModel):
         command: Executable command string or entrypoint.
         args: List of command-line arguments.
         env: Dictionary of environment variables.
+        group_path: Hierarchical group path segments from outermost to innermost.
         resources: Compute and hardware requirements.
         collateral_ids: Associated collateral bundle IDs required by this job.
         tags: Categorization tags for node affinity and filtering.
@@ -36,6 +37,11 @@ class JobSpec(BaseModel):
         status: Current lifecycle state and history.
         created_at: Creation timestamp in UTC.
         updated_at: Last update timestamp in UTC.
+
+    Notes/Architectural Intent:
+        Stores immutable leaf task metadata including optional ``group_path``
+        hierarchy segments preserved from group/suite compilation so runs trees
+        and subtree cancellation operate on logical hierarchy prefixes.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -47,6 +53,10 @@ class JobSpec(BaseModel):
     args: list[str] = Field(default_factory=list, description="Command arguments")
     env: dict[str, str] = Field(
         default_factory=dict, description="Environment variables"
+    )
+    group_path: tuple[str, ...] = Field(
+        default=(),
+        description="Hierarchical group path segments from outermost to innermost (e.g. ('slice-01',))",
     )
     resources: ResourceRequirements = Field(
         default_factory=ResourceRequirements, description="Resource requirements"
@@ -118,6 +128,14 @@ class JobSpec(BaseModel):
         if not self.command.strip():
             msg = "Job command cannot be empty"
             raise ValueError(msg)
+        for seg in self.group_path:
+            stripped = seg.strip()
+            if not stripped or stripped in (".", "..") or "/" in seg or "\\" in seg:
+                msg = (
+                    f"Invalid group_path segment {seg!r}: segments must be non-empty "
+                    "and cannot contain path separators or traversal tokens"
+                )
+                raise ValueError(msg)
         if self.owner == "default" and self.user != "default":
             object.__setattr__(self, "owner", self.user)
         elif self.owner == "default":

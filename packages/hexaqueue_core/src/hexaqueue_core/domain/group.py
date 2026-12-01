@@ -326,6 +326,7 @@ class GroupExpansionEngine:
         accumulated_jobs: list[JobSpec],
         raw_dependencies: dict[str, list[str]],
         group_job_map: dict[str, list[str]],
+        group_path: tuple[str, ...] = (),
     ) -> list[str]:
         """Recursively process a group, expanding its matrix/params and child elements.
 
@@ -346,6 +347,8 @@ class GroupExpansionEngine:
 
         for p_ctx in param_contexts:
             scoped_context = {**context, **p_ctx}
+            group_seg = _interpolate_string(group.id, scoped_context)
+            next_group_path = (*group_path, group_seg)
             interpolated_env = {
                 k: _interpolate_string(v, scoped_context) for k, v in curr_env.items()
             }
@@ -358,6 +361,7 @@ class GroupExpansionEngine:
                     inherited_resources=curr_resources,
                     context=scoped_context,
                     inherited_group_deps=curr_group_deps,
+                    group_path=next_group_path,
                 )
                 accumulated_jobs.append(job_spec)
                 all_created_job_ids.append(job_spec.id)
@@ -375,6 +379,7 @@ class GroupExpansionEngine:
                     accumulated_jobs=accumulated_jobs,
                     raw_dependencies=raw_dependencies,
                     group_job_map=group_job_map,
+                    group_path=next_group_path,
                 )
                 all_created_job_ids.extend(child_job_ids)
 
@@ -389,6 +394,7 @@ class GroupExpansionEngine:
         inherited_resources: ResourceRequirements,
         context: dict[str, Any],
         inherited_group_deps: list[str],
+        group_path: tuple[str, ...] = (),
     ) -> tuple[JobSpec, list[str]]:
         """Interpolate and construct a concrete JobSpec from a JobTemplateSpec."""
         full_context = {**inherited_env, **context}
@@ -425,6 +431,7 @@ class GroupExpansionEngine:
             command=job_command,
             args=job_args,
             env=job_env,
+            group_path=group_path,
             resources=job_resources,
             tags=job_tags,
             collateral_ids=collateral_ids,

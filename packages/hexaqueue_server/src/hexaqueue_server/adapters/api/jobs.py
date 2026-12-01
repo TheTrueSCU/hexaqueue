@@ -219,10 +219,16 @@ def create_jobs_router() -> APIRouter:
         job_id: str,
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
         auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        cascade: Annotated[bool, Query()] = False,
     ) -> JobSpec:
-        """Cancel an individual job."""
+        """Cancel an individual job and optionally cascade to downstream dependents."""
         user_id, is_elevated = auth
-        cmd = CancelJobCommand(job_id=job_id, user_id=user_id, elevate=is_elevated)
+        cmd = CancelJobCommand(
+            job_id=job_id,
+            cascade=cascade,
+            user_id=user_id,
+            elevate=is_elevated,
+        )
         return _dispatch(pipeline, cmd)
 
     # 8. Complete Leased Task Job

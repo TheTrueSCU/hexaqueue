@@ -20,7 +20,12 @@ from hexaqueue_cli.domain.session import (
     get_default_session,
     resolve_controller_url,
 )
-from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
+from hexaqueue_cli.infra.options import (
+    format_option,
+    parse_group_path,
+    resolve_format,
+    url_option,
+)
 from hexaqueue_core.domain.config import ExecutionMode
 from hexaqueue_core.domain.lifecycle import RunState
 from hexaqueue_core.domain.notification import (
@@ -225,6 +230,12 @@ def list_runs_cmd(
 @app.command("cancel")
 def cancel_run_cmd(
     run_id: str = typer.Argument(..., help="Run ID to cancel"),
+    group: str | None = typer.Option(
+        None,
+        "--group",
+        "-g",
+        help="Optional slash-separated group path prefix within the run (e.g. 'suite-a/unit')",
+    ),
     admin: bool = typer.Option(
         False,
         "--admin",
@@ -238,24 +249,36 @@ def cancel_run_cmd(
     ),
     url: str | None = url_option(),
 ) -> None:
-    """Cancel an active pipeline run.
+    """Cancel an active pipeline run or hierarchical group subtree.
 
     Args:
         run_id: Pipeline run identifier.
+        group: Optional slash-separated group path prefix to cancel only that subtree.
         admin: Explicit administrative elevation.
         user: Requesting user identity.
         url: Optional remote controller base URL.
 
     Notes/Architectural Intent:
         Enforces least privilege: administrative cancellation of runs submitted by other
-        users requires explicit positive elevation (--admin).
+        users requires explicit positive elevation (--admin). When ``--group`` is supplied,
+        cancels only active jobs matching the hierarchical prefix without stopping sibling
+        groups in the run.
     """
 
     async def _cancel() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
-            report = await client.cancel_run(run_id, user_id=user, elevate=admin)
-            console.print(f"[bold yellow]✓[/] Run '{report.run_id}' cancelled.")
+            if group is not None:
+                segments = parse_group_path(group)
+                report = await client.cancel_group(
+                    run_id, segments, user_id=user, elevate=admin
+                )
+                console.print(
+                    f"[bold yellow]✓[/] Group '{group}' in run '{report.run_id}' cancelled."
+                )
+            else:
+                report = await client.cancel_run(run_id, user_id=user, elevate=admin)
+                console.print(f"[bold yellow]✓[/] Run '{report.run_id}' cancelled.")
         except Exception as e:
             console.print(f"[bold red]Error cancelling run '{run_id}':[/] {e}")
             raise typer.Exit(code=1) from e

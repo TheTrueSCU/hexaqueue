@@ -153,3 +153,79 @@ async def test_jobs_table_filtering_kpis_and_events(
     events["cancel_run"](SimpleNamespace(args={"run_id": "r-1"}))
     await dialog_btns["Confirm Cancel Run"]()
     assert mutated == 4
+
+
+@pytest.mark.asyncio
+async def test_jobs_table_group_prefix_filter_and_cascade_cancel_dialog(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+) -> None:
+    """Verify filter_jobs matches group prefixes and row kill confirms cascade dependents."""
+    j_core = JobSpec(
+        id="j-f-core",
+        run_id="r-grp",
+        name="core-unit",
+        command="echo 1",
+        group_path=("packages", "core", "unit"),
+        status=JobStatus(state=JobState.PENDING),
+    )
+    j_cli = JobSpec(
+        id="j-f-cli",
+        run_id="r-grp",
+        name="cli-unit",
+        command="echo 2",
+        group_path=("packages", "cli", "unit"),
+        status=JobStatus(state=JobState.PENDING),
+    )
+
+    by_group = jobs_mod.filter_jobs([j_core, j_cli], search_text="r-grp:packages/core")
+    assert [j.id for j in by_group] == ["j-f-core"]
+
+    events: dict[str, Any] = {}
+    dialog_btns: dict[str, Any] = {}
+
+    def _cap_btn(label: str = "", *_a: object, **kwargs: Any) -> Any:
+        if "on_click" in kwargs:
+            dialog_btns[label] = kwargs["on_click"]
+        return fake_el()
+
+    fake_ui = SimpleNamespace(
+        label=lambda *_a, **_k: fake_el(),
+        table=lambda *_a, **_k: _FakeTable(events),
+        dialog=lambda *_a, **_k: fake_el(),
+        card=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        column=lambda *_a, **_k: fake_el(),
+        switch=lambda *_a, **_k: fake_el(),
+        timer=lambda *_a, **_k: fake_el(),
+        button=_cap_btn,
+        html=lambda *_a, **_k: fake_el(),
+        notify=lambda *_a, **_k: None,
+        navigate=SimpleNamespace(reload=lambda: None, to=lambda *_a, **_k: None),
+    )
+    monkeypatch.setattr(jobs_mod, "ui", fake_ui)
+    monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(logs_mod, "ui", fake_ui)
+
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    await controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id="r-grp", name="grp"),
+            jobs=[j_core, j_cli],
+            dependencies={"j-f-cli": ["j-f-core"]},
+        )
+    )
+    runs_list = await controller.list_runs()
+    pipeline = create_hexaqueue_execution_pipeline(controller=controller)
+    ident = Identity(user_id="rjdw", roles=frozenset({"admin"}))
+
+    await jobs_mod.render_jobs_section(
+        pipeline, ident, jobs=[j_core, j_cli], runs=runs_list
+    )
+    await events["cancel_job"](SimpleNamespace(args={"job_id": "j-f-core"}))
+    assert "Confirm Cancel Job" in dialog_btns
+    await dialog_btns["Confirm Cancel Job"]()
+
+    cli_after = await controller.get_job("j-f-cli")
+    assert cli_after.outcome == TerminalOutcome.CANCELLED

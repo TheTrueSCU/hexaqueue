@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelRunCommand,
     GetRunStatusQuery,
     SubmitRunCommand,
@@ -113,3 +114,63 @@ def test_cancel_run_and_status_permissions(
         CancelRunCommand(run_id="run-secure-1", user_id="charlie", elevate=True)
     )
     assert rep.run_id == "run-secure-1"
+
+
+def test_cancel_group_permissions_and_subtree_isolation(
+    hermetic_cqrs_pipeline: tuple[Any, Any],
+) -> None:
+    """Verify CancelGroupCommand enforces RBAC and cancels only matching subtree."""
+    from hexaqueue_core.domain.cqrs import GetJobQuery
+    from hexaqueue_core.domain.lifecycle import TerminalOutcome
+
+    _, pipeline = hermetic_cqrs_pipeline
+    run_spec = RunSpec(id="run-grp-cqrs", name="Group CQRS")
+    jobs = [
+        JobSpec(
+            id="jg-alpha",
+            run_id="run-grp-cqrs",
+            name="alpha",
+            command="sleep 10",
+            group_path=("alpha", "unit"),
+            tags=["owner:alice"],
+        ),
+        JobSpec(
+            id="jg-beta",
+            run_id="run-grp-cqrs",
+            name="beta",
+            command="sleep 10",
+            group_path=("beta", "unit"),
+            tags=["owner:alice"],
+        ),
+    ]
+    pipeline.execute(SubmitRunCommand(run_spec=run_spec, jobs=jobs, user_id="alice"))
+
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            CancelGroupCommand(
+                run_id="run-grp-cqrs",
+                group_path=("alpha",),
+                user_id="bob",
+                elevate=False,
+            )
+        )
+
+    rep = pipeline.execute(
+        CancelGroupCommand(
+            run_id="run-grp-cqrs",
+            group_path=("alpha",),
+            user_id="bob",
+            elevate=True,
+        )
+    )
+    rep_id = rep.run_id
+    assert rep_id == "run-grp-cqrs"
+
+    alpha_job = pipeline.execute(
+        GetJobQuery(job_id="jg-alpha", user_id="alice", elevate=False)
+    )
+    beta_job = pipeline.execute(
+        GetJobQuery(job_id="jg-beta", user_id="alice", elevate=False)
+    )
+    assert alpha_job.outcome == TerminalOutcome.CANCELLED
+    assert beta_job.outcome is None

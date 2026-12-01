@@ -810,6 +810,47 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                 },
             )
 
+    async def _cancel_single_job_unlocked(
+        self, job_id: str, *, reason: str
+    ) -> JobSpec | None:
+        """Cancel one non-terminal job, unpin collateral, and settle budget (caller holds _lock)."""
+        current = self._jobs[job_id]
+        if current.state == JobState.DONE:
+            return None
+        await self._queue.remove(job_id)
+        cancelled_job = current.model_copy(
+            update={
+                "status": JobStatus(
+                    state=JobState.DONE,
+                    outcome=TerminalOutcome.CANCELLED,
+                    reason=reason,
+                )
+            }
+        )
+        self._jobs[job_id] = cancelled_job
+        if self._collateral_service and current.collateral_ids:
+            for cid in current.collateral_ids:
+                with contextlib.suppress(Exception):
+                    await self._collateral_service.unpin_bundle(cid)
+        await self._settle_or_release_job_budget(
+            job_id=job_id,
+            outcome=TerminalOutcome.CANCELLED,
+            walltime_seconds=(
+                0.0
+                if current.state
+                in (
+                    JobState.PENDING,
+                    JobState.PROVISIONING,
+                    JobState.SUBMITTED,
+                )
+                else 1.0
+            ),
+        )
+        await self._dispatcher.async_dispatch_job_event(
+            cancelled_job, NotificationTrigger.CANCELLED
+        )
+        return cancelled_job
+
     async def cancel_run(self, run_id: str) -> RunStatusReport:
         """Cancel run and all active / pending jobs."""
         await self._check_leadership()
@@ -821,40 +862,9 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
 
             submission = self._runs[run_id]
             for job in submission.jobs:
-                current = self._jobs[job.id]
-                if current.state != JobState.DONE:
-                    await self._queue.remove(job.id)
-                    cancelled_job = current.model_copy(
-                        update={
-                            "status": JobStatus(
-                                state=JobState.DONE,
-                                outcome=TerminalOutcome.CANCELLED,
-                                reason="Run cancelled by user request",
-                            )
-                        }
-                    )
-                    self._jobs[job.id] = cancelled_job
-                    if self._collateral_service and current.collateral_ids:
-                        for cid in current.collateral_ids:
-                            with contextlib.suppress(Exception):
-                                await self._collateral_service.unpin_bundle(cid)
-                    await self._settle_or_release_job_budget(
-                        job_id=job.id,
-                        outcome=TerminalOutcome.CANCELLED,
-                        walltime_seconds=(
-                            0.0
-                            if current.state
-                            in (
-                                JobState.PENDING,
-                                JobState.PROVISIONING,
-                                JobState.SUBMITTED,
-                            )
-                            else 1.0
-                        ),
-                    )
-                    await self._dispatcher.async_dispatch_job_event(
-                        cancelled_job, NotificationTrigger.CANCELLED
-                    )
+                await self._cancel_single_job_unlocked(
+                    job.id, reason="Run cancelled by user request"
+                )
 
             await self._dispatcher.async_dispatch_run_event(
                 submission.run_spec, NotificationTrigger.CANCELLED
@@ -866,11 +876,79 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
 
         return await self.get_run_status(run_id)
 
-    async def cancel_job(self, job_id: str) -> JobSpec:
-        """Cancel an individual job and remove it from scheduling queue.
+    async def cancel_group(
+        self, run_id: str, group_path: Sequence[str]
+    ) -> RunStatusReport:
+        """Cancel all non-terminal jobs within a run matching a group_path prefix.
+
+        Args:
+            run_id: Pipeline run identifier containing the target group.
+            group_path: Hierarchical group path segments from outermost to innermost.
+
+        Returns:
+            Updated RunStatusReport reflecting cancelled subtree jobs.
+
+        Raises:
+            HexaqueueError: If group_path is invalid, run is missing, or no jobs match.
+        """
+        raw_segments = tuple(group_path)
+        if not raw_segments:
+            msg = "group_path must contain at least one segment"
+            raise HexaqueueError(msg)
+        cleaned: list[str] = []
+        for seg in raw_segments:
+            stripped = str(seg).strip()
+            if not stripped or stripped in (".", "..") or "/" in seg or "\\" in seg:
+                msg = f"Invalid group_path segment {seg!r}"
+                raise HexaqueueError(msg)
+            cleaned.append(stripped)
+        prefix = tuple(cleaned)
+
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        cancelled_ids: list[str] = []
+        async with self._lock:
+            if run_id not in self._runs:
+                msg = f"Run with ID '{run_id}' not found"
+                raise HexaqueueError(msg)
+
+            submission = self._runs[run_id]
+            matched_jobs = [
+                self._jobs[j.id]
+                for j in submission.jobs
+                if self._jobs[j.id].group_path[: len(prefix)] == prefix
+            ]
+            if not matched_jobs:
+                msg = (
+                    f"No jobs matching group path '{'/'.join(prefix)}' "
+                    f"in run '{run_id}'"
+                )
+                raise HexaqueueError(msg)
+
+            reason = f"Group '{'/'.join(prefix)}' cancelled by user request"
+            for mjob in matched_jobs:
+                res = await self._cancel_single_job_unlocked(mjob.id, reason=reason)
+                if res is not None:
+                    cancelled_ids.append(mjob.id)
+
+            dag = self._dag_engines.get(run_id)
+            if dag is not None:
+                await self._advance_dependents(submission, dag)
+            await self._check_and_notify_run_completion(submission)
+            await self._persist_run_unlocked(run_id)
+
+        if self._lease_coordinator is not None:
+            for jid in cancelled_ids:
+                await self._lease_coordinator.cancel_task(jid)
+
+        return await self.get_run_status(run_id)
+
+    async def cancel_job(self, job_id: str, *, cascade: bool = False) -> JobSpec:
+        """Cancel an individual job and optionally its transitive downstream dependents.
 
         Args:
             job_id: Identifier of the job to cancel.
+            cascade: If True, also cancel transitive downstream DAG dependents.
 
         Returns:
             Updated JobSpec with CANCELLED terminal outcome.
@@ -880,62 +958,44 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
         """
         await self._check_leadership()
         await self._ensure_hydrated()
-        if self._lease_coordinator is not None:
-            await self._lease_coordinator.cancel_task(job_id)
+        cancelled_ids: list[str] = []
         async with self._lock:
             if job_id not in self._jobs:
                 msg = f"Job with ID '{job_id}' not found"
                 raise HexaqueueError(msg)
 
             current = self._jobs[job_id]
-            if current.state != JobState.DONE:
-                await self._queue.remove(job_id)
-                cancelled_job = current.model_copy(
-                    update={
-                        "status": JobStatus(
-                            state=JobState.DONE,
-                            outcome=TerminalOutcome.CANCELLED,
-                            reason="Job cancelled by user request",
-                        )
-                    }
-                )
-                self._jobs[job_id] = cancelled_job
+            submission = self._runs.get(current.run_id)
+            dag = self._dag_engines.get(current.run_id)
 
-                # Unpin collateral bundles upon job cancellation
-                if self._collateral_service and current.collateral_ids:
-                    for cid in current.collateral_ids:
-                        with contextlib.suppress(Exception):
-                            await self._collateral_service.unpin_bundle(cid)
+            targets: list[tuple[str, str]] = [(job_id, "Job cancelled by user request")]
+            if cascade and dag is not None:
+                downstream = dag.get_downstream_dependents({job_id})
+                cascade_reason = f"Cancelled via cascade from upstream job '{job_id}'"
+                for dep_id in sorted(downstream):
+                    if dep_id in self._jobs:
+                        targets.append((dep_id, cascade_reason))
 
-                await self._settle_or_release_job_budget(
-                    job_id=job_id,
-                    outcome=TerminalOutcome.CANCELLED,
-                    walltime_seconds=(
-                        0.0
-                        if current.state
-                        in (
-                            JobState.PENDING,
-                            JobState.PROVISIONING,
-                            JobState.SUBMITTED,
-                        )
-                        else 1.0
-                    ),
-                )
+            for tid, reason in targets:
+                cancelled = await self._cancel_single_job_unlocked(tid, reason=reason)
+                if cancelled is not None:
+                    cancelled_ids.append(tid)
 
-                await self._dispatcher.async_dispatch_job_event(
-                    cancelled_job, NotificationTrigger.CANCELLED
-                )
-
-                submission = self._runs.get(cancelled_job.run_id)
-                dag = self._dag_engines.get(cancelled_job.run_id)
+            if cancelled_ids:
                 if submission and dag:
                     await self._advance_dependents(submission, dag)
                     await self._check_and_notify_run_completion(submission)
-                    await self._persist_run_unlocked(cancelled_job.run_id)
+                    await self._persist_run_unlocked(current.run_id)
                 else:
-                    await self._persist_job(cancelled_job)
+                    await self._persist_job(self._jobs[job_id])
 
-            return self._jobs[job_id]
+            result_job = self._jobs[job_id]
+
+        if self._lease_coordinator is not None:
+            for tid in cancelled_ids or [job_id]:
+                await self._lease_coordinator.cancel_task(tid)
+
+        return result_job
 
     async def hold_job(self, job_id: str) -> JobSpec:
         """Place an administrative hold on a pending job.

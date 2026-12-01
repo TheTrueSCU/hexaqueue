@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 from typing import Any
 
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelRunCommand,
     GetRunStatusQuery,
     ListRunsQuery,
@@ -121,6 +122,17 @@ class RunsCqrsMixin(BaseCqrsService):
         )
         return await self.controller.submit_run(submission)
 
+    async def _authorize_run_mutation(
+        self, run_id: str, user_id: str, elevate: bool, action: str
+    ) -> None:
+        """Verify run existence and caller authorization for run-scoped mutations."""
+        await self.controller.get_run_status(run_id)
+        if not elevate:
+            jobs = await self.controller.list_jobs()
+            run_jobs = [j for j in jobs if j.run_id == run_id]
+            for j in run_jobs:
+                _check_job_mutation_permission(j, user_id, elevate, action)
+
     async def handle_cancel_run(self, cmd: CancelRunCommand) -> RunStatusReport:
         """Handle CancelRunCommand.
 
@@ -133,16 +145,27 @@ class RunsCqrsMixin(BaseCqrsService):
         Raises:
             PermissionDeniedError: If unauthorized cross-tenant cancellation is attempted.
         """
-        await self.controller.get_run_status(cmd.run_id)
-        if not cmd.elevate:
-            jobs = await self.controller.list_jobs()
-            run_jobs = [j for j in jobs if j.run_id == cmd.run_id]
-            for j in run_jobs:
-                _check_job_mutation_permission(
-                    j, cmd.user_id, cmd.elevate, "cancel run"
-                )
-
+        await self._authorize_run_mutation(
+            cmd.run_id, cmd.user_id, cmd.elevate, "cancel run"
+        )
         return await self.controller.cancel_run(cmd.run_id)
+
+    async def handle_cancel_group(self, cmd: CancelGroupCommand) -> RunStatusReport:
+        """Handle CancelGroupCommand for hierarchical subtree cancellation.
+
+        Args:
+            cmd: Command payload specifying run_id and group_path prefix.
+
+        Returns:
+            Updated RunStatusReport reflecting cancelled subtree jobs.
+
+        Raises:
+            PermissionDeniedError: If unauthorized cross-tenant cancellation is attempted.
+        """
+        await self._authorize_run_mutation(
+            cmd.run_id, cmd.user_id, cmd.elevate, "cancel group"
+        )
+        return await self.controller.cancel_group(cmd.run_id, cmd.group_path)
 
     async def handle_get_run_status(self, qry: GetRunStatusQuery) -> RunStatusReport:
         """Handle GetRunStatusQuery.

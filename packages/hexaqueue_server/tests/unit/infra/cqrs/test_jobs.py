@@ -134,3 +134,52 @@ def test_job_queries_and_explainability(
         ExplainJobQuery(job_id="job-exp-1", requesting_user="bob", is_admin=True)
     )
     assert exp_admin.is_redacted is False
+
+
+def test_cancel_job_cascade_through_cqrs(
+    hermetic_cqrs_pipeline: tuple[Any, Any],
+) -> None:
+    """Verify CancelJobCommand(cascade=True) cancels downstream DAG dependents."""
+    from hexaqueue_core.domain.lifecycle import TerminalOutcome
+
+    _, pipeline = hermetic_cqrs_pipeline
+    run_spec = RunSpec(id="run-cas-cqrs", name="Cascade CQRS")
+    jobs = [
+        JobSpec(
+            id="j-parent",
+            run_id="run-cas-cqrs",
+            name="parent",
+            command="echo p",
+            tags=["owner:alice"],
+        ),
+        JobSpec(
+            id="j-child",
+            run_id="run-cas-cqrs",
+            name="child",
+            command="echo c",
+            tags=["owner:alice"],
+        ),
+    ]
+    pipeline.execute(
+        SubmitRunCommand(
+            run_spec=run_spec,
+            jobs=jobs,
+            dependencies={"j-child": ["j-parent"]},
+            user_id="alice",
+        )
+    )
+
+    cancelled = pipeline.execute(
+        CancelJobCommand(
+            job_id="j-parent",
+            cascade=True,
+            user_id="alice",
+            elevate=False,
+        )
+    )
+    assert cancelled.outcome == TerminalOutcome.CANCELLED
+
+    child = pipeline.execute(
+        GetJobQuery(job_id="j-child", user_id="alice", elevate=False)
+    )
+    assert child.outcome == TerminalOutcome.CANCELLED

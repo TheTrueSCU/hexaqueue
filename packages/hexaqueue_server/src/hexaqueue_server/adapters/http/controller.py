@@ -10,6 +10,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from pydantic import SecretStr
@@ -270,6 +271,32 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         data = await self._request("POST", f"/v1/runs/{run_id}/cancel")
         return RunStatusReport.model_validate(data)
 
+    async def cancel_group(
+        self, run_id: str, group_path: Sequence[str]
+    ) -> RunStatusReport:
+        """Cancel all active jobs within a hierarchical group path on the remote controller.
+
+        Args:
+            run_id: Pipeline run identifier owning the target group.
+            group_path: Hierarchical group path prefix segments to cancel.
+
+        Returns:
+            Updated RunStatusReport after cancelling the target subtree.
+
+        Raises:
+            HexaqueueError: If the controller request fails.
+
+        Notes/Architectural Intent:
+            URL-encodes individual path segments while keeping slash delimiters
+            expected by the FastAPI ``{group_path:path}`` route parameter.
+        """
+        encoded_run_id = quote(run_id, safe="")
+        encoded_group = "/".join(quote(segment, safe="") for segment in group_path)
+        data = await self._request(
+            "POST", f"/v1/runs/{encoded_run_id}/groups/{encoded_group}/cancel"
+        )
+        return RunStatusReport.model_validate(data)
+
     async def list_jobs(self) -> list[JobSpec]:
         """Retrieve all currently registered jobs from the remote controller.
 
@@ -338,19 +365,26 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         data = await self._request("GET", path)
         return [RunStatusReport.model_validate(item) for item in data]
 
-    async def cancel_job(self, job_id: str) -> JobSpec:
+    async def cancel_job(self, job_id: str, *, cascade: bool = False) -> JobSpec:
         """Cancel an individual job on the remote controller.
 
         Args:
             job_id: Unique job identifier.
+            cascade: If ``True``, also cancel transitive downstream dependents.
 
         Returns:
             Updated JobSpec with CANCELLED outcome.
 
         Raises:
             HexaqueueError: If the controller request fails.
+
+        Notes/Architectural Intent:
+            Omits the ``cascade`` query parameter when ``False`` so existing
+            controller endpoints and wire traces stay unchanged by default.
         """
-        data = await self._request("POST", f"/v1/jobs/{job_id}/cancel")
+        encoded_job_id = quote(job_id, safe="")
+        suffix = "?cascade=true" if cascade else ""
+        data = await self._request("POST", f"/v1/jobs/{encoded_job_id}/cancel{suffix}")
         return JobSpec.model_validate(data)
 
     async def hold_job(self, job_id: str) -> JobSpec:

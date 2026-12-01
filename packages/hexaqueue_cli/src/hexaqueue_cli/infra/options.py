@@ -19,9 +19,38 @@ from hexaqueue_cli.domain.options import OutputFormat
 
 __all__ = [
     "format_option",
+    "parse_group_path",
     "resolve_format",
     "url_option",
 ]
+
+
+def parse_group_path(raw_group: str) -> tuple[str, ...]:
+    """Parse and validate a slash-separated hierarchical group path string.
+
+    Args:
+        raw_group: CLI group path string (e.g. ``"suite-a/unit"``).
+
+    Returns:
+        Validated tuple of non-empty group path segments.
+
+    Raises:
+        ValueError: If the string is empty or contains blank, ``.``, ``..``, or
+            backslash segments.
+
+    Notes/Architectural Intent:
+        Matches the exact segment validation rules enforced by ``JobSpec`` and
+        ``CancelGroupCommand`` so CLI option parsing rejects malformed paths early.
+    """
+    if not raw_group:
+        msg = "Group path must not be empty."
+        raise ValueError(msg)
+    segments = tuple(raw_group.split("/"))
+    for segment in segments:
+        if not segment.strip() or segment in {".", ".."} or "\\" in segment:
+            msg = f"Invalid group_path segment: '{segment}'."
+            raise ValueError(msg)
+    return segments
 
 
 def resolve_format(

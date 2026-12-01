@@ -201,3 +201,50 @@ def test_simulate_placement_endpoint(hermetic_api_client: TestClient) -> None:
     assert "items" in data
     assert "all_schedulable" in data
     assert len(data["items"]) == 1
+
+
+def test_cancel_job_cascade_query_param(hermetic_api_client: TestClient) -> None:
+    """Verify POST /v1/jobs/{job_id}/cancel?cascade=true cancels dependents."""
+    client = hermetic_api_client
+    payload = {
+        "run_spec": {
+            "id": "run-api-cascade",
+            "name": "api-cascade",
+            "tags": ["owner:alice"],
+        },
+        "jobs": [
+            {
+                "id": "j-api-parent",
+                "run_id": "run-api-cascade",
+                "name": "parent",
+                "command": "echo parent",
+                "tags": ["owner:alice"],
+            },
+            {
+                "id": "j-api-child",
+                "run_id": "run-api-cascade",
+                "name": "child",
+                "command": "echo child",
+                "tags": ["owner:alice"],
+            },
+        ],
+        "dependencies": {"j-api-child": ["j-api-parent"]},
+    }
+    post_resp = client.post(
+        "/v1/runs", json=payload, headers={"X-Hexaqueue-User": "alice"}
+    )
+    post_code = post_resp.status_code
+    assert post_code == 201
+
+    resp = client.post(
+        "/v1/jobs/j-api-parent/cancel?cascade=true",
+        headers={"X-Hexaqueue-User": "alice"},
+    )
+    cancel_code = resp.status_code
+    assert cancel_code == 200
+    assert resp.json()["status"]["outcome"] == "CANCELLED"
+
+    child_resp = client.get(
+        "/v1/jobs/j-api-child", headers={"X-Hexaqueue-User": "alice"}
+    )
+    assert child_resp.json()["status"]["outcome"] == "CANCELLED"

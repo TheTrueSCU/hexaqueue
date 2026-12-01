@@ -20,6 +20,7 @@ def test_job_spec_defaults() -> None:
     assert job.resources is not None
     assert job.state == JobState.SUBMITTED
     assert job.outcome is None
+    assert job.group_path == ()
 
 
 def test_job_spec_empty_validation_fails() -> None:
@@ -29,3 +30,26 @@ def test_job_spec_empty_validation_fails() -> None:
 
     with pytest.raises(ValueError, match="Job command cannot be empty"):
         JobSpec(id="job-1", run_id="run-1", name="invalid", command="   ")
+
+
+def test_job_spec_group_path_validation() -> None:
+    """Verify group_path stores clean hierarchy segments and rejects traversal or blanks."""
+    grouped = JobSpec(
+        id="job-g1",
+        run_id="run-1",
+        name="grouped",
+        command="echo ok",
+        group_path=("packages", "core"),
+    )
+    gp = grouped.group_path
+    assert gp == ("packages", "core")
+
+    for bad_path in [("",), ("  ",), ("ok", "."), ("ok", ".."), ("a/b",), ("a\\b",)]:
+        with pytest.raises(ValueError, match="Invalid group_path segment"):
+            JobSpec(
+                id="job-bad",
+                run_id="run-1",
+                name="bad",
+                command="echo bad",
+                group_path=bad_path,
+            )

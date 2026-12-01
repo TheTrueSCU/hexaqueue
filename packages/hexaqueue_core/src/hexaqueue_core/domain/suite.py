@@ -725,6 +725,7 @@ class SuiteCompiler:
         suite_task_map: dict[str, list[str]],
         task_job_map: dict[str, list[str]],
         parent_matrix_params: dict[str, Any] | None = None,
+        group_path: tuple[str, ...] = (),
     ) -> list[str]:
         """Recursively compile a suite node across its matrix combinations."""
         resolved_context = ContextResolver.resolve_suite_context(parent_context, suite)
@@ -751,6 +752,7 @@ class SuiteCompiler:
                     raw_dependencies=raw_dependencies,
                     task_job_map=task_job_map,
                     suite_matrix_params=combined_matrix_params,
+                    group_path=group_path,
                 )
                 created_suite_job_ids.extend(task_job_ids)
 
@@ -764,6 +766,7 @@ class SuiteCompiler:
                     suite_task_map=suite_task_map,
                     task_job_map=task_job_map,
                     parent_matrix_params=combined_matrix_params,
+                    group_path=(*group_path, child_suite.id),
                 )
                 created_suite_job_ids.extend(child_job_ids)
 
@@ -779,6 +782,7 @@ class SuiteCompiler:
         raw_dependencies: dict[str, list[str]],
         task_job_map: dict[str, list[str]],
         suite_matrix_params: dict[str, Any] | None = None,
+        group_path: tuple[str, ...] = (),
     ) -> list[str]:
         """Compile a leaf task across its matrix combinations into concrete JobSpecs."""
         resolved_context = ContextResolver.resolve_task_context(parent_context, task)
@@ -823,6 +827,7 @@ class SuiteCompiler:
                 command=job_command,
                 args=job_args,
                 env=job_env,
+                group_path=group_path,
                 resources=resolved_context.resources,
                 collateral_ids=job_collateral,
                 tags=job_tags,

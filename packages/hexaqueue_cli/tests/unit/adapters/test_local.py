@@ -269,10 +269,14 @@ async def test_remote_client_adapter_mock_transport(tmp_path: Path) -> None:
             return httpx.Response(200, json=[])
         if path == "/v1/runs":
             return httpx.Response(200, json=[run_report.model_dump(mode="json")])
+        if path == "/v1/runs/run-remote-1":
+            return httpx.Response(200, json=run_report.model_dump(mode="json"))
         if path == "/v1/suites":
             return httpx.Response(201, json=run_report.model_dump(mode="json"))
         if path == "/v1/jobs":
             return httpx.Response(200, json=[job.model_dump(mode="json")])
+        if path == "/v1/jobs/job-remote-1":
+            return httpx.Response(200, json=job.model_dump(mode="json"))
         if path == "/v1/jobs/job-remote-1/explain":
             report = SchedulingDecisionReport(
                 job_id="job-remote-1",
@@ -334,6 +338,10 @@ async def test_remote_client_adapter_mock_transport(tmp_path: Path) -> None:
         if path == f"/v1/collateral/{bundle.id}/promote":
             promoted_b = bundle.model_copy(update={"tier": CollateralTier.PERMANENT})
             return httpx.Response(200, json=promoted_b.model_dump(mode="json"))
+        if path == "/v1/runs/run-remote-1/groups/pkg/core/cancel":
+            return httpx.Response(200, json=run_report.model_dump(mode="json"))
+        if path == "/v1/jobs/job-remote-1/cancel":
+            return httpx.Response(200, json=job.model_dump(mode="json"))
         return httpx.Response(404, json={"detail": json.dumps({"path": path})})
 
     client = LocalClientAdapter(
@@ -400,3 +408,27 @@ async def test_remote_client_adapter_mock_transport(tmp_path: Path) -> None:
     assert promote_calls[0][2]["x-hexaqueue-user"] == "alice"
     assert promote_calls[0][2]["x-hexaqueue-elevate"] == "true"
     assert promote_calls[0][2]["x-hexaqueue-admin-token"] == "adm-secret"
+
+    grp_rep = await client.cancel_group(
+        "run-remote-1", ("pkg", "core"), user_id="alice"
+    )
+    assert grp_rep.run_id == "run-remote-1"
+
+    cas_job = await client.cancel_job(
+        "job-remote-1", user_id="alice", elevate=True, cascade=True
+    )
+    assert cas_job.id == "job-remote-1"
+    grp_calls = [
+        c for c in calls if c[1] == "/v1/runs/run-remote-1/groups/pkg/core/cancel"
+    ]
+    assert len(grp_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_local_client_remote_bastion_requires_elevation() -> None:
+    """Verify remote bastion session creation rejects un-elevated callers."""
+    from hexaqueue_core.domain.exceptions import PermissionDeniedError
+
+    adapter = LocalClientAdapter(controller_url="http://controller.local:8080")
+    with pytest.raises(PermissionDeniedError, match="--admin"):
+        await adapter.create_bastion_session("node-1", user_id="alice", elevate=False)

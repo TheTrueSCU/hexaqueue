@@ -39,6 +39,7 @@ from hexaqueue_core.domain.coordination import (
 )
 from hexaqueue_core.domain.cqrs import (
     BudgetReportResponse,
+    CancelGroupCommand,
     CancelJobCommand,
     CancelRunCommand,
     ClusterMetricsReport,
@@ -267,6 +268,7 @@ __all__ = [
     "BudgetReservation",
     "can_transition_collateral",
     "can_transition_job",
+    "CancelGroupCommand",
     "CancelJobCommand",
     "CancelRunCommand",
     "ChecksumMismatchError",

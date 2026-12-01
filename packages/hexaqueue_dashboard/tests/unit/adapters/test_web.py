@@ -693,3 +693,72 @@ def test_dashboard_list_runs_endpoint(
     runs = resp.json()
     assert len(runs) >= 1
     assert runs[0]["run_id"] == "run-dash-seed"
+
+
+def test_dashboard_cancel_group_and_cascade_job_endpoints(
+    hermetic_dashboard_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify dashboard group cancel route, 422 validation, and cascade job cancel."""
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
+    client = hermetic_dashboard_client
+
+    sub1 = {
+        "run_spec": {"id": "run-web-cas", "name": "web-cascade"},
+        "jobs": [
+            {
+                "id": "j-web-1",
+                "run_id": "run-web-cas",
+                "name": "p",
+                "command": "echo 1",
+                "group_path": ["pkg", "core"],
+            },
+            {
+                "id": "j-web-2",
+                "run_id": "run-web-cas",
+                "name": "c",
+                "command": "echo 2",
+                "group_path": ["pkg", "core"],
+            },
+            {
+                "id": "j-web-3",
+                "run_id": "run-web-cas",
+                "name": "other",
+                "command": "echo 3",
+                "group_path": ["pkg", "cli"],
+            },
+        ],
+        "dependencies": {"j-web-2": ["j-web-1"]},
+    }
+    sub1_resp = client.post("/dashboard/runs/submit?elevate=true", json=sub1)
+    assert sub1_resp.status_code == 201
+
+    cas_resp = client.post(
+        "/dashboard/jobs/j-web-1/action?elevate=true",
+        json={"action": "cancel", "cascade": True},
+    )
+    assert cas_resp.status_code == 200
+    jobs_after_cas = {
+        j["id"]: j
+        for j in client.get("/dashboard/jobs?elevate=true").json()
+        if j["run_id"] == "run-web-cas"
+    }
+    assert jobs_after_cas["j-web-1"]["status"]["outcome"] == "CANCELLED"
+    assert jobs_after_cas["j-web-2"]["status"]["outcome"] == "CANCELLED"
+    assert jobs_after_cas["j-web-3"]["status"]["outcome"] is None
+
+    grp_resp = client.post(
+        "/dashboard/runs/run-web-cas/groups/pkg/cli/cancel?elevate=true"
+    )
+    assert grp_resp.status_code == 200
+    jobs_after_grp = {
+        j["id"]: j
+        for j in client.get("/dashboard/jobs?elevate=true").json()
+        if j["run_id"] == "run-web-cas"
+    }
+    assert jobs_after_grp["j-web-3"]["status"]["outcome"] == "CANCELLED"
+
+    bad_resp = client.post(
+        "/dashboard/runs/run-web-cas/groups/pkg//cancel?elevate=true"
+    )
+    assert bad_resp.status_code == 422

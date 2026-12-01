@@ -21,6 +21,7 @@ from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 
 from hexaqueue_core.domain.collateral import CollateralBundle
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelJobCommand,
     CancelRunCommand,
     ClusterStatsReport,
@@ -217,6 +218,18 @@ def _dispatch[T](pipeline: ExecutionPipeline, msg: Any) -> T:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
         ) from exc
+
+
+def _parse_group_path_segments(group_path: str) -> tuple[str, ...]:
+    """Validate and split a slash-delimited dashboard group path into segments."""
+    segments = tuple(group_path.split("/"))
+    for segment in segments:
+        if not segment.strip() or segment in {".", ".."} or "\\" in segment:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid group_path segment: '{segment}'.",
+            )
+    return segments
 
 
 def _build_sse_snapshot(
@@ -515,7 +528,10 @@ def create_dashboard_router(
             return _dispatch(pip, cmd_rel)
         if action == "cancel":
             cmd_can = CancelJobCommand(
-                job_id=job_id, user_id=user_id, elevate=is_elevated
+                job_id=job_id,
+                cascade=action_req.cascade,
+                user_id=user_id,
+                elevate=is_elevated,
             )
             return _dispatch(pip, cmd_can)
 
@@ -615,6 +631,30 @@ def create_dashboard_router(
         return _dispatch(
             pip,
             CancelRunCommand(run_id=run_id, user_id=user_id, elevate=is_elevated),
+        )
+
+    # 15b. Cancel Group Subtree
+    @router.post(
+        "/runs/{run_id}/groups/{group_path:path}/cancel",
+        response_model=RunStatusReport,
+        summary="Cancel a hierarchical job group subtree via Dashboard",
+    )
+    def cancel_group(
+        run_id: str,
+        group_path: str,
+        pip: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> RunStatusReport:
+        segments = _parse_group_path_segments(group_path)
+        user_id, is_elevated = auth
+        return _dispatch(
+            pip,
+            CancelGroupCommand(
+                run_id=run_id,
+                group_path=segments,
+                user_id=user_id,
+                elevate=is_elevated,
+            ),
         )
 
     # 0. Tunnel & Host Heartbeat

@@ -33,7 +33,12 @@ from hexaqueue_cli.commands.suite import app as suite_app
 from hexaqueue_cli.commands.suite import run_suite_cmd
 from hexaqueue_cli.commands.workflow import app as workflow_app
 from hexaqueue_cli.domain.session import set_active_controller_url
-from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
+from hexaqueue_cli.infra.options import (
+    format_option,
+    parse_group_path,
+    resolve_format,
+    url_option,
+)
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_worker.domain.pty import PtySessionRequest
 
@@ -314,6 +319,17 @@ def logs_cmd(
 @app.command("cancel")
 def cancel_cmd(
     target_id: str = typer.Argument(..., help="Run ID or Job ID to cancel"),
+    group: str | None = typer.Option(
+        None,
+        "--group",
+        "-g",
+        help="Optional slash-separated group path prefix when cancelling a run subtree",
+    ),
+    cascade: bool = typer.Option(
+        False,
+        "--cascade",
+        help="Also cancel transitive downstream DAG dependents when cancelling a job",
+    ),
     admin: bool = typer.Option(
         False,
         "--admin",
@@ -327,21 +343,59 @@ def cancel_cmd(
     ),
     url: str | None = url_option(),
 ) -> None:
-    """Cancel an active pipeline run or individual job.
+    """Cancel an active pipeline run or individual job, or a run group subtree.
 
     Args:
         target_id: Identifier of the run or job to cancel.
+        group: Optional slash-separated group path prefix within a run.
+        cascade: When cancelling a job, also cancel downstream DAG dependents.
         admin: Assert explicit administrative elevation.
         user: Requesting user identity.
         url: Optional remote controller base URL.
 
     Notes/Architectural Intent:
-        Attempts run cancellation first, falling back to individual job cancellation.
-        Requires explicit --admin elevation for cross-user mutations.
+        Supports subtree group cancellation via ``--group`` and transitive DAG
+        cancellation via ``--cascade`` alongside standard run-then-job lookup.
+        Requires explicit ``--admin`` elevation for cross-user mutations.
     """
 
     async def _cancel() -> None:
+        if group is not None and cascade:
+            console.print(
+                "[bold red]Error:[/] '--group' and '--cascade' cannot be combined."
+            )
+            raise typer.Exit(code=1)
+
         client = LocalClientAdapter(controller_url=url)
+        if group is not None:
+            try:
+                segments = parse_group_path(group)
+                report = await client.cancel_group(
+                    target_id, segments, user_id=user, elevate=admin
+                )
+                console.print(
+                    f"[bold yellow]✓[/] Group '{group}' in run '{report.run_id}' cancelled."
+                )
+                return
+            except Exception as e:
+                console.print(
+                    f"[bold red]Error cancelling group '{group}' in '{target_id}':[/] {e}"
+                )
+                raise typer.Exit(code=1) from e
+
+        if cascade:
+            try:
+                job = await client.cancel_job(
+                    target_id, user_id=user, elevate=admin, cascade=True
+                )
+                console.print(
+                    f"[bold yellow]✓[/] Job '{job.id}' and downstream dependents cancelled."
+                )
+                return
+            except Exception as e:
+                console.print(f"[bold red]Error cancelling '{target_id}':[/] {e}")
+                raise typer.Exit(code=1) from e
+
         try:
             report = await client.cancel_run(target_id, user_id=user, elevate=admin)
             console.print(f"[bold yellow]✓[/] Run '{report.run_id}' cancelled.")

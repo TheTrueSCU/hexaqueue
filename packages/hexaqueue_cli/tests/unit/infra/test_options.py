@@ -2,8 +2,15 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from hexaqueue_cli.domain.options import OutputFormat
-from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
+from hexaqueue_cli.infra.options import (
+    format_option,
+    parse_group_path,
+    resolve_format,
+    url_option,
+)
 
 
 def test_format_option_factory() -> None:
@@ -58,3 +65,13 @@ def test_url_option_factory() -> None:
     assert opt.default is None
     assert opt.param_decls == ("--url", "--controller-url")
     assert opt.help == "Controller target"
+
+
+def test_parse_group_path_valid_and_invalid_segments() -> None:
+    """Verify parse_group_path splits clean segments and rejects malformed input."""
+    parsed = parse_group_path("suite-a/unit")
+    assert parsed == ("suite-a", "unit")
+
+    for bad in ("", "a//b", "a/../b", "a/.", "a\\b"):
+        with pytest.raises(ValueError, match="Group path|Invalid group_path"):
+            parse_group_path(bad)

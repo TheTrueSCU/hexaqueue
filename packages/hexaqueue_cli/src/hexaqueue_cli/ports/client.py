@@ -1,7 +1,7 @@
 """Client port interface for interacting with the scheduler backend."""
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 from hexaqueue_cli.domain.models import ClusterStatsReport
 from hexaqueue_core.domain.collateral import (
@@ -144,10 +144,53 @@ class ClientPort(ABC):
         """Cancel a pipeline run."""
 
     @abstractmethod
+    async def cancel_group(
+        self,
+        run_id: str,
+        group_path: Sequence[str],
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> RunStatusReport:
+        """Cancel all active jobs within a hierarchical group path.
+
+        Args:
+            run_id: Identifier of the target run.
+            group_path: Hierarchical group path prefix segments to cancel.
+            user_id: Requesting user identity.
+            elevate: Whether explicit admin elevation was requested.
+
+        Returns:
+            Updated run status report after group cancellation.
+
+        Notes/Architectural Intent:
+            Subtree cancellation stops only non-terminal jobs matching the prefix
+            and preserves sibling groups within the same pipeline run.
+        """
+
+    @abstractmethod
     async def cancel_job(
-        self, job_id: str, user_id: str = "default", elevate: bool = False
+        self,
+        job_id: str,
+        user_id: str = "default",
+        elevate: bool = False,
+        *,
+        cascade: bool = False,
     ) -> JobSpec:
-        """Cancel an individual job."""
+        """Cancel an individual job, optionally cascading to downstream dependents.
+
+        Args:
+            job_id: Identifier of the target job.
+            user_id: Requesting user identity.
+            elevate: Whether explicit admin elevation was requested.
+            cascade: When ``True``, also cancel transitive downstream dependents.
+
+        Returns:
+            Updated job specification after cancellation.
+
+        Notes/Architectural Intent:
+            Preserves existing single-job cancel semantics by default while
+            enabling explicit DAG cascade cancellation across dependents.
+        """
 
     @abstractmethod
     async def hold_job(

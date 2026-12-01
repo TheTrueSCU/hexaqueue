@@ -372,3 +372,24 @@ def test_suite_to_suite_dependency_resolution() -> None:
     order = result.topological_order()
     assert order.index("db_migrate") < order.index("seed_data")
     assert order.index("seed_data") < order.index("run_tests")
+
+
+def test_suite_compiler_stamps_nested_group_path_and_keeps_root_empty() -> None:
+    """Verify direct root suite tasks use () while child suite tasks carry hierarchy."""
+    leaf = SuiteSpec(
+        id="unit",
+        tasks=[TaskSpec(id="leaf_task", command="echo leaf")],
+    )
+    mid = SuiteSpec(id="core", suites=[leaf])
+    root = SuiteSpec(
+        id="monorepo",
+        tasks=[TaskSpec(id="root_task", command="echo root")],
+        suites=[mid],
+    )
+
+    result = SuiteCompiler().compile(suite=root, run_id="run-nested")
+    by_id = {job.id: job for job in result.jobs}
+    root_path = by_id["root_task"].group_path
+    leaf_path = by_id["leaf_task"].group_path
+    assert root_path == ()
+    assert leaf_path == ("core", "unit")

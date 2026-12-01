@@ -74,7 +74,7 @@ class JobsCqrsMixin(BaseCqrsService):
         """
         job = await self.controller.get_job(cmd.job_id)
         _check_job_mutation_permission(job, cmd.user_id, cmd.elevate, "cancel")
-        return await self.controller.cancel_job(cmd.job_id)
+        return await self.controller.cancel_job(cmd.job_id, cascade=cmd.cascade)
 
     async def handle_create_pty_session(
         self, cmd: CreatePtySessionCommand

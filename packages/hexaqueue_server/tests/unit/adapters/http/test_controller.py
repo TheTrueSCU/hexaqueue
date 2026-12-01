@@ -215,3 +215,37 @@ async def test_controller_transport_error_wrapped_in_hexaqueue_error() -> None:
     with pytest.raises(HexaqueueError, match="Failed to reach controller"):
         await adapter.get_queue_stats()
     assert isinstance(JobSpec(id="j", run_id="r", name="n", command="true"), JobSpec)
+
+
+@pytest.mark.asyncio
+async def test_controller_cancel_group_and_cascade_cancel_job() -> None:
+    """Verify HttpSchedulerControllerAdapter group cancel and cascade query string."""
+    calls: list[tuple[str, str]] = []
+    sample_job = JobSpec(id="job-1", run_id="run-1", name="j1", command="echo 1")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        full_target = request.url.raw_path.decode("ascii")
+        calls.append((request.method, full_target))
+        if "/groups/" in request.url.path:
+            return httpx.Response(
+                200, json=_run_report("run-1").model_dump(mode="json")
+            )
+        return httpx.Response(200, json=sample_job.model_dump(mode="json"))
+
+    adapter = HttpSchedulerControllerAdapter(transport=httpx.MockTransport(handler))
+    with adapter.acting_as("alice", elevate=True):
+        rep = await adapter.cancel_group("run-1", ("pkg", "core"))
+        j_cascade = await adapter.cancel_job("job-1", cascade=True)
+        j_single = await adapter.cancel_job("job-1")
+
+    rep_id = rep.run_id
+    j1_id = j_cascade.id
+    j2_id = j_single.id
+    assert rep_id == "run-1"
+    assert j1_id == "job-1"
+    assert j2_id == "job-1"
+    assert calls == [
+        ("POST", "/v1/runs/run-1/groups/pkg/core/cancel"),
+        ("POST", "/v1/jobs/job-1/cancel?cascade=true"),
+        ("POST", "/v1/jobs/job-1/cancel"),
+    ]

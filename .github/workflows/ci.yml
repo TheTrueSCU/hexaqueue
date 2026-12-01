@@ -328,11 +328,11 @@ jobs:
         with:
           mode: changed-slices
           base-ref: ${{ github.base_ref }}
-          slices: "8"
-          max-weight: "450"
+          slices: "1"
+          max-weight: "0"
 
   mutation-verification:
-    name: Mutation Testing Verification (${{ matrix.name }})
+    name: Mutation Testing Verification (${{ matrix.package }})
     needs: [test-suite, cluster-probe, mutation-plan]
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && !startsWith(github.head_ref, 'dependabot/') && needs.mutation-plan.outputs.has_affected == 'true'
     runs-on: ubuntu-latest

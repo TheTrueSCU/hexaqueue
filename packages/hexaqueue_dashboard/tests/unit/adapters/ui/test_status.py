@@ -117,3 +117,68 @@ def test_render_live_status_widget_modes(monkeypatch: pytest.MonkeyPatch) -> Non
     status_mod.render_live_status_widget(None, mode="full")
     assert 'data-mode="full"' in rendered_html[1]
     assert "Connected" in rendered_html[1]
+
+
+def test_resolve_group_display_status_precedence() -> None:
+    """Verify group roll-up status precedence across running, failed, pending, cancelled, completed."""
+    empty_status = status_mod.resolve_group_display_status([])
+    assert empty_status == "PENDING"
+
+    j_done = JobSpec(
+        id="g1",
+        run_id="r",
+        name="g1",
+        command="echo 1",
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+    )
+    j_run = JobSpec(
+        id="g2",
+        run_id="r",
+        name="g2",
+        command="echo 2",
+        status=JobStatus(state=JobState.RUNNING),
+    )
+    j_fail = JobSpec(
+        id="g3",
+        run_id="r",
+        name="g3",
+        command="echo 3",
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.FAILED),
+    )
+    j_pend = JobSpec(
+        id="g4",
+        run_id="r",
+        name="g4",
+        command="echo 4",
+        status=JobStatus(state=JobState.PENDING),
+    )
+    j_canc = JobSpec(
+        id="g5",
+        run_id="r",
+        name="g5",
+        command="echo 5",
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.CANCELLED),
+    )
+    j_held = JobSpec(
+        id="g6",
+        run_id="r",
+        name="g6",
+        command="echo 6",
+        status=JobStatus(state=JobState.BLOCKED, reason="Administratively held"),
+    )
+
+    running_prio = status_mod.resolve_group_display_status([j_done, j_fail, j_run])
+    partial_fail = status_mod.resolve_group_display_status([j_done, j_fail])
+    all_failed = status_mod.resolve_group_display_status([j_fail])
+    pending_prio = status_mod.resolve_group_display_status([j_done, j_canc, j_pend])
+    cancelled_prio = status_mod.resolve_group_display_status([j_done, j_canc])
+    completed_all = status_mod.resolve_group_display_status([j_done])
+    held_all = status_mod.resolve_group_display_status([j_held])
+
+    assert running_prio == "RUNNING"
+    assert partial_fail == "PARTIALLY_FAILED"
+    assert all_failed == "FAILED"
+    assert pending_prio == "PENDING"
+    assert cancelled_prio == "CANCELLED"
+    assert completed_all == "COMPLETED"
+    assert held_all == "HELD"

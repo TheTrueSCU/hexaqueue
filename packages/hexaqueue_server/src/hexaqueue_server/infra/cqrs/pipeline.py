@@ -16,6 +16,7 @@ from hexastack_cqrs.infra.registries.query import QueryRegistry
 
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelJobCommand,
     CancelRunCommand,
     CreateBastionSessionCommand,
@@ -128,6 +129,12 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         CancelRunCommand,
         lambda cmd: run_coro_sync(service.handle_cancel_run(cmd)),
+    )
+
+    command_reg.register(CancelGroupCommand)
+    handler_reg.register(
+        CancelGroupCommand,
+        lambda cmd: run_coro_sync(service.handle_cancel_group(cmd)),
     )
 
     command_reg.register(RewindRunCommand)

@@ -8,7 +8,7 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from typing import Any
 
@@ -18,6 +18,7 @@ from hexastack_ui.adapters.nicegui import dispatch_command, dispatch_query
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import (
+    CancelGroupCommand,
     CancelJobCommand,
     CancelRunCommand,
     ExplainJobQuery,
@@ -25,6 +26,7 @@ from hexaqueue_core.domain.cqrs import (
     HoldJobCommand,
     ReleaseJobCommand,
 )
+from hexaqueue_core.domain.dag import DependencySpec, JobDagEngine
 from hexaqueue_core.domain.explainability import SchedulingDecisionReport
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
@@ -34,6 +36,7 @@ from hexaqueue_dashboard.adapters.ui.state import ActiveDrawerState, DrawerUISta
 from hexaqueue_dashboard.adapters.ui.status import (
     STATUS_BADGE_COLORS,
     TERMINAL_DISPLAY_STATES,
+    resolve_group_display_status,
     resolve_job_display_status,
     resolve_run_display_status,
 )
@@ -46,18 +49,30 @@ async def dispatch_lifecycle_action(
     action: str,
     target_id: str,
     on_mutated: Callable[[], Awaitable[None]] | None = None,
+    *,
+    cascade: bool = False,
+    group_path: Sequence[str] = (),
 ) -> None:
-    """Dispatch Hold, Release, Cancel Job, or Cancel Run through ExecutionPipeline.
+    """Dispatch Hold, Release, Cancel Job, Cancel Group, or Cancel Run through CQRS.
 
     Args:
         pipeline: Shared CQRS ExecutionPipeline.
         identity: Verified caller Identity.
-        action: Action name (``hold``, ``release``, ``cancel_run``, ``cancel_job``).
+        action: Action name (``hold``, ``release``, ``cancel_run``, ``cancel_group``,
+            ``cancel_job``).
         target_id: Target job or run identifier.
         on_mutated: Optional async callback invoked after successful mutation.
+        cascade: When cancelling a job, also cancel transitive downstream dependents.
+        group_path: Hierarchical group path prefix segments for ``cancel_group``.
     """
     is_admin = "admin" in identity.roles
-    cmd: HoldJobCommand | ReleaseJobCommand | CancelJobCommand | CancelRunCommand
+    cmd: (
+        HoldJobCommand
+        | ReleaseJobCommand
+        | CancelJobCommand
+        | CancelGroupCommand
+        | CancelRunCommand
+    )
     if action == "hold":
         cmd = HoldJobCommand(
             job_id=target_id, user_id=identity.user_id, elevate=is_admin
@@ -70,9 +85,19 @@ async def dispatch_lifecycle_action(
         cmd = CancelRunCommand(
             run_id=target_id, user_id=identity.user_id, elevate=is_admin
         )
+    elif action == "cancel_group":
+        cmd = CancelGroupCommand(
+            run_id=target_id,
+            group_path=tuple(group_path),
+            user_id=identity.user_id,
+            elevate=is_admin,
+        )
     else:
         cmd = CancelJobCommand(
-            job_id=target_id, user_id=identity.user_id, elevate=is_admin
+            job_id=target_id,
+            cascade=cascade,
+            user_id=identity.user_id,
+            elevate=is_admin,
         )
 
     try:
@@ -84,6 +109,171 @@ async def dispatch_lifecycle_action(
             ui.navigate.reload()
     except Exception as exc:
         ui.notify(f"Action '{action}' failed: {exc}", type="negative")
+
+
+def _count_non_terminal_downstream_dependents(
+    job_id: str,
+    run_report: RunStatusReport | None,
+    all_jobs: list[JobSpec] | None,
+) -> int:
+    """Count active/pending downstream DAG dependents that cascade cancel would stop."""
+    if run_report is None or not run_report.dependencies:
+        return 0
+    dep_specs = {
+        child_id: [DependencySpec(parent_job_id=pid) for pid in parents]
+        for child_id, parents in run_report.dependencies.items()
+    }
+    downstream_ids = JobDagEngine(dependencies=dep_specs).get_downstream_dependents(
+        {job_id}
+    )
+    if not downstream_ids:
+        return 0
+    if all_jobs is None:
+        return len(downstream_ids)
+    jobs_by_id = {job.id: job for job in all_jobs}
+    return sum(
+        1
+        for dep_id in downstream_ids
+        if dep_id in jobs_by_id
+        and resolve_job_display_status(jobs_by_id[dep_id])
+        not in TERMINAL_DISPLAY_STATES
+    )
+
+
+def open_cancel_group_dialog(
+    run_id: str,
+    group_path: Sequence[str],
+    active_count: int,
+    on_confirm: Callable[[], Awaitable[None]],
+) -> None:
+    """Open an accessible confirmation dialog before cancelling a hierarchical group.
+
+    Args:
+        run_id: Parent pipeline run identifier.
+        group_path: Hierarchical group path prefix segments to cancel.
+        active_count: Count of non-terminal jobs within the group subtree.
+        on_confirm: Async callback executed when operator confirms cancellation.
+    """
+    group_label = "/".join(group_path)
+    with ui.dialog() as dialog, ui.card().classes("p-6 min-w-80"):
+        ui.label(f"Cancel Group {group_label}?").classes("text-lg font-bold")
+        ui.label(
+            f"{active_count} active/pending job(s) under '{group_label}' in run "
+            f"{run_id} will be terminated. Sibling groups will keep running."
+        ).classes("text-sm text-slate-300 mt-1 mb-4")
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Dismiss", on_click=dialog.close).props(
+                'flat color="grey-3" aria-label="Dismiss cancel group dialog"'
+            )
+
+            async def _confirm() -> None:
+                dialog.close()
+                await on_confirm()
+
+            ui.button(
+                "Confirm Cancel Group",
+                on_click=_confirm,
+                color="negative",
+                icon="stop_circle",
+            ).props(f'aria-label="Confirm cancel group {group_label}"')
+    dialog.open()
+
+
+def open_cancel_job_dialog(
+    job_id: str,
+    downstream_count: int,
+    on_confirm: Callable[[bool], Awaitable[None]],
+) -> None:
+    """Open an accessible confirmation dialog for cancelling a job with dependents.
+
+    Args:
+        job_id: Target job identifier.
+        downstream_count: Number of active downstream DAG dependents.
+        on_confirm: Async callback receiving ``cascade`` boolean decision.
+
+    Notes/Architectural Intent:
+        Surfaces transitive downstream DAG impact prior to cancellation and
+        offers an accessible switch to cancel both the job and dependents or
+        only the target job.
+    """
+    cascade_state = {"value": True}
+    with ui.dialog() as dialog, ui.card().classes("p-6 min-w-80"):
+        ui.label(f"Cancel Job {job_id}?").classes("text-lg font-bold")
+        ui.label(
+            f"{downstream_count} active downstream dependent job(s) depend on '{job_id}'."
+        ).classes("text-sm text-slate-300 mt-1 mb-3")
+        cascade_switch = ui.switch(
+            text=f"Cancel Job + {downstream_count} Downstream Dependents",
+            value=True,
+            on_change=lambda ev: cascade_state.__setitem__(
+                "value", bool(getattr(ev, "value", True))
+            ),
+        ).props('aria-label="Cancel job and downstream dependents"')
+        with ui.row().classes("w-full justify-end gap-2 mt-4"):
+            ui.button("Dismiss", on_click=dialog.close).props(
+                'flat color="grey-3" aria-label="Dismiss cancel job dialog"'
+            )
+
+            async def _confirm() -> None:
+                raw_value = getattr(cascade_switch, "value", None)
+                cascade = (
+                    raw_value if isinstance(raw_value, bool) else cascade_state["value"]
+                )
+                dialog.close()
+                await on_confirm(cascade)
+
+            ui.button(
+                "Confirm Cancel Job",
+                on_click=_confirm,
+                color="negative",
+                icon="cancel",
+            ).props(f'aria-label="Confirm cancel job {job_id}"')
+    dialog.open()
+
+
+async def request_job_cancellation(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    job_id: str,
+    *,
+    run_report: RunStatusReport | None = None,
+    all_jobs: list[JobSpec] | None = None,
+    on_mutated: Callable[[], Awaitable[None]] | None = None,
+    close_drawer: Callable[[], None] | None = None,
+) -> None:
+    """Cancel a job directly or open a cascade confirmation dialog if dependents exist.
+
+    Args:
+        pipeline: Shared CQRS ExecutionPipeline.
+        identity: Verified caller Identity.
+        job_id: Target job identifier.
+        run_report: Optional parent RunStatusReport containing DAG edges.
+        all_jobs: Optional job list used to exclude already terminal dependents.
+        on_mutated: Optional async callback invoked after cancellation.
+        close_drawer: Optional callback invoked to close an active slide-over first.
+    """
+    downstream_count = _count_non_terminal_downstream_dependents(
+        job_id, run_report, all_jobs
+    )
+    if close_drawer is not None:
+        close_drawer()
+    if downstream_count > 0:
+        open_cancel_job_dialog(
+            job_id,
+            downstream_count,
+            lambda cascade: dispatch_lifecycle_action(
+                pipeline,
+                identity,
+                "cancel_job",
+                job_id,
+                on_mutated,
+                cascade=cascade,
+            ),
+        )
+        return
+    await dispatch_lifecycle_action(
+        pipeline, identity, "cancel_job", job_id, on_mutated
+    )
 
 
 def open_cancel_run_dialog(
@@ -103,7 +293,7 @@ def open_cancel_run_dialog(
         ).classes("text-sm text-slate-300 mt-1 mb-4")
         with ui.row().classes("w-full justify-end gap-2"):
             ui.button("Dismiss", on_click=dialog.close).props(
-                'flat aria-label="Dismiss cancel run dialog"'
+                'flat color="grey-3" aria-label="Dismiss cancel run dialog"'
             )
 
             async def _confirm() -> None:
@@ -496,9 +686,14 @@ def _render_job_drawer_contents(
         if display_status not in TERMINAL_DISPLAY_STATES:
 
             async def _kill_this() -> None:
-                _close_drawer(drawer_state, drawer)
-                await dispatch_lifecycle_action(
-                    pipeline, identity, "cancel_job", job.id, on_mutated
+                await request_job_cancellation(
+                    pipeline,
+                    identity,
+                    job.id,
+                    run_report=run_report,
+                    all_jobs=all_jobs,
+                    on_mutated=on_mutated,
+                    close_drawer=lambda: _close_drawer(drawer_state, drawer),
                 )
 
             ui.button(
@@ -626,9 +821,9 @@ def _render_run_drawer_contents(
             f"{job.name} ({resolve_job_display_status(job)})",
             on_click=_inspect_child,
             icon="visibility",
-        ).props(f'flat align="left" aria-label="Inspect job {job.id}"').classes(
-            "w-full justify-start"
-        )
+        ).props(
+            f'flat color="grey-3" align="left" aria-label="Inspect job {job.id}"'
+        ).classes("w-full justify-start")
 
 
 async def open_job_inspection_drawer(
@@ -756,6 +951,231 @@ async def open_run_inspection_drawer(
     drawer.open()
 
 
+def _summarize_group_metrics(group_jobs: list[JobSpec]) -> dict[str, Any]:
+    """Compute aggregate status counts and elapsed span for a group job list."""
+    completed = 0
+    failed = 0
+    running = 0
+    pending = 0
+    cancelled = 0
+    for job in group_jobs:
+        status = resolve_job_display_status(job)
+        if status in {"COMPLETED", "SUCCEEDED"}:
+            completed += 1
+        elif status in {"FAILED", "TIMED_OUT", "BLOCKED", "PARTIALLY_FAILED"}:
+            failed += 1
+        elif status in {"RUNNING", "CLEANUP", "PROVISIONING"}:
+            running += 1
+        elif status == "CANCELLED":
+            cancelled += 1
+        else:
+            pending += 1
+
+    elapsed_seconds = 0.0
+    if group_jobs:
+        earliest = min(job.created_at for job in group_jobs)
+        latest = max(job.updated_at for job in group_jobs)
+        elapsed_seconds = max(0.0, (latest - earliest).total_seconds())
+
+    return {
+        "total": len(group_jobs),
+        "completed": completed,
+        "failed": failed,
+        "running": running,
+        "pending": pending,
+        "cancelled": cancelled,
+        "active": running + pending,
+        "elapsed_seconds": elapsed_seconds,
+    }
+
+
+def _render_group_drawer_contents(
+    drawer: Any,
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    run_report: RunStatusReport,
+    group_path: tuple[str, ...],
+    group_jobs: list[JobSpec],
+    all_jobs: list[JobSpec],
+    *,
+    on_mutated: Callable[[], Awaitable[None]] | None,
+    on_filter_run: Callable[[str], None] | None,
+    drawer_state: DrawerUIState | None,
+) -> None:
+    group_label = "/".join(group_path)
+    group_status = resolve_group_display_status(group_jobs)
+    badge_bg = STATUS_BADGE_COLORS.get(group_status, "#374151")
+    metrics = _summarize_group_metrics(group_jobs)
+
+    with ui.row().classes("w-full items-center justify-between mb-3"):
+        ui.label(f"Group: {group_label}").classes("text-lg font-bold")
+        ui.button(
+            "Close", on_click=lambda: _close_drawer(drawer_state, drawer), icon="close"
+        ).props('flat color="grey-3" aria-label="Close inspection drawer"')
+
+    ui.html(
+        f'<span style="display:inline-block;padding:3px 10px;border-radius:6px;'
+        f"font-size:0.75rem;font-weight:700;background-color:{badge_bg};"
+        f'color:#ffffff;">{group_status}</span>',
+        sanitize=False,
+    )
+    ui.label(
+        f"Run ID: {run_report.run_id} | Group: {group_label} | "
+        f"Completed: {metrics['completed']}/{metrics['total']} | "
+        f"Running: {metrics['running']} | Failed: {metrics['failed']} | "
+        f"Duration: {metrics['elapsed_seconds']:.1f}s"
+    ).classes("font-mono text-xs text-slate-300 mt-2")
+
+    with ui.row().classes("w-full flex-wrap gap-2 mt-3"):
+        if on_filter_run is not None:
+
+            def _filter_to_group() -> None:
+                _close_drawer(drawer_state, drawer)
+                on_filter_run(f"{run_report.run_id}:{group_label}")
+
+            ui.button(
+                "Filter Jobs Table to Group",
+                on_click=_filter_to_group,
+                icon="filter_alt",
+            ).props(
+                'size="sm" color="primary" aria-label="Filter jobs table to this group"'
+            )
+
+        async def _jump_to_run() -> None:
+            _close_drawer(drawer_state, drawer)
+            await open_run_inspection_drawer(
+                pipeline,
+                identity,
+                run_report,
+                all_jobs,
+                on_mutated=on_mutated,
+                on_filter_run=on_filter_run,
+                drawer_state=drawer_state,
+            )
+
+        ui.button(
+            "Inspect Parent Run",
+            on_click=_jump_to_run,
+            icon="account_tree",
+        ).props('size="sm" color="primary" aria-label="Inspect parent run"')
+
+        if metrics["active"] > 0:
+
+            def _cancel_this_group() -> None:
+                _close_drawer(drawer_state, drawer)
+                open_cancel_group_dialog(
+                    run_report.run_id,
+                    group_path,
+                    metrics["active"],
+                    lambda: dispatch_lifecycle_action(
+                        pipeline,
+                        identity,
+                        "cancel_group",
+                        run_report.run_id,
+                        on_mutated,
+                        group_path=group_path,
+                    ),
+                )
+
+            ui.button(
+                "Cancel Group",
+                on_click=_cancel_this_group,
+                icon="stop_circle",
+                color="negative",
+            ).props(f'size="sm" aria-label="Cancel group {group_label}"')
+
+    ui.label("Jobs in Group").classes("text-sm font-semibold mt-4")
+    for job in group_jobs:
+
+        async def _inspect_child(target: JobSpec = job) -> None:
+            _close_drawer(drawer_state, drawer)
+            await open_job_inspection_drawer(
+                pipeline,
+                identity,
+                target,
+                run_report=run_report,
+                all_jobs=all_jobs,
+                on_mutated=on_mutated,
+                on_filter_run=on_filter_run,
+                drawer_state=drawer_state,
+            )
+
+        ui.button(
+            f"{job.name} ({resolve_job_display_status(job)})",
+            on_click=_inspect_child,
+            icon="visibility",
+        ).props(
+            f'flat color="grey-3" align="left" aria-label="Inspect job {job.id}"'
+        ).classes("w-full justify-start")
+
+
+async def open_group_inspection_drawer(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    run_report: RunStatusReport,
+    group_path: Sequence[str],
+    all_jobs: list[JobSpec],
+    *,
+    on_mutated: Callable[[], Awaitable[None]] | None = None,
+    on_filter_run: Callable[[str], None] | None = None,
+    drawer_host: Any = None,
+    drawer_state: DrawerUIState | None = None,
+) -> None:
+    """Open slide-over inspection drawer for a hierarchical group subtree.
+
+    Args:
+        pipeline: Shared CQRS ExecutionPipeline.
+        identity: Verified caller Identity.
+        run_report: Parent RunStatusReport instance.
+        group_path: Hierarchical group path prefix segments to inspect.
+        all_jobs: All jobs in the current snapshot.
+        on_mutated: Optional async callback invoked after lifecycle mutations.
+        on_filter_run: Optional callback to filter the jobs table to this group.
+        drawer_host: Optional persistent NiceGUI container outside refreshable blocks.
+        drawer_state: Optional DrawerUIState for live in-place updates.
+    """
+    prefix = tuple(group_path)
+    group_jobs = [
+        job
+        for job in all_jobs
+        if job.run_id == run_report.run_id and job.group_path[: len(prefix)] == prefix
+    ]
+
+    resolved_host = drawer_state.host if drawer_state is not None else drawer_host
+    host_ctx: Any = nullcontext()
+    if resolved_host is not None:
+        resolved_host.clear()
+        host_ctx = resolved_host
+
+    with (
+        host_ctx,
+        ui.dialog().props("position=right full-height") as drawer,
+        ui.card().classes("w-[520px] max-w-full h-full overflow-y-auto p-6") as card,
+    ):
+        _render_group_drawer_contents(
+            drawer,
+            pipeline,
+            identity,
+            run_report,
+            prefix,
+            group_jobs,
+            all_jobs,
+            on_mutated=on_mutated,
+            on_filter_run=on_filter_run,
+            drawer_state=drawer_state,
+        )
+
+    if drawer_state is not None:
+        drawer_state.active = ActiveDrawerState(
+            kind="group",
+            target_id=f"{run_report.run_id}:{'/'.join(prefix)}",
+            card=card,
+            dialog=drawer,
+        )
+    drawer.on("hide", lambda *_: _clear_active_drawer(drawer_state, drawer))
+    drawer.open()
+
+
 async def refresh_active_drawer(
     pipeline: ExecutionPipeline,
     identity: Identity,
@@ -834,11 +1254,40 @@ async def refresh_active_drawer(
                 on_filter_run=on_filter_run,
                 drawer_state=drawer_state,
             )
+    elif active.kind == "group":
+        run_id, _, raw_group = active.target_id.partition(":")
+        run_report = runs_by_id.get(run_id)
+        prefix = tuple(raw_group.split("/")) if raw_group else ()
+        if run_report is None or not prefix:
+            return
+        group_jobs = [
+            job
+            for job in jobs
+            if job.run_id == run_report.run_id
+            and job.group_path[: len(prefix)] == prefix
+        ]
+        active.card.clear()
+        with active.card:
+            _render_group_drawer_contents(
+                active.dialog,
+                pipeline,
+                identity,
+                run_report,
+                prefix,
+                group_jobs,
+                jobs,
+                on_mutated=on_mutated,
+                on_filter_run=on_filter_run,
+                drawer_state=drawer_state,
+            )
 
 
 __all__ = [
     "dispatch_lifecycle_action",
+    "open_cancel_group_dialog",
+    "open_cancel_job_dialog",
     "open_cancel_run_dialog",
+    "open_group_inspection_drawer",
     "open_job_inspection_drawer",
     "open_run_inspection_drawer",
     "refresh_active_drawer",
@@ -846,4 +1295,5 @@ __all__ = [
     "render_drawer_explain_and_logs",
     "render_drawer_run_timeline",
     "render_drawer_state_timeline",
+    "request_job_cancellation",
 ]

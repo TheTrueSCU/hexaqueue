@@ -23,7 +23,10 @@ from hexaqueue_dashboard.adapters.ui.history_view import (
 )
 from hexaqueue_dashboard.adapters.ui.inspection_drawer import (
     dispatch_lifecycle_action,
+    open_cancel_group_dialog,
+    open_cancel_job_dialog,
     open_cancel_run_dialog,
+    open_group_inspection_drawer,
     open_job_inspection_drawer,
     open_run_inspection_drawer,
     refresh_active_drawer,
@@ -31,6 +34,7 @@ from hexaqueue_dashboard.adapters.ui.inspection_drawer import (
     render_drawer_explain_and_logs,
     render_drawer_run_timeline,
     render_drawer_state_timeline,
+    request_job_cancellation,
 )
 from hexaqueue_dashboard.adapters.ui.jobs_table import (
     build_job_rows,
@@ -80,6 +84,7 @@ from hexaqueue_dashboard.adapters.ui.status import (
     TERMINAL_DISPLAY_STATES,
     matches_status_filter,
     render_live_status_widget,
+    resolve_group_display_status,
     resolve_job_display_status,
     resolve_run_display_status,
     status_sort_rank,
@@ -112,8 +117,11 @@ __all__ = [
     "HistoryUIState",
     "JobsTableUIState",
     "matches_status_filter",
+    "open_cancel_group_dialog",
+    "open_cancel_job_dialog",
     "open_cancel_run_dialog",
     "open_change_password_dialog",
+    "open_group_inspection_drawer",
     "open_job_inspection_drawer",
     "open_node_inspection_drawer",
     "open_run_inspection_drawer",
@@ -134,6 +142,8 @@ __all__ = [
     "render_login_panel",
     "render_nodes_section",
     "render_runs_section",
+    "request_job_cancellation",
+    "resolve_group_display_status",
     "resolve_job_display_status",
     "resolve_run_display_status",
     "resolve_session_identity",
