@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions: read-all
@@ -156,10 +157,22 @@ jobs:
     name: Cluster Reachability & Health Probe
     runs-on: ubuntu-latest
     outputs:
-      cluster_ready: ${{ steps.probe.outputs.cluster_ready }}
+      cluster_ready: ${{ steps.local_override.outputs.cluster_ready || steps.probe.outputs.cluster_ready }}
       cluster_host: ${{ steps.probe.outputs.cluster_host }}
     steps:
+      - name: Check PR Local-Only Override Label
+        id: local_override
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only')
+        run: |
+          echo "cluster_ready=false" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ⚠️ CI Override Active: \`ci:local-only\`"
+            echo ""
+            echo "Bypassing Hexaqueue cluster probe and forcing local GitHub-hosted runner execution (requested via PR label; actor: \`${{ github.actor }}\`)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.local_override.outputs.cluster_ready != 'false'
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -171,11 +184,13 @@ jobs:
 
       - name: Probe Hexaqueue Cloud Fleet
         id: probe
+        if: steps.local_override.outputs.cluster_ready != 'false'
         uses: ./
         with:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
           probe-only: "true"
           step-summary: "true"
+          local-only: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only') }}
 
   # =========================================================================
   # Stage 2: Unit & Integration Tests & Architecture Verification
@@ -389,7 +404,7 @@ jobs:
   mutation-verification:
     name: Mutation Testing Verification (${{ matrix.package }})
     needs: [test-suite, cluster-probe, mutation-plan]
-    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && !startsWith(github.head_ref, 'dependabot/') && needs.mutation-plan.outputs.has_affected == 'true'
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && !startsWith(github.head_ref, 'dependabot/') && !contains(github.event.pull_request.labels.*.name, 'ci:skip-mutation') && needs.mutation-plan.outputs.has_affected == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -544,6 +559,16 @@ jobs:
           echo "  Property-Based Fuzzing:       ${{ needs.hypothesis-fuzzing.result }}"
           echo "  E2E Browser & A11y:           ${{ needs.e2e-a11y.result }}"
           echo "  Mutation Verification:        ${{ needs.mutation-verification.result }}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            if [ "${{ contains(github.event.pull_request.labels.*.name, 'ci:local-only') }}" = "true" ]; then
+              echo "  ⚠️ Override Label Active:     ci:local-only"
+              echo "⚠️ **CI Override Active**: \`ci:local-only\` (forced local runner execution)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ "${{ contains(github.event.pull_request.labels.*.name, 'ci:skip-mutation') }}" = "true" ]; then
+              echo "  ⚠️ Override Label Active:     ci:skip-mutation"
+              echo "⚠️ **CI Override Active**: \`ci:skip-mutation\` (mutation verification bypassed)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
 
           results=(
             "${{ needs.changes.result }}"
