@@ -23,14 +23,18 @@ inputs:
     description: "Emit interactive discovery table and cluster status to GITHUB_STEP_SUMMARY"
     required: false
     default: "true"
+  local-only:
+    description: "Bypass cluster discovery and tunneling and force local runner fallback (cluster_ready=false)"
+    required: false
+    default: "false"
 
 outputs:
   cluster-ready:
     description: "Whether an active cloud node was discovered and successfully tunneled"
-    value: ${{ steps.tunnel.outputs.cluster_ready }}
+    value: ${{ steps.local_override.outputs.cluster_ready || steps.tunnel.outputs.cluster_ready }}
   cluster_ready:
     description: "Whether an active cloud node was discovered and successfully tunneled (snake_case alias)"
-    value: ${{ steps.tunnel.outputs.cluster_ready }}
+    value: ${{ steps.local_override.outputs.cluster_ready || steps.tunnel.outputs.cluster_ready }}
   cluster-host:
     description: "Hostname or IP address of the connected cluster controller"
     value: ${{ steps.tunnel.outputs.cluster_host }}
@@ -41,7 +45,24 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Handle Local-Only Override
+      id: local_override
+      if: inputs.local-only == 'true'
+      shell: bash
+      run: |
+        echo "cluster_ready=false" >> "$GITHUB_OUTPUT"
+        echo "cluster_host=" >> "$GITHUB_OUTPUT"
+        echo "local-only=true: bypassing Hexaqueue cluster discovery and tunneling."
+        if [ "${{ inputs.step-summary }}" = "true" ]; then
+          {
+            echo "### ⚠️ Hexaqueue Cloud Bypassed (\`local-only=true\`)"
+            echo ""
+            echo "Cluster discovery and tunneling skipped; runner will execute locally."
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
     - name: Install Hexaqueue CLI
+      if: inputs.local-only != 'true'
       shell: bash
       run: |
         if [ -d "$HOME/.local/bin" ]; then
@@ -66,6 +87,7 @@ runs:
         fi
 
     - name: Hydrate Cluster Environment & SSH Credentials
+      if: inputs.local-only != 'true'
       shell: bash
       env:
         DOTENV_PAYLOAD: ${{ inputs.cluster-env }}
@@ -85,6 +107,7 @@ runs:
 
     - name: Discover and Tunnel Cluster Fleet
       id: tunnel
+      if: inputs.local-only != 'true'
       shell: bash
       env:
         NO_COLOR: "1"
