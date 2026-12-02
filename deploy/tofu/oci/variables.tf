@@ -41,9 +41,9 @@ variable "controller_port" {
 }
 
 variable "worker_subnet_cidr" {
-  description = "CIDR block for the private worker subnet"
+  description = "CIDR block for the public worker subnet"
   type        = string
-  default     = "10.0.2.0/24"
+  default     = "10.0.3.0/24"
 }
 
 variable "worker_shape" {

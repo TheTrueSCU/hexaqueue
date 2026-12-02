@@ -25,7 +25,7 @@ resource "oci_core_instance_configuration" "worker_config" {
       create_vnic_details {
         subnet_id        = oci_core_subnet.hq_worker_subnet.id
         display_name     = "hq-worker-vnic"
-        assign_public_ip = false
+        assign_public_ip = true
         nsg_ids          = [oci_core_network_security_group.worker_nsg.id]
       }
 
@@ -95,7 +95,7 @@ resource "oci_core_instance_configuration" "worker_config_a4" {
       create_vnic_details {
         subnet_id        = oci_core_subnet.hq_worker_subnet.id
         display_name     = "hq-worker-a4-vnic"
-        assign_public_ip = false
+        assign_public_ip = true
         nsg_ids          = [oci_core_network_security_group.worker_nsg.id]
       }
 
@@ -165,7 +165,7 @@ resource "oci_core_instance_configuration" "worker_config_e5" {
       create_vnic_details {
         subnet_id        = oci_core_subnet.hq_worker_subnet.id
         display_name     = "hq-worker-e5-vnic"
-        assign_public_ip = false
+        assign_public_ip = true
         nsg_ids          = [oci_core_network_security_group.worker_nsg.id]
       }
 

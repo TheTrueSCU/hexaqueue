@@ -1,64 +1,46 @@
-# Query all Oracle Services Network services in the region for Service Gateway routing
-data "oci_core_services" "all_services" {
-  filter {
-    name   = "name"
-    values = [".*Oracle Services Network.*"]
-    regex  = true
-  }
-}
-
 locals {
   target_compartment = var.compartment_ocid != "" ? var.compartment_ocid : var.tenancy_ocid
 }
 
-# Service Gateway allowing private workers to access OCI Object Storage and Vault directly
-resource "oci_core_service_gateway" "hq_service_gateway" {
+# Query existing Internet Gateway in the VCN for public worker outbound routing
+data "oci_core_internet_gateways" "vcn_igw" {
   compartment_id = local.target_compartment
   vcn_id         = var.vcn_ocid
-  display_name   = "hq-service-gateway"
-
-  services {
-    service_id = data.oci_core_services.all_services.services[0].id
-  }
+  state          = "AVAILABLE"
 }
 
-# NAT Gateway providing private workers outbound access to PyPI, GitHub, and OS updates
-resource "oci_core_nat_gateway" "hq_nat_gateway" {
-  compartment_id = local.target_compartment
-  vcn_id         = var.vcn_ocid
-  display_name   = "hq-nat-gateway"
-}
-
-# Route table for private worker subnet routing OSN to Service Gateway and 0.0.0.0/0 to NAT Gateway
+# Route table for public worker subnet routing 0.0.0.0/0 to Internet Gateway
 resource "oci_core_route_table" "hq_worker_route_table" {
   compartment_id = local.target_compartment
   vcn_id         = var.vcn_ocid
-  display_name   = "hq-worker-private-route-table"
-
-  route_rules {
-    destination       = data.oci_core_services.all_services.services[0].cidr_block
-    destination_type  = "SERVICE_CIDR_BLOCK"
-    network_entity_id = oci_core_service_gateway.hq_service_gateway.id
-    description       = "Oracle Services Network via Service Gateway"
-  }
+  display_name   = "hq-worker-public-route-table"
 
   route_rules {
     destination       = "0.0.0.0/0"
     destination_type  = "CIDR_BLOCK"
-    network_entity_id = oci_core_nat_gateway.hq_nat_gateway.id
-    description       = "Default outbound internet egress via NAT Gateway"
+    network_entity_id = data.oci_core_internet_gateways.vcn_igw.gateways[0].id
+    description       = "Default outbound internet egress via VCN Internet Gateway"
   }
 }
 
-# Private Worker Subnet (prohibiting public IP assignment)
+# Explicit empty Security List so VCN default security list rules are never inherited;
+# all worker ingress/egress is governed exclusively by worker_nsg.
+resource "oci_core_security_list" "hq_worker_empty_sl" {
+  compartment_id = local.target_compartment
+  vcn_id         = var.vcn_ocid
+  display_name   = "hq-worker-empty-sl"
+}
+
+# Public Worker Subnet (ephemeral public IPs enabled, locked down by empty SL + worker_nsg)
 resource "oci_core_subnet" "hq_worker_subnet" {
   compartment_id             = local.target_compartment
   vcn_id                     = var.vcn_ocid
   cidr_block                 = var.worker_subnet_cidr
-  display_name               = "hq-worker-private-subnet"
-  dns_label                  = "hqworker"
-  prohibit_public_ip_on_vnic = true
+  display_name               = "hq-worker-public-subnet"
+  dns_label                  = "hqworkerpub"
+  prohibit_public_ip_on_vnic = false
   route_table_id             = oci_core_route_table.hq_worker_route_table.id
+  security_list_ids          = [oci_core_security_list.hq_worker_empty_sl.id]
 }
 
 # Network Security Group for the Controller Node
@@ -126,7 +108,7 @@ resource "oci_core_network_security_group_security_rule" "worker_ingress_ssh_fro
   }
 }
 
-# Egress rule: allow workers outbound HTTPS (443) to Service Gateway and NAT Gateway
+# Egress rule: allow workers outbound HTTPS (443) to Service Gateway and Internet Gateway
 resource "oci_core_network_security_group_security_rule" "worker_egress_https" {
   network_security_group_id = oci_core_network_security_group.worker_nsg.id
   direction                 = "EGRESS"
