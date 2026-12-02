@@ -258,23 +258,27 @@ async def test_dispatch_test_run_with_worker_pool() -> None:
     transport = ASGITransport(app=app)
 
     async def _mock_worker() -> None:
-        lease = await coord.lease_slice(worker_id="w-remote-1", timeout_seconds=5.0)
-        if lease is not None:
-            report = SliceReportPayload(
-                lease_id=lease.lease_id,
-                slice_id=lease.task.slice_id,
-                worker_id="w-remote-1",
-                exit_code=0,
-                duration_seconds=1.23,
-                outcomes=[
-                    {
-                        "nodeid": lease.task.test_nodeids[0],
-                        "outcome": "passed",
-                        "duration_seconds": 1.23,
-                    }
-                ],
-            )
-            await coord.report_slice_outcome(report)
+        lease = None
+        for _ in range(60):
+            lease = await coord.lease_slice(worker_id="w-remote-1", timeout_seconds=0.5)
+            if lease is not None:
+                break
+        assert lease is not None
+        report = SliceReportPayload(
+            lease_id=lease.lease_id,
+            slice_id=lease.task.slice_id,
+            worker_id="w-remote-1",
+            exit_code=0,
+            duration_seconds=1.23,
+            outcomes=[
+                {
+                    "nodeid": lease.task.test_nodeids[0],
+                    "outcome": "passed",
+                    "duration_seconds": 1.23,
+                }
+            ],
+        )
+        await coord.report_slice_outcome(report)
 
     worker_task = asyncio.create_task(_mock_worker())
     payload = {
@@ -290,18 +294,23 @@ async def test_dispatch_test_run_with_worker_pool() -> None:
         ],
     }
 
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        resp = await client.post("/api/v1/test/runs", json=payload)
-        code = resp.status_code
-        assert code == 200
-        data = resp.json()
-        reports = data.get("reports", [])
-        reports_len = len(reports)
-        assert reports_len == 1
-        assert reports[0]["provider"] == "oci_worker_pool"
-        assert reports[0]["worker_id"] == "w-remote-1"
-
-    await worker_task
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await asyncio.wait_for(
+                client.post("/api/v1/test/runs", json=payload), timeout=30.0
+            )
+            code = resp.status_code
+            assert code == 200
+            data = resp.json()
+            reports = data.get("reports", [])
+            reports_len = len(reports)
+            assert reports_len == 1
+            assert reports[0]["provider"] == "oci_worker_pool"
+            assert reports[0]["worker_id"] == "w-remote-1"
+    finally:
+        if not worker_task.done():
+            worker_task.cancel()
+        await asyncio.gather(worker_task, return_exceptions=True)
 
 
 def test_build_slice_cmd_with_coverage() -> None:
