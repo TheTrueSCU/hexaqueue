@@ -52,6 +52,7 @@ from hexaqueue_dashboard.adapters.ui.nodes_view import (
     build_node_rows,
     record_node_metrics_samples,
     render_nodes_section,
+    scaling_render_key,
 )
 from hexaqueue_dashboard.adapters.ui.runs_tree import render_runs_section
 from hexaqueue_dashboard.adapters.ui.state import ConsoleUIState, DrawerUIState
@@ -168,12 +169,13 @@ async def _fetch_cluster_snapshot(
                     round(n.cpu_utilization_pct, 1),
                     n.memory_used_mb,
                     round(n.load_average[0], 2),
-                    n.format_scale_down_ttl(),
-                    n.heartbeat_ttl_seconds,
                 )
                 for n in nodes
             ],
             "node_ts": [n.timestamp.isoformat() for n in nodes],
+            "node_ttl": [
+                (n.format_scale_down_ttl(), n.heartbeat_ttl_seconds) for n in nodes
+            ],
             "scaling": scaling_fp,
             "jobs_runs": {
                 "jobs": [
@@ -213,12 +215,13 @@ def _try_update_nodes_table_in_place(
     table = ui_state.node_table_ref.get("table")
     prev_workers = ui_state.node_table_ref.get("workers")
     next_workers = tuple(sorted(n.worker_id for n in nodes))
-    prev_scaling = ui_state.node_table_ref.get("scaling")
+    prev_scaling_key = ui_state.node_table_ref.get("scaling_key")
+    next_scaling_key = scaling_render_key(ui_state.latest_scaling)
     if (
         table is None
         or not nodes
         or prev_workers != next_workers
-        or prev_scaling != ui_state.latest_scaling
+        or prev_scaling_key != next_scaling_key
     ):
         return False
     record_node_metrics_samples(ui_state.node_metrics_history, nodes)
@@ -282,6 +285,7 @@ def _selective_refresh_needed(
         refresh_body = (
             next_parts.get("nodes") != prev_parts.get("nodes")
             or next_parts.get("node_ts") != prev_parts.get("node_ts")
+            or next_parts.get("node_ttl") != prev_parts.get("node_ttl")
             or next_parts.get("scaling") != prev_parts.get("scaling")
         )
     elif tab == "fairshare":
@@ -294,7 +298,14 @@ def _selective_refresh_needed(
         next_parts.get("kpi") != prev_parts.get("kpi")
         or next_parts.get("nodes") != prev_parts.get("nodes")
         or next_parts.get("jobs_runs") != prev_parts.get("jobs_runs")
-        or (tab == "nodes" and next_parts.get("node_ts") != prev_parts.get("node_ts"))
+        or (
+            tab == "nodes"
+            and (
+                next_parts.get("node_ts") != prev_parts.get("node_ts")
+                or next_parts.get("node_ttl") != prev_parts.get("node_ttl")
+                or next_parts.get("scaling") != prev_parts.get("scaling")
+            )
+        )
     )
     return any_changed, refresh_kpi, refresh_body
 

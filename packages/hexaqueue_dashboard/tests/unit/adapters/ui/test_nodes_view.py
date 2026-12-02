@@ -394,3 +394,96 @@ def test_node_ttl_column_ghost_rows_and_topology_scaling(
     assert any("Burst Pool: pool-a1" in lbl for lbl in labels)
     assert any("Circuit: OPEN" in lbl for lbl in labels)
     assert "Reconcile Now" in buttons
+
+
+def test_scaling_render_key_ignores_volatile_timestamps() -> None:
+    """Verify scaling_render_key is stable across ClusterScalingSnapshot updated_at ticks."""
+    from hexaqueue_core.domain.config import CspProvider
+    from hexaqueue_core.domain.pool import ClusterScalingSnapshot, InstancePoolState
+    from hexaqueue_dashboard.adapters.nicegui_ui import _try_update_nodes_table_in_place
+    from hexaqueue_dashboard.adapters.ui.state import ConsoleUIState
+
+    t1 = datetime(2026, 12, 2, 12, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 2, 12, 0, 2, tzinfo=UTC)
+    snap1 = ClusterScalingSnapshot(
+        pool_id="pool-a1",
+        pool_state=InstancePoolState(
+            pool_id="pool-a1",
+            provider=CspProvider.OCI,
+            updated_at=t1,
+        ),
+        updated_at=t1,
+    )
+    snap2 = ClusterScalingSnapshot(
+        pool_id="pool-a1",
+        pool_state=InstancePoolState(
+            pool_id="pool-a1",
+            provider=CspProvider.OCI,
+            updated_at=t2,
+        ),
+        updated_at=t2,
+    )
+    assert nodes_mod.scaling_render_key(snap1) == nodes_mod.scaling_render_key(snap2)
+
+    class _Table:
+        def __init__(self) -> None:
+            self.rows: list[dict[str, object]] = []
+            self.updated = False
+
+        def update(self) -> None:
+            self.updated = True
+
+    tbl = _Table()
+    pulse = NodeTelemetryPulse(
+        worker_id="baseline-controller-01",
+        cpu_utilization_pct=5.0,
+        memory_used_mb=512,
+        memory_total_mb=4096,
+        scratch_used_mb=100,
+        scratch_total_mb=1000,
+        timestamp=t2,
+    )
+    state = ConsoleUIState(
+        tab="nodes",
+        latest_scaling=snap2,
+        node_table_ref={
+            "table": tbl,
+            "workers": ("baseline-controller-01",),
+            "scaling_key": nodes_mod.scaling_render_key(snap1),
+        },
+    )
+    updated_in_place = _try_update_nodes_table_in_place(state, [pulse], [])
+    assert updated_in_place is True
+    assert tbl.updated is True
+
+    # Fair-share tab must NOT refresh when only node_ttl / node_ts / scaling change
+    import json
+
+    from hexaqueue_dashboard.adapters.nicegui_ui import _selective_refresh_needed
+
+    fp1 = json.dumps(
+        {
+            "kpi": {},
+            "nodes": [["w1", 0, 5.0, 512, 0.1]],
+            "node_ts": ["t1"],
+            "node_ttl": [["Baseline (∞)", 58.0]],
+            "scaling": None,
+            "jobs_runs": {},
+        }
+    )
+    fp2 = json.dumps(
+        {
+            "kpi": {},
+            "nodes": [["w1", 0, 5.0, 512, 0.1]],
+            "node_ts": ["t1"],
+            "node_ttl": [["Baseline (∞)", 56.0]],
+            "scaling": None,
+            "jobs_runs": {},
+        }
+    )
+    any_fs, _, body_fs = _selective_refresh_needed("fairshare", fp1, fp2, force=False)
+    assert any_fs is False
+    assert body_fs is False
+    any_nodes, _, body_nodes = _selective_refresh_needed("nodes", fp1, fp2, force=False)
+    assert any_nodes is True
+    assert body_nodes is True

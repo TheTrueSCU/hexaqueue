@@ -740,6 +740,36 @@ async def open_node_inspection_drawer(
     drawer.open()
 
 
+def scaling_render_key(
+    scaling: ClusterScalingSnapshot | None,
+) -> tuple[Any, ...] | None:
+    """Return a comparison key of rendered scaling fields (excluding volatile timestamps)."""
+    if scaling is None:
+        return None
+    ps = scaling.pool_state
+    circuit = scaling.pool_circuit or {}
+    dec = scaling.last_decision
+    return (
+        scaling.pool_id,
+        scaling.scaling_status,
+        scaling.csp_lifecycle_state,
+        ps.desired_nodes if ps is not None else 0,
+        ps.current_nodes if ps is not None else 0,
+        ps.ready_nodes if ps is not None else 0,
+        ps.max_nodes if ps is not None else 0,
+        scaling.recommended_max_nodes,
+        scaling.budget_strategy,
+        str(circuit.get("state", "CLOSED")).upper(),
+        float(circuit.get("retry_after_seconds") or 0.0),
+        int(circuit.get("trip_count") or 0),
+        circuit.get("reason"),
+        scaling.scale_up_elapsed_seconds,
+        dec.action if dec is not None else None,
+        dec.reason if dec is not None else None,
+        scaling.last_decision_at,
+    )
+
+
 def _scaling_badge_classes(status_label: str) -> str:
     """Return WCAG 2.1 AA high-contrast badge classes for scaling status."""
     upper = status_label.upper()
@@ -929,6 +959,7 @@ def render_nodes_section(
             node_table_ref["nodes_by_id"] = nodes_by_id
             node_table_ref["jobs"] = jobs
             node_table_ref["scaling"] = scaling
+            node_table_ref["scaling_key"] = scaling_render_key(scaling)
         table.add_slot(
             "body-cell-ttl",
             """
@@ -1054,4 +1085,5 @@ __all__ = [
     "record_node_metrics_samples",
     "render_burst_pool_status_bar",
     "render_nodes_section",
+    "scaling_render_key",
 ]
