@@ -60,7 +60,84 @@ def test_node_telemetry_pulse_empty_worker_id() -> None:
         )
 
 
+def test_format_scale_down_ttl_variants() -> None:
+    """Verify format_scale_down_ttl for baseline, active, idle countdown, and imminent."""
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
+    baseline = NodeTelemetryPulse(
+        worker_id="baseline-controller-01",
+        memory_total_mb=4096,
+        memory_used_mb=512,
+        scratch_total_mb=10000,
+        scratch_used_mb=100,
+    )
+    assert baseline.format_scale_down_ttl(now=now) == "Baseline (∞)"
+
+    active_burst = NodeTelemetryPulse(
+        worker_id="oci-worker-1",
+        worker_kind="burst",
+        active_jobs=1,
+        idle_since=now - timedelta(minutes=2),
+        scale_down_at=now + timedelta(minutes=3),
+        memory_total_mb=4096,
+        memory_used_mb=512,
+        scratch_total_mb=10000,
+        scratch_used_mb=100,
+    )
+    assert active_burst.format_scale_down_ttl(now=now) == "Active"
+
+    idle_12m = NodeTelemetryPulse(
+        worker_id="oci-worker-2",
+        worker_kind="burst",
+        active_jobs=0,
+        idle_since=now - timedelta(minutes=2),
+        scale_down_at=now + timedelta(minutes=12, seconds=30),
+        memory_total_mb=4096,
+        memory_used_mb=512,
+        scratch_total_mb=10000,
+        scratch_used_mb=100,
+    )
+    assert idle_12m.format_scale_down_ttl(now=now) == "12m 30s"
+
+    idle_sub_min = NodeTelemetryPulse(
+        worker_id="oci-worker-3",
+        worker_kind="burst",
+        active_jobs=0,
+        scale_down_at=now + timedelta(seconds=45),
+        memory_total_mb=4096,
+        memory_used_mb=512,
+        scratch_total_mb=10000,
+        scratch_used_mb=100,
+    )
+    assert idle_sub_min.format_scale_down_ttl(now=now) == "<1m"
+
+    idle_imminent = NodeTelemetryPulse(
+        worker_id="oci-worker-4",
+        worker_kind="burst",
+        active_jobs=0,
+        scale_down_at=now - timedelta(seconds=5),
+        memory_total_mb=4096,
+        memory_used_mb=512,
+        scratch_total_mb=10000,
+        scratch_used_mb=100,
+    )
+    assert idle_imminent.format_scale_down_ttl(now=now) == "Imminent"
+
+    unconfigured = NodeTelemetryPulse(
+        worker_id="oci-worker-5",
+        worker_kind="burst",
+        active_jobs=0,
+        memory_total_mb=4096,
+        memory_used_mb=512,
+        scratch_total_mb=10000,
+        scratch_used_mb=100,
+    )
+    assert unconfigured.format_scale_down_ttl(now=now) == "—"
+
+
 __all__ = [
+    "test_format_scale_down_ttl_variants",
     "test_gpu_telemetry_instantiation",
     "test_node_telemetry_pulse_empty_worker_id",
     "test_node_telemetry_pulse_utilization_properties",

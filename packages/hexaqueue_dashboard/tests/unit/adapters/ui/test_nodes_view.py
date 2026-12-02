@@ -241,3 +241,156 @@ def test_render_nodes_section_populates_and_clears_node_table_ref(
 
     nodes_mod.render_nodes_section([], [], metrics_history=history, node_table_ref=ref)
     assert ref == {}
+
+
+def test_node_ttl_column_ghost_rows_and_topology_scaling(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+) -> None:
+    """Verify #214 TTL column and #218 burst-pool status bar, ghost rows, and SVG cache."""
+    from hexaqueue_core.domain.config import CspProvider
+    from hexaqueue_core.domain.pool import (
+        AutoscalerDecision,
+        ClusterScalingSnapshot,
+        InstancePoolState,
+    )
+
+    col_names = [col["name"] for col in nodes_mod.NODE_TABLE_COLUMNS]
+    assert col_names.index("ttl") == col_names.index("last_seen") + 1
+
+    now = datetime.now(UTC)
+    baseline = NodeTelemetryPulse(
+        worker_id="baseline-controller-01",
+        worker_kind="baseline",
+        cpu_utilization_pct=15.0,
+        memory_used_mb=1024,
+        memory_total_mb=4096,
+        load_average=(0.1, 0.1, 0.1),
+        scratch_used_mb=100,
+        scratch_total_mb=1000,
+        heartbeat_ttl_seconds=55.0,
+        timestamp=now,
+    )
+    burst_idle = NodeTelemetryPulse(
+        worker_id="oci-worker-1",
+        worker_kind="burst",
+        active_jobs=0,
+        idle_since=now - timedelta(minutes=1),
+        scale_down_at=now + timedelta(minutes=4),
+        idle_ttl_seconds=300,
+        heartbeat_ttl_seconds=50.0,
+        cpu_utilization_pct=2.0,
+        memory_used_mb=512,
+        memory_total_mb=8192,
+        load_average=(0.05, 0.05, 0.05),
+        scratch_used_mb=100,
+        scratch_total_mb=1000,
+        timestamp=now,
+    )
+    scaling = ClusterScalingSnapshot(
+        pool_id="pool-a1",
+        pool_ids=["pool-a1"],
+        pool_state=InstancePoolState(
+            pool_id="pool-a1",
+            provider=CspProvider.OCI,
+            min_nodes=0,
+            max_nodes=4,
+            desired_nodes=3,
+            current_nodes=1,
+            ready_nodes=1,
+        ),
+        csp_lifecycle_state="SCALING",
+        scale_up_elapsed_seconds=45.0,
+        scale_up_grace_seconds=180.0,
+        scaling_status="SCALING_UP",
+        last_decision=AutoscalerDecision(
+            pool_id="pool-a1",
+            action="SCALE_UP",
+            current_nodes=1,
+            target_nodes=3,
+            pending_jobs=5,
+            reason="Queue backlog",
+        ),
+        last_decision_at=now,
+        pool_circuit={
+            "state": "OPEN",
+            "reason": "Out of capacity",
+            "retry_after_seconds": 120.0,
+            "trip_count": 2,
+        },
+        budget_strategy="FIXED_DAILY_CAP",
+        recommended_max_nodes=3,
+    )
+
+    rows = nodes_mod.build_node_rows([baseline, burst_idle], scaling=scaling)
+    assert len(rows) == 4  # 2 registered + 2 ghost provisioning rows
+    assert rows[0]["ttl"] == "Baseline (∞)"
+    assert rows[1]["ttl"] != "Baseline (∞)"
+    assert rows[2]["is_ghost"] is True
+    assert rows[2]["active_jobs"] == "PROVISIONING"
+
+    # Fallback topology SVG renders Burst Worker Pool even when pool_nodes is empty
+    nodes_mod._TOPOLOGY_SVG_CACHE.clear()
+    monkeypatch.setattr(
+        nodes_mod,
+        "Diagram",
+        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("no dot")),
+    )
+    svg_empty_pool = nodes_mod.generate_cluster_topology_svg(
+        [baseline],
+        scaling=ClusterScalingSnapshot(
+            pool_id="pool-a1",
+            pool_ids=["pool-a1"],
+            pool_state=InstancePoolState(
+                pool_id="pool-a1",
+                provider=CspProvider.OCI,
+                desired_nodes=0,
+                current_nodes=0,
+                ready_nodes=0,
+            ),
+            csp_lifecycle_state="IDLE",
+            scaling_status="IDLE",
+            pool_circuit={"state": "CLOSED"},
+        ),
+    )
+    assert "Burst Worker Pool (0/0)" in svg_empty_pool
+    assert "Scale-to-zero (0 nodes)" in svg_empty_pool
+
+    svg_open = nodes_mod.generate_cluster_topology_svg([baseline], scaling=scaling)
+    assert "[CIRCUIT OPEN]" in svg_open
+    assert "provisioning-1" in svg_open
+
+    # Render Burst Pool & Autoscaler status bar with operator Reconcile Now button
+    labels: list[str] = []
+    buttons: list[str] = []
+
+    class _Box:
+        def classes(self, *_a: object, **_k: object) -> _Box:
+            return self
+
+        def props(self, *_a: object, **_k: object) -> _Box:
+            return self
+
+        def __enter__(self) -> _Box:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    fake_ui = SimpleNamespace(
+        card=lambda *_a, **_k: _Box(),
+        row=lambda *_a, **_k: _Box(),
+        label=lambda text="", *_a, **_k: labels.append(str(text)) or _Box(),
+        button=lambda text="", *_a, **_k: buttons.append(str(text)) or _Box(),
+    )
+    monkeypatch.setattr(nodes_mod, "ui", fake_ui)
+    from typing import cast
+
+    nodes_mod.render_burst_pool_status_bar(
+        scaling,
+        pipeline=cast("Any", SimpleNamespace()),
+        identity=Identity(user_id="op", roles=frozenset({"operator"})),
+    )
+    assert any("Burst Pool: pool-a1" in lbl for lbl in labels)
+    assert any("Circuit: OPEN" in lbl for lbl in labels)
+    assert "Reconcile Now" in buttons

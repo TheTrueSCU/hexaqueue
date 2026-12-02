@@ -35,6 +35,11 @@ from hexaqueue_core.domain.lease import (
     WorkerRegistration,
 )
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
+from hexaqueue_core.domain.pool import (
+    AutoscalerDecision,
+    ClusterScalingSnapshot,
+    InstancePoolState,
+)
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_core.ports.storage import PresignedStoragePort
 
@@ -127,6 +132,13 @@ class SliceLeaseCoordinator:
         self._registered_workers: dict[str, WorkerRegistration] = {}
         self._worker_last_seen: dict[str, datetime] = {}
         self._worker_telemetry: dict[str, dict[str, Any]] = {}
+        self._worker_idle_since: dict[str, datetime] = {}
+
+        # Scaling snapshot cache (#218)
+        self._cached_pool_states: dict[str, InstancePoolState] = {}
+        self._last_autoscaler_decision: AutoscalerDecision | None = None
+        self._last_autoscaler_decision_at: datetime | None = None
+        self._scaling_snapshot_refreshed_at: float = 0.0
 
         # Queue tracking
         self._pending_tasks: deque[SliceTaskDescriptor] = deque()
@@ -167,6 +179,77 @@ class SliceLeaseCoordinator:
         """Return the count of workers seen within the last 60 seconds."""
         cutoff = datetime.now(UTC) - timedelta(seconds=60)
         return sum(1 for ts in self._worker_last_seen.values() if ts >= cutoff)
+
+    def _sync_worker_idle_state(
+        self, worker_id: str, now: datetime | None = None
+    ) -> None:
+        """Update idle-start timestamp for ``worker_id`` based on active leases."""
+        has_active = any(
+            lse.worker_id == worker_id for lse in self._active_leases.values()
+        )
+        if has_active:
+            self._worker_idle_since.pop(worker_id, None)
+        else:
+            self._worker_idle_since.setdefault(worker_id, now or datetime.now(UTC))
+
+    def get_worker_ttl_metadata(
+        self, worker_id: str, now: datetime | None = None
+    ) -> dict[str, Any]:
+        """Compute worker classification, idle scale-down TTL, and heartbeat expiry.
+
+        Args:
+            worker_id: Registered worker node identifier.
+            now: Optional UTC timestamp override for deterministic evaluation.
+
+        Returns:
+            Dictionary with ``worker_kind``, ``idle_since``, ``scale_down_at``,
+            ``idle_ttl_seconds``, and ``heartbeat_ttl_seconds``.
+        """
+        current = now or datetime.now(UTC)
+        reg = self._registered_workers.get(worker_id)
+        labels = reg.labels if reg is not None else {}
+        lowered = worker_id.lower()
+        is_baseline = (
+            labels.get("worker_kind") == "baseline"
+            or lowered.startswith("baseline-")
+            or "-baseline-" in lowered
+        )
+        worker_kind = "baseline" if is_baseline else "burst"
+
+        last_seen = self._worker_last_seen.get(
+            worker_id, reg.registered_at if reg is not None else current
+        )
+        elapsed_hb = max(0.0, (current - last_seen).total_seconds())
+        heartbeat_ttl_seconds = round(max(0.0, 60.0 - elapsed_hb), 1)
+
+        active_leases = sum(
+            1 for lse in self._active_leases.values() if lse.worker_id == worker_id
+        )
+        idle_ttl_seconds: int | None = None
+        if worker_kind == "burst":
+            raw_label_ttl = labels.get("idle_ttl_seconds")
+            if raw_label_ttl is not None and str(raw_label_ttl).isdigit():
+                idle_ttl_seconds = int(raw_label_ttl)
+            elif self._cached_pool_states:
+                first_state = next(iter(self._cached_pool_states.values()))
+                idle_ttl_seconds = first_state.idle_drain_seconds
+            elif self.has_autoscaler:
+                idle_ttl_seconds = 300
+
+        idle_since: datetime | None = None
+        scale_down_at: datetime | None = None
+        if active_leases == 0 and worker_kind == "burst":
+            idle_since = self._worker_idle_since.get(worker_id, last_seen)
+            if idle_ttl_seconds is not None:
+                scale_down_at = idle_since + timedelta(seconds=idle_ttl_seconds)
+
+        return {
+            "worker_kind": worker_kind,
+            "idle_since": idle_since,
+            "scale_down_at": scale_down_at,
+            "idle_ttl_seconds": idle_ttl_seconds,
+            "heartbeat_ttl_seconds": heartbeat_ttl_seconds,
+        }
 
     def list_active_workers(
         self, max_age_seconds: float = 60.0
@@ -494,6 +577,155 @@ class SliceLeaseCoordinator:
         finally:
             self._reconcile_in_progress = False
 
+    def _record_last_decision(self, decision: Any) -> None:
+        """Cache the latest AutoscalerDecision for dashboard scaling snapshots."""
+        if isinstance(decision, AutoscalerDecision):
+            self._last_autoscaler_decision = decision
+            self._last_autoscaler_decision_at = datetime.now(UTC)
+
+    async def _refresh_cached_pool_states(self, pool_ids: Sequence[str]) -> None:
+        """Refresh cached InstancePoolState snapshots from registered governors."""
+        governors = getattr(self._autoscaler, "_governors", None)
+        if not isinstance(governors, dict):
+            return
+        for pid in pool_ids:
+            gov = governors.get(pid)
+            if gov is not None and hasattr(gov, "get_pool_state"):
+                with contextlib.suppress(Exception):
+                    state = await gov.get_pool_state(pid)
+                    if isinstance(state, InstancePoolState):
+                        self._cached_pool_states[pid] = state
+        self._scaling_snapshot_refreshed_at = time.time()
+
+    def _resolve_scale_up_and_cap(
+        self,
+        pool_ids: Sequence[str],
+        cached_state: InstancePoolState | None,
+    ) -> tuple[float | None, float, int | None]:
+        """Extract active scale-up start epoch, grace threshold, and budget node cap."""
+        if self._autoscaler is None:
+            return None, 180.0, None
+        grace_seconds = float(
+            getattr(self._autoscaler, "_scale_up_grace_seconds", 180.0)
+        )
+        scale_up_started: float | None = None
+        started_map = getattr(self._autoscaler, "_scale_up_started_at", {})
+        if isinstance(started_map, dict):
+            active_starts = [
+                float(started_map[pid]) for pid in pool_ids if pid in started_map
+            ]
+            if active_starts:
+                scale_up_started = min(active_starts)
+        recommended_max: int | None = None
+        pacing = getattr(self._autoscaler, "credit_pacing", None)
+        if pacing is not None and hasattr(pacing, "recommended_max_nodes"):
+            hard_ceiling = cached_state.max_nodes if cached_state is not None else 10
+            recommended_max = int(pacing.recommended_max_nodes(hard_ceiling))
+        return scale_up_started, grace_seconds, recommended_max
+
+    @staticmethod
+    def _resolve_scaling_labels(
+        circuit_state: str,
+        scale_up_started: float | None,
+        elapsed: float | None,
+        grace_seconds: float,
+        cached_state: InstancePoolState | None,
+    ) -> tuple[str, str | None]:
+        """Compute normalized ``(scaling_status, csp_lifecycle_state)`` labels."""
+        if circuit_state == "OPEN":
+            scaling_status = "DEGRADED"
+        elif scale_up_started is not None:
+            scaling_status = (
+                "STALLED" if (elapsed or 0.0) >= grace_seconds else "SCALING_UP"
+            )
+        elif (
+            cached_state is not None
+            and cached_state.desired_nodes > cached_state.ready_nodes
+        ):
+            scaling_status = "SCALING_UP"
+        elif cached_state is not None and cached_state.ready_nodes > 0:
+            scaling_status = "READY"
+        else:
+            scaling_status = "IDLE"
+
+        if cached_state is None:
+            return scaling_status, None
+        if circuit_state == "OPEN":
+            return scaling_status, "CIRCUIT_OPEN"
+        if cached_state.desired_nodes > cached_state.ready_nodes:
+            return scaling_status, "SCALING"
+        if cached_state.ready_nodes > 0:
+            return scaling_status, "ACTIVE"
+        return scaling_status, "IDLE"
+
+    async def get_scaling_snapshot(
+        self, *, refresh_ttl_seconds: float = 20.0
+    ) -> ClusterScalingSnapshot:
+        """Return cached burst-pool scaling, autoscaler decision, and circuit state.
+
+        Args:
+            refresh_ttl_seconds: Low-frequency CSP pool-state refresh TTL in seconds
+                when ``desired_nodes > 0`` or ``pending_slices > 0``.
+
+        Returns:
+            Populated ``ClusterScalingSnapshot`` instance.
+
+        Notes/Architectural Intent:
+            Serves 2s dashboard polling from in-memory reconciliation state and
+            rate-limits CSP ``get_pool_state`` probes to ``refresh_ttl_seconds``.
+        """
+        pool_ids = self._effective_pool_ids()
+        readiness = self.get_capacity_readiness()
+        pending = int(readiness["pending_slices"])
+        primary_id = self._pool_id or (pool_ids[0] if pool_ids else None)
+        cached_state = self._cached_pool_states.get(primary_id) if primary_id else None
+        desired = cached_state.desired_nodes if cached_state is not None else 0
+        now_ts = time.time()
+        needs_refresh = (
+            self.has_autoscaler
+            and (desired > 0 or pending > 0 or cached_state is None)
+            and (now_ts - self._scaling_snapshot_refreshed_at >= refresh_ttl_seconds)
+        )
+        if needs_refresh:
+            await self._refresh_cached_pool_states(pool_ids)
+            cached_state = (
+                self._cached_pool_states.get(primary_id) if primary_id else None
+            )
+
+        scale_up_started, grace_seconds, recommended_max = (
+            self._resolve_scale_up_and_cap(pool_ids, cached_state)
+        )
+        elapsed = (
+            round(max(0.0, now_ts - scale_up_started), 1)
+            if scale_up_started is not None
+            else None
+        )
+        pool_circuit = dict(readiness.get("pool_circuit") or {})
+        circuit_state = str(pool_circuit.get("state", "CLOSED")).upper()
+        scaling_status, csp_state = self._resolve_scaling_labels(
+            circuit_state, scale_up_started, elapsed, grace_seconds, cached_state
+        )
+
+        return ClusterScalingSnapshot(
+            pool_id=primary_id,
+            pool_ids=pool_ids,
+            pool_state=cached_state,
+            csp_lifecycle_state=csp_state,
+            scale_up_started_at=scale_up_started,
+            scale_up_elapsed_seconds=elapsed,
+            scale_up_grace_seconds=grace_seconds,
+            scaling_status=scaling_status,
+            last_decision=self._last_autoscaler_decision,
+            last_decision_at=self._last_autoscaler_decision_at,
+            pool_circuit=pool_circuit,
+            pool_circuits=dict(readiness.get("pool_circuits") or {}),
+            budget_strategy=readiness.get("budget_strategy"),
+            recommended_max_nodes=recommended_max,
+            pending_slices=pending,
+            active_leases=int(readiness["active_leases"]),
+            active_workers=int(readiness["active_workers"]),
+        )
+
     async def _run_reconcile_once(self) -> None:
         """Execute a single autoscaler reconciliation pass for pending slices and leases."""
         pool_ids = self._effective_pool_ids()
@@ -512,6 +744,12 @@ class SliceLeaseCoordinator:
                 )
                 for decision in decisions:
                     self._log_autoscaler_decision(decision, pending, active)
+                    if (
+                        getattr(decision, "action", "NOOP") != "NOOP"
+                        or self._last_autoscaler_decision is None
+                    ):
+                        self._record_last_decision(decision)
+                await self._refresh_cached_pool_states(pool_ids)
                 return
 
             primary_id = pool_ids[0]
@@ -521,6 +759,8 @@ class SliceLeaseCoordinator:
                 running_jobs=active,
             )
             self._log_autoscaler_decision(decision, pending, active)
+            self._record_last_decision(decision)
+            await self._refresh_cached_pool_states(pool_ids)
         except Exception as err:
             if self._logger is not None:
                 self._logger.error(
@@ -537,7 +777,9 @@ class SliceLeaseCoordinator:
         """
         async with self._lock:
             self._registered_workers[reg.worker_id] = reg
-            self._worker_last_seen[reg.worker_id] = datetime.now(UTC)
+            now = datetime.now(UTC)
+            self._worker_last_seen[reg.worker_id] = now
+            self._sync_worker_idle_state(reg.worker_id, now)
 
     def get_worker_telemetry(self, worker_id: str) -> dict[str, Any]:
         """Return latest reported host telemetry for a registered worker.
@@ -579,6 +821,7 @@ class SliceLeaseCoordinator:
                         lease = self._active_leases[l_id]
                         if lease.worker_id == worker_id:
                             self._active_leases[l_id] = lease.renew(self._default_ttl)
+            self._sync_worker_idle_state(worker_id, now)
             return True
 
     async def _resolve_collateral_url(self, collateral_id: str | None) -> str | None:
@@ -764,8 +1007,10 @@ class SliceLeaseCoordinator:
                 if lse.task.slice_id == task_id or lse.task.session_id == task_id
             ]
             for l_id in evicted_lease_ids:
-                self._active_leases.pop(l_id, None)
+                evicted = self._active_leases.pop(l_id, None)
                 self._cancelled_lease_ids[l_id] = now_mono
+                if evicted is not None:
+                    self._sync_worker_idle_state(evicted.worker_id)
                 removed = True
 
             session_event = self._session_events.get(task_id)
@@ -851,6 +1096,7 @@ class SliceLeaseCoordinator:
             )
             self._active_leases[lease.lease_id] = lease
             self._worker_last_seen[worker_id] = now
+            self._worker_idle_since.pop(worker_id, None)
             leased_ev = self._session_leased_events.get(task.session_id)
             if leased_ev is not None and not leased_ev.is_set():
                 leased_ev.set()
@@ -959,6 +1205,7 @@ class SliceLeaseCoordinator:
             lease = self._active_leases.pop(report.lease_id, None)
             if lease is None:
                 return False
+            self._sync_worker_idle_state(lease.worker_id)
 
             self._populate_fallback_logs(report)
 
@@ -1055,6 +1302,7 @@ class SliceLeaseCoordinator:
             ]
             for l_id in expired_ids:
                 lease = self._active_leases.pop(l_id)
+                self._sync_worker_idle_state(lease.worker_id, now)
                 reclaimed.append(l_id)
                 if lease.task.task_type == "job":
                     reclaimed_job_ids.append(lease.task.slice_id)

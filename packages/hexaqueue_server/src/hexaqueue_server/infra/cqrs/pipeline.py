@@ -28,6 +28,7 @@ from hexaqueue_core.domain.cqrs import (
     GetBudgetReportQuery,
     GetClusterHealthQuery,
     GetClusterMetricsQuery,
+    GetClusterScalingQuery,
     GetCollateralBundleQuery,
     GetCollateralDownloadUrlQuery,
     GetDeadLetterQueueQuery,
@@ -48,6 +49,7 @@ from hexaqueue_core.domain.cqrs import (
     NotifyLogUploadCompleteCommand,
     PinCollateralCommand,
     PromoteCollateralCommand,
+    ReconcileCapacityCommand,
     RegisterCollateralCommand,
     RegisterNodeCommand,
     ReleaseBudgetCommand,
@@ -257,6 +259,12 @@ def create_hexaqueue_execution_pipeline(
         lambda cmd: run_coro_sync(service.handle_heartbeat_node(cmd)),
     )
 
+    command_reg.register(ReconcileCapacityCommand)
+    handler_reg.register(
+        ReconcileCapacityCommand,
+        lambda cmd: run_coro_sync(service.handle_reconcile_capacity(cmd)),
+    )
+
     # Queries
     query_reg.register(GetRunStatusQuery)
     handler_reg.register(
@@ -382,6 +390,12 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         GetClusterMetricsQuery,
         lambda qry: run_coro_sync(service.handle_get_cluster_metrics(qry)),
+    )
+
+    query_reg.register(GetClusterScalingQuery)
+    handler_reg.register(
+        GetClusterScalingQuery,
+        lambda qry: run_coro_sync(service.handle_get_cluster_scaling(qry)),
     )
 
     pipeline = ExecutionPipeline(

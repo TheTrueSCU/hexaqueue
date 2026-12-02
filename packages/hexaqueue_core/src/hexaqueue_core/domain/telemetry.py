@@ -6,8 +6,8 @@ Notes/Architectural Intent:
     Enables cluster-wide observability across monitor daemons, scheduler controllers, and clients.
 """
 
-from datetime import UTC, datetime
-from typing import Self
+from datetime import UTC, datetime, timedelta
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -57,6 +57,11 @@ class NodeTelemetryPulse(BaseModel):
         scratch_total_mb: Total scratch disk volume space in MB.
         active_jobs: Count of concurrently executing jobs on this worker.
         gpu_metrics: List of GpuTelemetry instances for attached accelerators.
+        worker_kind: Provisioning classification ('baseline' or 'burst').
+        idle_since: UTC timestamp when worker became idle (None if busy or unknown).
+        scale_down_at: UTC timestamp when idle burst worker is eligible for scale-down.
+        idle_ttl_seconds: Configured pool warm-idle TTL in seconds before scale-down.
+        heartbeat_ttl_seconds: Seconds remaining before stale-worker heartbeat cutoff.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -71,11 +76,29 @@ class NodeTelemetryPulse(BaseModel):
     gpu_metrics: list[GpuTelemetry] = Field(
         default_factory=list, description="Attached GPU accelerator telemetry"
     )
+    heartbeat_ttl_seconds: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Seconds remaining before stale-worker heartbeat cutoff",
+    )
+    idle_since: datetime | None = Field(
+        default=None,
+        description="UTC timestamp when worker became idle",
+    )
+    idle_ttl_seconds: int | None = Field(
+        default=None,
+        ge=0,
+        description="Configured pool warm-idle TTL in seconds",
+    )
     load_average: tuple[float, float, float] = Field(
         default=(0.0, 0.0, 0.0), description="Load averages (1m, 5m, 15m)"
     )
     memory_total_mb: int = Field(gt=0, description="Total physical RAM in MB")
     memory_used_mb: int = Field(ge=0, description="Used physical RAM in MB")
+    scale_down_at: datetime | None = Field(
+        default=None,
+        description="UTC timestamp when idle burst worker is eligible for scale-down",
+    )
     scratch_total_mb: int = Field(gt=0, description="Total scratch disk capacity in MB")
     scratch_used_mb: int = Field(ge=0, description="Used scratch disk space in MB")
     timestamp: datetime = Field(
@@ -83,6 +106,10 @@ class NodeTelemetryPulse(BaseModel):
         description="Pulse emission timestamp",
     )
     worker_id: str = Field(description="Unique worker node identifier")
+    worker_kind: Literal["baseline", "burst"] | None = Field(
+        default=None,
+        description="Worker provisioning classification ('baseline' or 'burst')",
+    )
 
     @property
     def memory_utilization_pct(self) -> float:
@@ -93,6 +120,45 @@ class NodeTelemetryPulse(BaseModel):
     def scratch_utilization_pct(self) -> float:
         """Percentage of scratch disk utilized."""
         return round((self.scratch_used_mb / self.scratch_total_mb) * 100.0, 2)
+
+    def format_scale_down_ttl(self, now: datetime | None = None) -> str:
+        """Format human-readable burst-worker idle scale-down TTL label.
+
+        Args:
+            now: Optional UTC timestamp override for deterministic formatting.
+
+        Returns:
+            ``"Baseline (∞)"`` for baseline workers, ``"Active"`` when running jobs,
+            countdown string (e.g. ``"12m 30s"``, ``"<1m"``, ``"Imminent"``) for idle
+            burst workers, or ``"—"`` when no idle TTL is configured.
+        """
+        lowered = self.worker_id.lower()
+        is_baseline = self.worker_kind == "baseline" or (
+            self.worker_kind is None
+            and (lowered.startswith("baseline-") or "-baseline-" in lowered)
+        )
+        if is_baseline:
+            return "Baseline (∞)"
+        if self.active_jobs > 0:
+            return "Active"
+        target = self.scale_down_at
+        if (
+            target is None
+            and self.idle_since is not None
+            and self.idle_ttl_seconds is not None
+        ):
+            target = self.idle_since + timedelta(seconds=self.idle_ttl_seconds)
+        if target is None:
+            return "—"
+        current = now or datetime.now(UTC)
+        remaining = (target - current).total_seconds()
+        if remaining <= 0:
+            return "Imminent"
+        if remaining < 60:
+            return "<1m"
+        mins = int(remaining // 60)
+        secs = int(remaining % 60)
+        return f"{mins}m {secs}s"
 
     @model_validator(mode="after")
     def validate_invariants(self) -> Self:

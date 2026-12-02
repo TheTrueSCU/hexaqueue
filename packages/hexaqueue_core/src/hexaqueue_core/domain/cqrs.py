@@ -1306,6 +1306,38 @@ class GetClusterMetricsQuery(Query):
     )
 
 
+class GetClusterScalingQuery(Query):
+    """Query to retrieve cached burst-pool scaling, autoscaler, and circuit state.
+
+    Args:
+        user_id: Identity of requesting actor.
+        elevate: Explicit administrative privilege elevation flag.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
+class ReconcileCapacityCommand(Command):
+    """Command to trigger immediate burst-pool autoscaler reconciliation.
+
+    Args:
+        user_id: Identity of requesting actor.
+        elevate: Explicit administrative privilege elevation flag.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
 __all__ = [
     "BudgetReportResponse",
     "CancelGroupCommand",
@@ -1323,6 +1355,7 @@ __all__ = [
     "GetBudgetReportQuery",
     "GetClusterHealthQuery",
     "GetClusterMetricsQuery",
+    "GetClusterScalingQuery",
     "GetCollateralBundleQuery",
     "GetCollateralDownloadUrlQuery",
     "GetDeadLetterQueueQuery",
@@ -1346,6 +1379,7 @@ __all__ = [
     "PresignedDownloadUrl",
     "PresignedUploadToken",
     "PromoteCollateralCommand",
+    "ReconcileCapacityCommand",
     "RegisterCollateralCommand",
     "RegisterNodeCommand",
     "ReleaseBudgetCommand",

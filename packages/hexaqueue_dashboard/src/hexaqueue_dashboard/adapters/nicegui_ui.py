@@ -25,12 +25,14 @@ from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import (
     ClusterStatsReport,
+    GetClusterScalingQuery,
     GetNodesQuery,
     GetQueueStatsQuery,
     ListJobsQuery,
     ListRunsQuery,
 )
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
 from hexaqueue_dashboard.adapters.ui.collateral_view import render_collateral_section
 from hexaqueue_dashboard.adapters.ui.fairshare_view import render_fairshare_section
@@ -93,6 +95,7 @@ async def _fetch_cluster_snapshot(
     identity: Identity,
     *,
     elevate_admin: bool | None = None,
+    ui_state: ConsoleUIState | None = None,
 ) -> tuple[
     ClusterStatsReport,
     list[NodeTelemetryPulse],
@@ -106,6 +109,7 @@ async def _fetch_cluster_snapshot(
         pipeline: Shared CQRS ExecutionPipeline.
         identity: Verified caller Identity.
         elevate_admin: Optional view-role override bounded by ``identity.roles``.
+        ui_state: Optional ConsoleUIState updated with latest ClusterScalingSnapshot.
 
     Returns:
         Tuple of ``(stats, nodes, jobs, runs, fingerprint)``.
@@ -117,11 +121,35 @@ async def _fetch_cluster_snapshot(
     )
     stats: ClusterStatsReport = await dispatch_query(pipeline, GetQueueStatsQuery())
     nodes: list[NodeTelemetryPulse] = await dispatch_query(pipeline, GetNodesQuery())
+    scaling: ClusterScalingSnapshot | None = None
+    try:
+        scaling = await dispatch_query(
+            pipeline,
+            GetClusterScalingQuery(user_id=identity.user_id, elevate=is_admin),
+        )
+    except Exception:  # noqa: BLE001
+        scaling = None
+    if ui_state is not None:
+        ui_state.latest_scaling = scaling
     jobs: list[JobSpec] = await dispatch_query(
         pipeline, ListJobsQuery(user_id=identity.user_id, elevate=is_admin)
     )
     runs: list[RunStatusReport] = await dispatch_query(
         pipeline, ListRunsQuery(user_id=identity.user_id, elevate=is_admin)
+    )
+    scaling_fp = (
+        {
+            "status": scaling.scaling_status,
+            "csp": scaling.csp_lifecycle_state,
+            "desired": scaling.pool_state.desired_nodes if scaling.pool_state else 0,
+            "current": scaling.pool_state.current_nodes if scaling.pool_state else 0,
+            "ready": scaling.pool_state.ready_nodes if scaling.pool_state else 0,
+            "circuit": (scaling.pool_circuit or {}).get("state"),
+            "elapsed": scaling.scale_up_elapsed_seconds,
+            "decision": scaling.last_decision.action if scaling.last_decision else None,
+        }
+        if scaling is not None
+        else None
     )
     fingerprint = json.dumps(
         {
@@ -140,10 +168,13 @@ async def _fetch_cluster_snapshot(
                     round(n.cpu_utilization_pct, 1),
                     n.memory_used_mb,
                     round(n.load_average[0], 2),
+                    n.format_scale_down_ttl(),
+                    n.heartbeat_ttl_seconds,
                 )
                 for n in nodes
             ],
             "node_ts": [n.timestamp.isoformat() for n in nodes],
+            "scaling": scaling_fp,
             "jobs_runs": {
                 "jobs": [
                     (
@@ -182,12 +213,18 @@ def _try_update_nodes_table_in_place(
     table = ui_state.node_table_ref.get("table")
     prev_workers = ui_state.node_table_ref.get("workers")
     next_workers = tuple(sorted(n.worker_id for n in nodes))
-    if table is None or not nodes or prev_workers != next_workers:
+    prev_scaling = ui_state.node_table_ref.get("scaling")
+    if (
+        table is None
+        or not nodes
+        or prev_workers != next_workers
+        or prev_scaling != ui_state.latest_scaling
+    ):
         return False
     record_node_metrics_samples(ui_state.node_metrics_history, nodes)
     ui_state.node_table_ref["nodes_by_id"] = {n.worker_id: n for n in nodes}
     ui_state.node_table_ref["jobs"] = jobs
-    table.rows = build_node_rows(nodes, jobs)
+    table.rows = build_node_rows(nodes, jobs, scaling=ui_state.latest_scaling)
     table.update()
     return True
 
@@ -242,9 +279,11 @@ def _selective_refresh_needed(
     if tab in ("jobs", "runs"):
         refresh_body = next_parts.get("jobs_runs") != prev_parts.get("jobs_runs")
     elif tab == "nodes":
-        refresh_body = next_parts.get("nodes") != prev_parts.get(
-            "nodes"
-        ) or next_parts.get("node_ts") != prev_parts.get("node_ts")
+        refresh_body = (
+            next_parts.get("nodes") != prev_parts.get("nodes")
+            or next_parts.get("node_ts") != prev_parts.get("node_ts")
+            or next_parts.get("scaling") != prev_parts.get("scaling")
+        )
     elif tab == "fairshare":
         refresh_body = next_parts.get("jobs_runs") != prev_parts.get(
             "jobs_runs"
@@ -493,6 +532,8 @@ async def _render_cluster_body_content(
             drawer_state=ui_state.drawer,
             metrics_history=ui_state.node_metrics_history,
             node_table_ref=ui_state.node_table_ref,
+            scaling=ui_state.latest_scaling,
+            on_reconciled=on_mutated,
         )
         return
     ui_state.node_table_ref.clear()
@@ -728,6 +769,7 @@ async def _render_console_panel(
             pipeline,
             identity,
             elevate_admin=_resolve_is_admin_view(identity, ui_state.active_role),
+            ui_state=ui_state,
         )
     ]
 
@@ -748,6 +790,7 @@ async def _render_console_panel(
             pipeline,
             identity,
             elevate_admin=_resolve_is_admin_view(identity, ui_state.active_role),
+            ui_state=ui_state,
         )
         any_changed, refresh_kpi, refresh_body = _selective_refresh_needed(
             ui_state.tab, prev_fp, next_data[4], force=force
