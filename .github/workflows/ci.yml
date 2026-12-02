@@ -512,7 +512,7 @@ jobs:
       - hypothesis-fuzzing
       - e2e-a11y
       - mutation-verification
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
