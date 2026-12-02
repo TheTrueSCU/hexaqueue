@@ -27,8 +27,12 @@ from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_ui.adapters.nicegui import dispatch_command
 from nicegui import ui
 
-from hexaqueue_core.domain.cqrs import CreateBastionSessionCommand
+from hexaqueue_core.domain.cqrs import (
+    CreateBastionSessionCommand,
+    ReconcileCapacityCommand,
+)
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
@@ -79,6 +83,13 @@ NODE_TABLE_COLUMNS: list[dict[str, object]] = [
         "align": "left",
     },
     {
+        "name": "ttl",
+        "label": "TTL",
+        "field": "ttl",
+        "sortable": True,
+        "align": "left",
+    },
+    {
         "name": "actions",
         "label": "Actions",
         "field": "actions",
@@ -88,15 +99,34 @@ NODE_TABLE_COLUMNS: list[dict[str, object]] = [
 ]
 
 
+def _format_ttl_tooltip(pulse: NodeTelemetryPulse) -> str:
+    """Build detailed TTL and heartbeat liveness tooltip text for a worker row."""
+    parts: list[str] = []
+    if pulse.heartbeat_ttl_seconds is not None:
+        parts.append(f"Heartbeat expiry: {pulse.heartbeat_ttl_seconds:.1f}s / 60s")
+    if pulse.idle_since is not None:
+        parts.append(
+            f"Idle since: {pulse.idle_since.strftime('%Y-%m-%d %H:%M:%S UTC')}"
+        )
+    if pulse.idle_ttl_seconds is not None:
+        parts.append(f"Warm-idle pool TTL: {pulse.idle_ttl_seconds}s")
+    return " | ".join(parts) if parts else "Worker TTL & heartbeat liveness"
+
+
 def build_node_rows(
     nodes: list[NodeTelemetryPulse],
     jobs: list[JobSpec] | None = None,
+    *,
+    scaling: ClusterScalingSnapshot | None = None,
+    include_provisioning_ghosts: bool = True,
 ) -> list[dict[str, object]]:
     """Transform NodeTelemetryPulse records into sortable ui.table rows.
 
     Args:
         nodes: List of worker NodeTelemetryPulse snapshots.
         jobs: Optional list of JobSpec instances to resolve active job IDs per worker.
+        scaling: Optional ClusterScalingSnapshot to append ghost provisioning rows.
+        include_provisioning_ghosts: Whether to include unregistered provisioning rows.
 
     Returns:
         List of row dictionaries for NiceGUI ``ui.table``.
@@ -126,8 +156,33 @@ def build_node_rows(
                 "ram_usage": f"{pulse.memory_used_mb} / {pulse.memory_total_mb} MB",
                 "load_1m": f"{pulse.load_average[0]:.2f}",
                 "last_seen": pulse.timestamp.strftime("%Y-%m-%d %H:%M:%S UTC"),
+                "ttl": pulse.format_scale_down_ttl(),
+                "ttl_tooltip": _format_ttl_tooltip(pulse),
+                "is_ghost": False,
             }
         )
+
+    if (
+        include_provisioning_ghosts
+        and scaling is not None
+        and scaling.pool_state is not None
+    ):
+        burst_count = sum(1 for p in nodes if not _is_baseline_worker(p.worker_id))
+        ghost_count = max(0, scaling.pool_state.desired_nodes - burst_count)
+        for idx in range(ghost_count):
+            rows.append(
+                {
+                    "worker_id": f"provisioning-{idx + 1}",
+                    "active_jobs": "PROVISIONING",
+                    "cpu_pct": "—",
+                    "ram_usage": "—",
+                    "load_1m": "—",
+                    "last_seen": "Awaiting registration",
+                    "ttl": "Booting",
+                    "ttl_tooltip": "Instance requested from CSP; awaiting worker registration",
+                    "is_ghost": True,
+                }
+            )
     return rows
 
 
@@ -166,13 +221,34 @@ def _is_baseline_worker(worker_id: str) -> bool:
     return lowered.startswith("baseline-") or "-baseline-" in lowered
 
 
-def _fallback_topology_svg(nodes: list[NodeTelemetryPulse]) -> str:
+def _topology_scaling_parts(
+    scaling: ClusterScalingSnapshot | None,
+) -> tuple[bool, str, int, str]:
+    """Extract structural scaling metadata ``(has_pool, pool_state, desired, circuit)``."""
+    if scaling is None:
+        return False, "NONE", 0, "CLOSED"
+    has_pool = bool(
+        scaling.pool_id or scaling.pool_ids or scaling.pool_state is not None
+    )
+    pool_state = scaling.csp_lifecycle_state or scaling.scaling_status or "IDLE"
+    desired = scaling.pool_state.desired_nodes if scaling.pool_state is not None else 0
+    circuit = str((scaling.pool_circuit or {}).get("state", "CLOSED")).upper()
+    return has_pool, pool_state, desired, circuit
+
+
+def _fallback_topology_svg(
+    nodes: list[NodeTelemetryPulse],
+    scaling: ClusterScalingSnapshot | None = None,
+) -> str:
     """Return an accessible fallback SVG when Graphviz `dot` is unavailable."""
     baseline_ids = sorted(
         pulse.worker_id for pulse in nodes if _is_baseline_worker(pulse.worker_id)
     )
     pool_ids = sorted(
         pulse.worker_id for pulse in nodes if not _is_baseline_worker(pulse.worker_id)
+    )
+    has_pool, _pool_state, desired_nodes, circuit_state = _topology_scaling_parts(
+        scaling
     )
     sections: list[str] = []
     y_cursor = 20
@@ -192,11 +268,22 @@ def _fallback_topology_svg(nodes: list[NodeTelemetryPulse]) -> str:
             )
             y_cursor += 30
         y_cursor += 8
-    if pool_ids:
+    if pool_ids or has_pool:
+        circuit_tag = (
+            f" [CIRCUIT {circuit_state}]"
+            if circuit_state in ("OPEN", "HALF_OPEN")
+            else ""
+        )
+        header_fill = "#b91c1c" if circuit_state == "OPEN" else "#15803d"
+        header_label = (
+            f"Burst Worker Pool ({len(pool_ids)}/{desired_nodes}){circuit_tag}"
+            if has_pool
+            else f"Workers ({len(pool_ids)})"
+        )
         sections.append(
-            f'<rect x="450" y="{y_cursor}" width="170" height="28" rx="6" fill="#15803d"/>'
+            f'<rect x="450" y="{y_cursor}" width="170" height="28" rx="6" fill="{header_fill}"/>'
             f'<text x="535" y="{y_cursor + 19}" text-anchor="middle" fill="#ffffff" '
-            f'font-size="13">Workers ({len(pool_ids)})</text>'
+            f'font-size="11">{html.escape(header_label)}</text>'
         )
         y_cursor += 34
         for wid in pool_ids:
@@ -205,6 +292,28 @@ def _fallback_topology_svg(nodes: list[NodeTelemetryPulse]) -> str:
                 'fill="#166534"/>'
                 f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
                 f'fill="#ffffff" font-size="11">{html.escape(wid)}</text>'
+            )
+            y_cursor += 30
+        missing_count = max(0, desired_nodes - len(pool_ids))
+        for idx in range(missing_count):
+            label = (
+                f"provisioning-{idx + 1} (stalled)"
+                if scaling is not None and scaling.scaling_status == "STALLED"
+                else f"provisioning-{idx + 1}"
+            )
+            sections.append(
+                f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
+                'fill="#1e293b" stroke="#f59e0b" stroke-dasharray="4 3"/>'
+                f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
+                f'fill="#fef3c7" font-size="11">{html.escape(label)}</text>'
+            )
+            y_cursor += 30
+        if not pool_ids and missing_count == 0 and has_pool:
+            sections.append(
+                f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
+                'fill="#1e293b" stroke="#64748b" stroke-dasharray="4 3"/>'
+                f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
+                'fill="#e2e8f0" font-size="11">Scale-to-zero (0 nodes)</text>'
             )
             y_cursor += 30
     height = max(160, y_cursor + 16)
@@ -228,34 +337,75 @@ def _fallback_topology_svg(nodes: list[NodeTelemetryPulse]) -> str:
     )
 
 
+def _render_burst_pool_cluster(
+    controller: Any,
+    pool_nodes: list[NodeTelemetryPulse],
+    *,
+    has_pool: bool,
+    desired_nodes: int,
+    circuit_state: str,
+    scaling: ClusterScalingSnapshot | None,
+) -> None:
+    """Render the Burst Worker Pool cluster inside the topology Diagram."""
+    circuit_tag = (
+        f" [CIRCUIT {circuit_state}]" if circuit_state in ("OPEN", "HALF_OPEN") else ""
+    )
+    cluster_title = (
+        f"Burst Worker Pool ({len(pool_nodes)}/{desired_nodes}){circuit_tag}"
+        if has_pool
+        else f"Burst Worker Pool ({len(pool_nodes)})"
+    )
+    with Cluster(cluster_title):
+        for pulse in pool_nodes:
+            controller >> VM(pulse.worker_id)
+        missing_count = max(0, desired_nodes - len(pool_nodes))
+        for idx in range(missing_count):
+            suffix = (
+                " [STALLED]"
+                if scaling is not None and scaling.scaling_status == "STALLED"
+                else " [PROVISIONING]"
+            )
+            controller >> VM(f"provisioning-{idx + 1}{suffix}")
+        if not pool_nodes and missing_count == 0 and has_pool:
+            controller >> VM("Scale-to-zero\n(0 nodes)")
+
+
 def generate_cluster_topology_svg(
     nodes: list[NodeTelemetryPulse],
     jobs: list[JobSpec] | None = None,
     *,
     force_refresh: bool = False,
+    scaling: ClusterScalingSnapshot | None = None,
 ) -> str:
     """Generate an up-to-date cluster topology SVG using `diagrams`.
 
     Args:
         nodes: Active worker NodeTelemetryPulse records.
-        jobs: Optional JobSpec list (reserved for API compatibility; volatile
-            per-worker metrics and job counts are displayed in the Nodes table
-            rather than baked into the structural topology SVG).
+        jobs: Optional JobSpec list (reserved for API compatibility).
         force_refresh: Bypass the structural worker-set cache and regenerate.
+        scaling: Optional ClusterScalingSnapshot to render Burst Worker Pool
+            scale-to-zero, provisioning, and circuit-breaker state.
 
     Returns:
         Inline SVG markup string representing controller, ADB, CAS, and workers.
 
     Notes/Architectural Intent:
-        Caches the rendered SVG by the sorted active `worker_id` tuple and
-        omits volatile CPU/job metrics from diagram nodes so 2s telemetry
-        heartbeats update the table in place without re-invoking Graphviz
-        `dot`, while any worker join/leave immediately regenerates the diagram.
+        Caches the rendered SVG by ``(worker_ids, pool_state_label, desired_nodes,
+        circuit_state)`` and omits volatile timers and credit counters so 2s
+        telemetry heartbeats update the table in place without re-invoking Graphviz.
     """
     _ = jobs
-    worker_key = tuple(sorted(pulse.worker_id for pulse in nodes))
-    if not force_refresh and worker_key in _TOPOLOGY_SVG_CACHE:
-        return _TOPOLOGY_SVG_CACHE[worker_key]
+    has_pool, pool_state_label, desired_nodes, circuit_state = _topology_scaling_parts(
+        scaling
+    )
+    cache_key = (
+        *sorted(pulse.worker_id for pulse in nodes),
+        f"pool:{pool_state_label}",
+        f"desired:{desired_nodes}",
+        f"circuit:{circuit_state}",
+    )
+    if not force_refresh and cache_key in _TOPOLOGY_SVG_CACHE:
+        return _TOPOLOGY_SVG_CACHE[cache_key]
 
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -285,10 +435,15 @@ def generate_cluster_topology_svg(
                     with Cluster(f"Baseline Workers ({len(baseline_nodes)})"):
                         for pulse in baseline_nodes:
                             controller >> VM(pulse.worker_id)
-                if pool_nodes:
-                    with Cluster(f"Burst Worker Pool ({len(pool_nodes)})"):
-                        for pulse in pool_nodes:
-                            controller >> VM(pulse.worker_id)
+                if pool_nodes or has_pool:
+                    _render_burst_pool_cluster(
+                        controller,
+                        pool_nodes,
+                        has_pool=has_pool,
+                        desired_nodes=desired_nodes,
+                        circuit_state=circuit_state,
+                        scaling=scaling,
+                    )
 
             svg_path = Path(f"{out_base}.svg")
             if svg_path.is_file():
@@ -296,11 +451,11 @@ def generate_cluster_topology_svg(
                 svg_start = svg_text.find("<svg")
                 raw_svg = svg_text[svg_start:] if svg_start != -1 else svg_text
                 inlined = _inline_svg_images(raw_svg)
-                _TOPOLOGY_SVG_CACHE[worker_key] = inlined
+                _TOPOLOGY_SVG_CACHE[cache_key] = inlined
                 return inlined
     except Exception as exc:
         _logger.debug("Falling back to static topology SVG: %s", exc)
-    return _fallback_topology_svg(nodes)
+    return _fallback_topology_svg(nodes, scaling=scaling)
 
 
 def record_node_metrics_samples(
@@ -532,6 +687,28 @@ async def open_node_inspection_drawer(
             f"Active Leases ({len(leased_jobs)}): "
             f"{', '.join(leased_jobs) if leased_jobs else 'Idle'}"
         ).classes("text-xs font-mono text-slate-300 mt-1")
+        hb_str = (
+            f"{pulse.heartbeat_ttl_seconds:.1f}s / 60s"
+            if pulse.heartbeat_ttl_seconds is not None
+            else "Unknown"
+        )
+        idle_since_str = (
+            pulse.idle_since.strftime("%Y-%m-%d %H:%M:%S UTC")
+            if pulse.idle_since is not None
+            else "N/A"
+        )
+        pool_ttl_str = (
+            f"{pulse.idle_ttl_seconds}s"
+            if pulse.idle_ttl_seconds is not None
+            else "N/A"
+        )
+        ui.label(
+            f"Scale-Down TTL: {pulse.format_scale_down_ttl()} | "
+            f"Heartbeat Expiry: {hb_str}"
+        ).classes("text-xs font-mono text-slate-300 mt-1")
+        ui.label(
+            f"Idle Since: {idle_since_str} | Warm-Idle Pool TTL: {pool_ttl_str}"
+        ).classes("text-xs font-mono text-slate-400 mt-0.5")
 
         ui.label("Recent Metrics Histogram").classes("text-sm font-semibold mt-4")
         cpu_svg = build_node_metrics_histogram_svg(
@@ -563,6 +740,138 @@ async def open_node_inspection_drawer(
     drawer.open()
 
 
+def _scaling_badge_classes(status_label: str) -> str:
+    """Return WCAG 2.1 AA high-contrast badge classes for scaling status."""
+    upper = status_label.upper()
+    if upper in ("DEGRADED", "STALLED", "OPEN"):
+        return "bg-red-900 text-red-100 border border-red-700"
+    if upper in ("SCALING_UP", "SCALING", "HALF_OPEN"):
+        return "bg-amber-900 text-amber-100 border border-amber-700"
+    if upper in ("READY", "ACTIVE", "CLOSED"):
+        return "bg-emerald-900 text-emerald-100 border border-emerald-700"
+    return "bg-slate-800 text-slate-100 border border-slate-700"
+
+
+def _render_reconcile_button(
+    pipeline: ExecutionPipeline | None,
+    identity: Identity | None,
+    on_reconciled: Any,
+) -> None:
+    """Render operator/admin role-gated Reconcile Now button."""
+    if pipeline is None or identity is None:
+        return
+    if not any(r in identity.roles for r in ("admin", "operator")):
+        return
+
+    async def _trigger_reconcile() -> None:
+        await dispatch_command(
+            pipeline,
+            ReconcileCapacityCommand(
+                user_id=identity.user_id,
+                elevate=True,
+            ),
+        )
+        if callable(on_reconciled):
+            on_reconciled()
+
+    ui.button(
+        "Reconcile Now",
+        icon="sync",
+        on_click=_trigger_reconcile,
+    ).props(
+        'dense outline size="sm" color="primary" aria-label="Reconcile burst pool capacity now"'
+    )
+
+
+def render_burst_pool_status_bar(
+    scaling: ClusterScalingSnapshot | None,
+    *,
+    pipeline: ExecutionPipeline | None = None,
+    identity: Identity | None = None,
+    on_reconciled: Any = None,
+) -> None:
+    """Render compact Burst Pool & Autoscaler status bar above the Active Nodes table.
+
+    Args:
+        scaling: Cached ClusterScalingSnapshot, or None if unavailable.
+        pipeline: Optional ExecutionPipeline for triggering ReconcileCapacityCommand.
+        identity: Optional authenticated Identity for operator/admin role-gating.
+        on_reconciled: Optional callback invoked after manual reconciliation succeeds.
+    """
+    if scaling is None:
+        return
+    has_pool = bool(
+        scaling.pool_id
+        or scaling.pool_ids
+        or scaling.pool_state is not None
+        or scaling.scaling_status != "IDLE"
+    )
+    if not has_pool:
+        return
+
+    pool_state = scaling.pool_state
+    desired = pool_state.desired_nodes if pool_state is not None else 0
+    current = pool_state.current_nodes if pool_state is not None else 0
+    ready = pool_state.ready_nodes if pool_state is not None else 0
+    budget_cap = (
+        scaling.recommended_max_nodes
+        if scaling.recommended_max_nodes is not None
+        else (pool_state.max_nodes if pool_state is not None else "—")
+    )
+    csp_state = scaling.csp_lifecycle_state or "IDLE"
+    circuit = scaling.pool_circuit or {}
+    circuit_state = str(circuit.get("state", "CLOSED")).upper()
+    retry_after = float(circuit.get("retry_after_seconds") or 0.0)
+    trip_count = int(circuit.get("trip_count") or 0)
+    trip_reason = circuit.get("reason")
+
+    with ui.card().classes("w-full bg-slate-900 border border-slate-700 p-3 mt-2"):
+        with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
+            with ui.row().classes("items-center gap-2 flex-wrap"):
+                ui.label(f"Burst Pool: {scaling.pool_id or 'default'}").classes(
+                    "text-sm font-semibold text-slate-100"
+                )
+                status_text = scaling.scaling_status.replace("_", " ")
+                if scaling.scale_up_elapsed_seconds is not None:
+                    status_text = (
+                        f"{status_text} ({scaling.scale_up_elapsed_seconds:.0f}s / "
+                        f"{scaling.scale_up_grace_seconds:.0f}s)"
+                    )
+                ui.label(status_text).classes(
+                    f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(scaling.scaling_status)}"
+                )
+                circuit_label = f"Circuit: {circuit_state}"
+                if circuit_state == "OPEN" and retry_after > 0:
+                    circuit_label = f"{circuit_label} (retry {retry_after:.0f}s)"
+                if trip_count > 0:
+                    circuit_label = f"{circuit_label} · trips={trip_count}"
+                ui.label(circuit_label).classes(
+                    f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(circuit_state)}"
+                )
+
+            _render_reconcile_button(pipeline, identity, on_reconciled)
+
+        ui.label(
+            f"Desired: {desired} | Provisioned: {current} | Ready: {ready} | "
+            f"Budget Cap: {budget_cap} | CSP State: {csp_state} | "
+            f"Strategy: {scaling.budget_strategy or 'default'}"
+        ).classes("text-xs font-mono text-slate-200 mt-1")
+        if trip_reason:
+            ui.label(f"Circuit Reason: {trip_reason}").classes(
+                "text-xs text-red-200 mt-0.5"
+            )
+        if scaling.last_decision is not None:
+            dec = scaling.last_decision
+            ts_str = (
+                scaling.last_decision_at.strftime("%H:%M:%S UTC")
+                if scaling.last_decision_at is not None
+                else ""
+            )
+            ui.label(
+                f"Last Autoscaler Decision ({ts_str}): {dec.action} — {dec.reason}"
+            ).classes("text-xs text-slate-300 mt-0.5")
+
+
 def render_nodes_section(
     nodes: list[NodeTelemetryPulse],
     jobs: list[JobSpec] | None = None,
@@ -572,6 +881,8 @@ def render_nodes_section(
     drawer_state: DrawerUIState | None = None,
     metrics_history: dict[str, list[dict[str, float | str]]] | None = None,
     node_table_ref: dict[str, Any] | None = None,
+    scaling: ClusterScalingSnapshot | None = None,
+    on_reconciled: Any = None,
 ) -> None:
     """Render Active Nodes telemetry table and diagrams-generated topology SVG.
 
@@ -584,12 +895,21 @@ def render_nodes_section(
         metrics_history: Optional per-worker metrics history dictionary.
         node_table_ref: Optional mutable dict storing live ``ui.table`` handle for
             flicker-free in-place heartbeat updates.
+        scaling: Optional ClusterScalingSnapshot for burst-pool status & topology.
+        on_reconciled: Optional callback invoked after manual Reconcile Now action.
     """
     if metrics_history is not None:
         record_node_metrics_samples(metrics_history, nodes)
 
     ui.label("Active Nodes & Cluster Topology").classes("text-lg font-semibold mt-4")
-    if not nodes:
+    render_burst_pool_status_bar(
+        scaling,
+        pipeline=pipeline,
+        identity=identity,
+        on_reconciled=on_reconciled,
+    )
+    rows = build_node_rows(nodes, jobs, scaling=scaling)
+    if not rows:
         if node_table_ref is not None:
             node_table_ref.clear()
         ui.label("No active worker nodes reporting telemetry.").classes(
@@ -597,7 +917,6 @@ def render_nodes_section(
         )
     else:
         nodes_by_id = {n.worker_id: n for n in nodes}
-        rows = build_node_rows(nodes, jobs)
         table = ui.table(
             columns=NODE_TABLE_COLUMNS,
             rows=rows,
@@ -609,11 +928,21 @@ def render_nodes_section(
             node_table_ref["workers"] = tuple(sorted(nodes_by_id))
             node_table_ref["nodes_by_id"] = nodes_by_id
             node_table_ref["jobs"] = jobs
+            node_table_ref["scaling"] = scaling
+        table.add_slot(
+            "body-cell-ttl",
+            """
+            <q-td :props="props">
+                <span>{{ props.row.ttl }}</span>
+                <q-tooltip v-if="props.row.ttl_tooltip">{{ props.row.ttl_tooltip }}</q-tooltip>
+            </q-td>
+            """,
+        )
         table.add_slot(
             "body-cell-actions",
             """
             <q-td :props="props">
-                <div class="row justify-end q-gutter-xs no-wrap">
+                <div v-if="!props.row.is_ghost" class="row justify-end q-gutter-xs no-wrap">
                     <q-btn
                         dense flat round size="sm" icon="visibility" color="primary"
                         :aria-label="'Inspect node ' + props.row.worker_id"
@@ -629,6 +958,7 @@ def render_nodes_section(
                         <q-tooltip>Launch Bastion SSH session</q-tooltip>
                     </q-btn>
                 </div>
+                <span v-else class="text-xs text-amber-200 font-mono">PROVISIONING</span>
             </q-td>
             """,
         )
@@ -674,7 +1004,7 @@ def render_nodes_section(
         table.on("launch_bastion", _on_launch_bastion)
 
     ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
-    svg_markup = generate_cluster_topology_svg(nodes, jobs)
+    svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
     ui.html(
         '<div role="img" aria-label="Hexaqueue cluster topology diagram" '
         'class="w-full overflow-x-auto bg-white rounded p-3 mt-1">'
@@ -722,5 +1052,6 @@ __all__ = [
     "NODE_TABLE_COLUMNS",
     "open_node_inspection_drawer",
     "record_node_metrics_samples",
+    "render_burst_pool_status_bar",
     "render_nodes_section",
 ]

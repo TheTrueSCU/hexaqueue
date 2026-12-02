@@ -654,3 +654,43 @@ def test_render_runs_and_jobs_tables_all_formats() -> None:
         presenter.render_jobs_table([job], fmt)
         rendered = buf.getvalue()
         assert needle in rendered
+
+
+def test_render_nodes_table_includes_ttl_column() -> None:
+    """Verify render_nodes_table renders TTL column across table, markdown, and plain."""
+    from datetime import UTC, datetime, timedelta
+
+    from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
+
+    now = datetime.now(UTC)
+    nodes = [
+        NodeTelemetryPulse(
+            worker_id="baseline-controller-01",
+            worker_kind="baseline",
+            cpu_utilization_pct=12.0,
+            memory_used_mb=1024,
+            memory_total_mb=4096,
+            scratch_used_mb=100,
+            scratch_total_mb=1000,
+            timestamp=now,
+        ),
+        NodeTelemetryPulse(
+            worker_id="oci-burst-1",
+            worker_kind="burst",
+            active_jobs=0,
+            scale_down_at=now + timedelta(minutes=5, seconds=10),
+            cpu_utilization_pct=1.0,
+            memory_used_mb=512,
+            memory_total_mb=4096,
+            scratch_used_mb=100,
+            scratch_total_mb=1000,
+            timestamp=now,
+        ),
+    ]
+    for fmt in (OutputFormat.TABLE, OutputFormat.MARKDOWN, OutputFormat.PLAIN):
+        buf = StringIO()
+        presenter = CliPresenter(console=Console(file=buf, no_color=True, width=220))
+        presenter.render_nodes_table(nodes, fmt)
+        rendered = buf.getvalue()
+        assert "TTL" in rendered
+        assert "Baseline (∞)" in rendered

@@ -29,6 +29,7 @@ from hexaqueue_core.domain.explainability import (
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.node import ComputeNodeProfile
+from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.retry import DeadLetterRecord
 from hexaqueue_core.domain.suite import SuiteSpec
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
@@ -537,6 +538,24 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         if not isinstance(data, list):
             return []
         return [NodeTelemetryPulse.model_validate(item) for item in data]
+
+    async def get_cluster_scaling(self) -> ClusterScalingSnapshot:
+        """Retrieve cached burst-pool scaling and autoscaler snapshot from remote controller.
+
+        Returns:
+            ``ClusterScalingSnapshot`` from ``GET /v1/cluster/scaling``.
+        """
+        data = await self._request("GET", "/v1/cluster/scaling")
+        return ClusterScalingSnapshot.model_validate(data)
+
+    async def reconcile_capacity(self) -> ClusterScalingSnapshot:
+        """Trigger immediate burst-pool capacity reconciliation on remote controller.
+
+        Returns:
+            Updated ``ClusterScalingSnapshot`` from ``POST /v1/cluster/scaling/reconcile``.
+        """
+        data = await self._request("POST", "/v1/cluster/scaling/reconcile")
+        return ClusterScalingSnapshot.model_validate(data)
 
     async def create_pty_session(
         self,

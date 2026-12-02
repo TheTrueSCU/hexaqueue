@@ -673,14 +673,15 @@ class CliPresenter:
 
         if fmt == OutputFormat.MARKDOWN.value:
             lines = [
-                "| Node ID | Active Jobs | CPU % | Load Avg (1m) | RAM % | Scratch % | GPUs |",
-                "|---|---|---|---|---|---|---|",
+                "| Node ID | Active Jobs | CPU % | Load Avg (1m) | RAM % | Scratch % | GPUs | TTL |",
+                "|---|---|---|---|---|---|---|---|",
             ]
             for n in nodes:
                 gpu_count = len(n.gpu_metrics)
+                ttl_str = n.format_scale_down_ttl()
                 lines.append(
                     f"| {n.worker_id} | {n.active_jobs} | {n.cpu_utilization_pct}% | "
-                    f"{n.load_average[0]:.2f} | {n.memory_utilization_pct}% | {n.scratch_utilization_pct}% | {gpu_count} |"
+                    f"{n.load_average[0]:.2f} | {n.memory_utilization_pct}% | {n.scratch_utilization_pct}% | {gpu_count} | {ttl_str} |"
                 )
             self._console.print("\n".join(lines))
             return
@@ -689,7 +690,8 @@ class CliPresenter:
             for n in nodes:
                 self._console.print(
                     f"NODE={n.worker_id} ACTIVE={n.active_jobs} CPU={n.cpu_utilization_pct}% "
-                    f"RAM={n.memory_utilization_pct}% SCRATCH={n.scratch_utilization_pct}%"
+                    f"RAM={n.memory_utilization_pct}% SCRATCH={n.scratch_utilization_pct}% "
+                    f"TTL={n.format_scale_down_ttl()}"
                 )
             return
 
@@ -701,6 +703,7 @@ class CliPresenter:
         table.add_column("RAM Used / Total", justify="right")
         table.add_column("Scratch Used / Total", justify="right")
         table.add_column("GPUs", justify="center")
+        table.add_column("TTL", justify="left")
 
         for n in nodes:
             gpu_str = (
@@ -716,6 +719,7 @@ class CliPresenter:
                 f"{n.memory_used_mb}MB / {n.memory_total_mb}MB ({n.memory_utilization_pct}%)",
                 f"{n.scratch_used_mb}MB / {n.scratch_total_mb}MB ({n.scratch_utilization_pct}%)",
                 gpu_str,
+                n.format_scale_down_ttl(),
             )
         self._console.print(table)
 

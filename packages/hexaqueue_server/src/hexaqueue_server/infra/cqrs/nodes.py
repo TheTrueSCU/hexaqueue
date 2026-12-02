@@ -6,6 +6,8 @@ Notes/Architectural Intent:
 """
 
 import os
+from datetime import UTC, datetime
+from typing import Any
 
 from hexaqueue_core.domain.cqrs import (
     CreateBastionSessionCommand,
@@ -59,6 +61,55 @@ class NodesCqrsMixin(BaseCqrsService):
             is_active=True,
         )
 
+    @staticmethod
+    def _build_coord_worker_pulse(
+        coord: Any,
+        reg: Any,
+        active_leases: int,
+        last_seen: datetime,
+        now_utc: datetime,
+    ) -> NodeTelemetryPulse:
+        """Build a NodeTelemetryPulse for a SliceLeaseCoordinator-registered worker."""
+        worker_id = str(getattr(reg, "worker_id", ""))
+        memory_mb = int(getattr(reg, "memory_mb", 1) or 1)
+        telem = (
+            coord.get_worker_telemetry(worker_id)
+            if hasattr(coord, "get_worker_telemetry")
+            else {}
+        )
+        ttl_meta = (
+            coord.get_worker_ttl_metadata(worker_id, now=now_utc)
+            if hasattr(coord, "get_worker_ttl_metadata")
+            else {}
+        )
+        raw_load = telem.get("load_average")
+        load_avg = (
+            (
+                float(raw_load[0]),
+                float(raw_load[1]),
+                float(raw_load[2]),
+            )
+            if isinstance(raw_load, (list, tuple)) and len(raw_load) >= 3
+            else (0.0, 0.0, 0.0)
+        )
+        return NodeTelemetryPulse(
+            worker_id=worker_id,
+            cpu_utilization_pct=float(telem.get("cpu_utilization_pct", 0.0)),
+            load_average=load_avg,
+            memory_total_mb=max(1, int(telem.get("memory_total_mb") or memory_mb or 1)),
+            memory_used_mb=max(0, int(telem.get("memory_used_mb", 0))),
+            scratch_total_mb=max(1, int(telem.get("scratch_total_mb") or 1)),
+            scratch_used_mb=max(0, int(telem.get("scratch_used_mb", 0))),
+            active_jobs=active_leases,
+            gpu_metrics=[],
+            timestamp=last_seen,
+            worker_kind=ttl_meta.get("worker_kind"),
+            idle_since=ttl_meta.get("idle_since"),
+            scale_down_at=ttl_meta.get("scale_down_at"),
+            idle_ttl_seconds=ttl_meta.get("idle_ttl_seconds"),
+            heartbeat_ttl_seconds=ttl_meta.get("heartbeat_ttl_seconds"),
+        )
+
     async def handle_get_nodes(self, qry: GetNodesQuery) -> list[NodeTelemetryPulse]:
         """Handle GetNodesQuery.
 
@@ -77,9 +128,15 @@ class NodesCqrsMixin(BaseCqrsService):
             return await list_pulses()
 
         pulses: dict[str, NodeTelemetryPulse] = {}
+        now_utc = datetime.now(UTC)
         for node in await self.controller.list_nodes():
             total_ram = max(1, node.capacity.total_ram_mb) if node.capacity else 1
             avail_ram = node.capacity.available_ram_mb if node.capacity else total_ram
+            lowered_id = node.node_id.lower()
+            is_baseline = (
+                lowered_id.startswith("baseline-") or "-baseline-" in lowered_id
+            )
+            elapsed_hb = max(0.0, (now_utc - node.last_heartbeat_at).total_seconds())
             pulses[node.node_id] = NodeTelemetryPulse(
                 worker_id=node.node_id,
                 cpu_utilization_pct=0.0,
@@ -90,39 +147,15 @@ class NodesCqrsMixin(BaseCqrsService):
                 active_jobs=len(node.active_job_ids),
                 gpu_metrics=[],
                 timestamp=node.last_heartbeat_at,
+                worker_kind="baseline" if is_baseline else "burst",
+                heartbeat_ttl_seconds=round(max(0.0, 60.0 - elapsed_hb), 1),
             )
 
         coord = getattr(self.controller, "_lease_coordinator", None)
         if coord is not None and hasattr(coord, "list_active_workers"):
             for reg, active_leases, last_seen in coord.list_active_workers():
-                telem = (
-                    coord.get_worker_telemetry(reg.worker_id)
-                    if hasattr(coord, "get_worker_telemetry")
-                    else {}
-                )
-                raw_load = telem.get("load_average")
-                load_avg = (
-                    (
-                        float(raw_load[0]),
-                        float(raw_load[1]),
-                        float(raw_load[2]),
-                    )
-                    if isinstance(raw_load, (list, tuple)) and len(raw_load) >= 3
-                    else (0.0, 0.0, 0.0)
-                )
-                pulses[reg.worker_id] = NodeTelemetryPulse(
-                    worker_id=reg.worker_id,
-                    cpu_utilization_pct=float(telem.get("cpu_utilization_pct", 0.0)),
-                    load_average=load_avg,
-                    memory_total_mb=max(
-                        1, int(telem.get("memory_total_mb") or reg.memory_mb or 1)
-                    ),
-                    memory_used_mb=max(0, int(telem.get("memory_used_mb", 0))),
-                    scratch_total_mb=max(1, int(telem.get("scratch_total_mb") or 1)),
-                    scratch_used_mb=max(0, int(telem.get("scratch_used_mb", 0))),
-                    active_jobs=active_leases,
-                    gpu_metrics=[],
-                    timestamp=last_seen,
+                pulses[reg.worker_id] = self._build_coord_worker_pulse(
+                    coord, reg, active_leases, last_seen, now_utc
                 )
 
         return list(pulses.values())

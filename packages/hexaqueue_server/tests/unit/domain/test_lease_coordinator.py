@@ -888,3 +888,81 @@ async def test_shutdown_evicts_leases_tracks_cancellations_and_notifies_controll
     assert cancelled_ids == [lease.lease_id]
     update_count = controller.update_job_outcome.await_count
     assert update_count == 2
+
+
+@pytest.mark.asyncio
+async def test_worker_ttl_metadata_and_cached_scaling_snapshot() -> None:
+    """Verify #214 worker TTL tracking and #218 cached ClusterScalingSnapshot."""
+    from unittest.mock import AsyncMock
+
+    from hexaqueue_core.domain.config import CspProvider
+    from hexaqueue_core.domain.pool import AutoscalerDecision, InstancePoolState
+    from hexaqueue_server.domain.autoscaler import BudgetAwareInstancePoolAutoscaler
+
+    pool_state = InstancePoolState(
+        pool_id="pool-a1",
+        provider=CspProvider.OCI,
+        min_nodes=0,
+        max_nodes=4,
+        desired_nodes=2,
+        current_nodes=1,
+        ready_nodes=0,
+        idle_drain_seconds=300,
+    )
+    gov = AsyncMock()
+    gov.get_pool_state = AsyncMock(return_value=pool_state)
+    gov.scale_pool = AsyncMock()
+    autoscaler = BudgetAwareInstancePoolAutoscaler(
+        governors={"pool-a1": gov},
+        scale_up_grace_seconds=180.0,
+    )
+    autoscaler._scale_up_started_at["pool-a1"] = 1000.0
+    coord = SliceLeaseCoordinator(autoscaler=autoscaler, pool_id="pool-a1")
+
+    await coord.register_worker(
+        WorkerRegistration(worker_id="baseline-controller-01", ocpus=2, memory_mb=4096)
+    )
+    await coord.register_worker(
+        WorkerRegistration(worker_id="oci-burst-01", ocpus=2, memory_mb=4096)
+    )
+
+    base_ttl = coord.get_worker_ttl_metadata("baseline-controller-01")
+    assert base_ttl["worker_kind"] == "baseline"
+    assert base_ttl["scale_down_at"] is None
+
+    burst_idle_ttl = coord.get_worker_ttl_metadata("oci-burst-01")
+    assert burst_idle_ttl["worker_kind"] == "burst"
+    assert burst_idle_ttl["idle_since"] is not None
+    assert burst_idle_ttl["scale_down_at"] is not None
+
+    # Cached scaling snapshot refreshes once within TTL
+    snap1 = await coord.get_scaling_snapshot(refresh_ttl_seconds=60.0)
+    assert snap1.pool_id == "pool-a1"
+    assert snap1.pool_state is not None
+    assert snap1.pool_state.desired_nodes == 2
+    assert snap1.scaling_status in ("SCALING_UP", "STALLED")
+    call_count_after_first = gov.get_pool_state.await_count
+    assert call_count_after_first == 1
+
+    # Second poll within TTL uses cache without calling governor.get_pool_state
+    snap2 = await coord.get_scaling_snapshot(refresh_ttl_seconds=60.0)
+    assert snap2.pool_id == "pool-a1"
+    assert gov.get_pool_state.await_count == 1
+
+    # Record decision and verify circuit OPEN transitions scaling_status to DEGRADED
+    coord._record_last_decision(
+        AutoscalerDecision(
+            pool_id="pool-a1",
+            action="SCALE_UP",
+            current_nodes=0,
+            target_nodes=2,
+            pending_jobs=4,
+            reason="Queue backlog",
+        )
+    )
+    autoscaler.trip_circuit("pool-a1", "Out of host capacity")
+    snap3 = await coord.get_scaling_snapshot(refresh_ttl_seconds=60.0)
+    assert snap3.scaling_status == "DEGRADED"
+    assert snap3.pool_circuit["state"] == "OPEN"
+    assert snap3.last_decision is not None
+    assert snap3.last_decision.action == "SCALE_UP"

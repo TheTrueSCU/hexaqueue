@@ -31,6 +31,7 @@ from hexaqueue_core.domain.cqrs import (
     EvictExpiredCollateralCommand,
     FindCollateralByChecksumQuery,
     GetClusterMetricsQuery,
+    GetClusterScalingQuery,
     GetCollateralBundleQuery,
     GetCollateralDownloadUrlQuery,
     GetDeadLetterQueueQuery,
@@ -39,11 +40,13 @@ from hexaqueue_core.domain.cqrs import (
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
+    ReconcileCapacityCommand,
     RegisterCollateralCommand,
     SettleBudgetCommand,
     UnpinCollateralCommand,
 )
 from hexaqueue_core.domain.explainability import FairShareTreeReport
+from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_server.adapters.api.auth import get_auth_context
 from hexaqueue_server.adapters.api.common import _dispatch
 
@@ -372,6 +375,33 @@ def create_cluster_router() -> APIRouter:
                 media_type = "text/csv"
             return Response(content=res, media_type=media_type)
         return res
+
+    # 7. Cached Burst-Pool Scaling & Autoscaler State (#218)
+    @router.get(
+        "/cluster/scaling",
+        response_model=ClusterScalingSnapshot,
+        summary="Get cached burst-pool scaling state, autoscaler decision, and circuit breaker",
+    )
+    def get_cluster_scaling(
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> ClusterScalingSnapshot:
+        user_id, is_elevated = auth
+        qry = GetClusterScalingQuery(user_id=user_id, elevate=is_elevated)
+        return _dispatch(pipeline, qry)
+
+    @router.post(
+        "/cluster/scaling/reconcile",
+        response_model=ClusterScalingSnapshot,
+        summary="Trigger immediate burst-pool capacity reconciliation",
+    )
+    def reconcile_cluster_scaling(
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> ClusterScalingSnapshot:
+        user_id, is_elevated = auth
+        cmd = ReconcileCapacityCommand(user_id=user_id, elevate=is_elevated)
+        return _dispatch(pipeline, cmd)
 
     return router
 

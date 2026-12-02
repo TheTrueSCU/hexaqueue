@@ -61,6 +61,7 @@ from hexaqueue_dashboard.adapters.ui.nodes_view import (
     generate_cluster_topology_svg,
     open_node_inspection_drawer,
     record_node_metrics_samples,
+    render_burst_pool_status_bar,
     render_nodes_section,
 )
 from hexaqueue_dashboard.adapters.ui.runs_tree import (
@@ -128,6 +129,7 @@ __all__ = [
     "paginate_history_items",
     "record_node_metrics_samples",
     "refresh_active_drawer",
+    "render_burst_pool_status_bar",
     "render_collateral_section",
     "render_drawer_dag_links",
     "render_drawer_explain_and_logs",

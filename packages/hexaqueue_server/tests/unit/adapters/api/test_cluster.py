@@ -1,5 +1,6 @@
 """Tests for cluster queue stats, fair-share hierarchy, DLQ, and accounting endpoints."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -203,3 +204,39 @@ def test_cluster_metrics_columnar_api(
     assert p_code == 200
     p_ct = resp_parquet.headers.get("content-type")
     assert "parquet" in (p_ct or "")
+
+
+def test_cluster_scaling_endpoints(
+    hermetic_api_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify GET /v1/cluster/scaling and role-gated POST /v1/cluster/scaling/reconcile."""
+    client = hermetic_api_client
+
+    resp = client.get(
+        "/v1/cluster/scaling",
+        headers={"X-Hexaqueue-User": "viewer"},
+    )
+    res_code = resp.status_code
+    assert res_code == 200
+    payload = resp.json()
+    assert payload["scaling_status"] == "IDLE"
+
+    # Unprivileged caller cannot trigger manual reconciliation
+    resp_denied = client.post(
+        "/v1/cluster/scaling/reconcile",
+        headers={"X-Hexaqueue-User": "viewer"},
+    )
+    denied_code = resp_denied.status_code
+    assert denied_code == 403
+
+    # Elevated operator can trigger reconciliation
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
+    resp_ok = client.post(
+        "/v1/cluster/scaling/reconcile",
+        headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+    )
+    ok_code = resp_ok.status_code
+    assert ok_code == 200
+    ok_payload = resp_ok.json()
+    assert "scaling_status" in ok_payload

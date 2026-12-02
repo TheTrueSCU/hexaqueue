@@ -107,6 +107,7 @@ class ConsoleUIState:
         default_factory=dict
     )
     node_table_ref: dict[str, Any] = field(default_factory=dict)
+    latest_scaling: Any = None
 
 
 __all__ = [

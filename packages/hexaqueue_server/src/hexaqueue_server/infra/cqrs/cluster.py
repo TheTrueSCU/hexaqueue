@@ -22,6 +22,7 @@ from hexaqueue_core.domain.cqrs import (
     EvictExpiredCollateralCommand,
     FindCollateralByChecksumQuery,
     GetClusterMetricsQuery,
+    GetClusterScalingQuery,
     GetCollateralBundleQuery,
     GetCollateralDownloadUrlQuery,
     GetDeadLetterQueueQuery,
@@ -30,6 +31,7 @@ from hexaqueue_core.domain.cqrs import (
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
+    ReconcileCapacityCommand,
     RegisterCollateralCommand,
     SettleBudgetCommand,
     UnpinCollateralCommand,
@@ -41,6 +43,7 @@ from hexaqueue_core.domain.explainability import (
 )
 from hexaqueue_core.domain.fairshare import FairShareNode, FairShareTree
 from hexaqueue_core.domain.lifecycle import JobState, TerminalOutcome
+from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_server.adapters.db.analytics import ColumnarAnalyticsAdapter
 from hexaqueue_server.infra.cqrs.common import BaseCqrsService, _extract_job_owner
 
@@ -417,6 +420,53 @@ class ClusterCqrsMixin(BaseCqrsService):
         return analytics.project_cluster_metrics(
             qry, nodes=nodes, jobs=jobs, dlq_records=dlq_records
         )
+
+    async def handle_get_cluster_scaling(
+        self, qry: GetClusterScalingQuery
+    ) -> ClusterScalingSnapshot:
+        """Handle GetClusterScalingQuery using cached coordinator scaling state.
+
+        Args:
+            qry: Query payload.
+
+        Returns:
+            ClusterScalingSnapshot with pool state, autoscaler decision, and circuit.
+        """
+        _ = qry
+        get_scaling = getattr(self.controller, "get_cluster_scaling", None)
+        if callable(get_scaling):
+            return await get_scaling()
+        coord = getattr(self.controller, "_lease_coordinator", None)
+        if coord is not None and hasattr(coord, "get_scaling_snapshot"):
+            return await coord.get_scaling_snapshot()
+        return ClusterScalingSnapshot(scaling_status="IDLE")
+
+    async def handle_reconcile_capacity(
+        self, cmd: ReconcileCapacityCommand
+    ) -> ClusterScalingSnapshot:
+        """Handle ReconcileCapacityCommand (requires operator or admin elevation).
+
+        Args:
+            cmd: Command payload.
+
+        Returns:
+            Updated ClusterScalingSnapshot after reconciliation.
+
+        Raises:
+            PermissionDeniedError: If caller lacks operator/admin elevation.
+        """
+        if not cmd.elevate:
+            msg = "Permission denied: Reconciling cluster capacity requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
+        reconcile_fn = getattr(self.controller, "reconcile_capacity", None)
+        if callable(reconcile_fn):
+            return await reconcile_fn()
+        coord = getattr(self.controller, "_lease_coordinator", None)
+        if coord is not None and hasattr(coord, "reconcile_capacity"):
+            await coord.reconcile_capacity()
+            if hasattr(coord, "get_scaling_snapshot"):
+                return await coord.get_scaling_snapshot()
+        return ClusterScalingSnapshot(scaling_status="IDLE")
 
 
 __all__ = [
