@@ -40,7 +40,11 @@ class GitHubCorrelationContext(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    repository: str = Field(min_length=3, description="GitHub owner/repo slug")
+    repository: str = Field(
+        min_length=3,
+        pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+        description="GitHub owner/repo slug",
+    )
     head_sha: str = Field(min_length=7, description="Commit SHA for Check Run/status")
     gh_run_id: str = Field(min_length=1, description="GitHub Actions run ID")
     pr_number: int | None = Field(

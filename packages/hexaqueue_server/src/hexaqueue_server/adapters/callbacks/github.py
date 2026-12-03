@@ -9,6 +9,8 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import os
+import re
+import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
@@ -35,6 +37,26 @@ def _default_token_provider() -> str:
         or os.environ.get("GITHUB_TOKEN")
         or ""
     ).strip()
+
+
+_SLUG_PART_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _safe_repo_segments(repository: str) -> tuple[str, str]:
+    """Validate and URL-encode ``owner/repo`` to prevent path/SSRF injection."""
+    if "/" not in repository:
+        msg = f"Invalid GitHub repository slug: {repository!r}"
+        raise ValueError(msg)
+    owner, repo = repository.split("/", 1)
+    if (
+        not _SLUG_PART_RE.fullmatch(owner)
+        or not _SLUG_PART_RE.fullmatch(repo)
+        or owner in (".", "..")
+        or repo in (".", "..")
+    ):
+        msg = f"Invalid GitHub repository slug: {repository!r}"
+        raise ValueError(msg)
+    return urllib.parse.quote(owner, safe=""), urllib.parse.quote(repo, safe="")
 
 
 class GitHubRestCallbackAdapter(GitHubCallbackPort):
@@ -125,9 +147,10 @@ class GitHubRestCallbackAdapter(GitHubCallbackPort):
         }
         if correlation.details_url:
             payload["details_url"] = correlation.details_url
+        owner, repo = _safe_repo_segments(correlation.repository)
         return await self._post_or_patch(
             "POST",
-            f"/repos/{correlation.repository}/check-runs",
+            f"/repos/{owner}/{repo}/check-runs",
             payload,
         )
 
@@ -150,10 +173,14 @@ class GitHubRestCallbackAdapter(GitHubCallbackPort):
         if corr.details_url:
             payload["details_url"] = corr.details_url
 
+        owner, repo = _safe_repo_segments(corr.repository)
         if corr.check_run_id:
+            if not corr.check_run_id.isdigit():
+                msg = f"Invalid GitHub check_run_id: {corr.check_run_id!r}"
+                raise ValueError(msg)
             return await self._post_or_patch(
                 "PATCH",
-                f"/repos/{corr.repository}/check-runs/{corr.check_run_id}",
+                f"/repos/{owner}/{repo}/check-runs/{corr.check_run_id}",
                 payload,
             )
 
@@ -161,7 +188,7 @@ class GitHubRestCallbackAdapter(GitHubCallbackPort):
         payload["external_id"] = record.run_id
         return await self._post_or_patch(
             "POST",
-            f"/repos/{corr.repository}/check-runs",
+            f"/repos/{owner}/{repo}/check-runs",
             payload,
         )
 
@@ -181,9 +208,10 @@ class GitHubRestCallbackAdapter(GitHubCallbackPort):
                 "summary": record.summary,
             },
         }
+        owner, repo = _safe_repo_segments(corr.repository)
         return await self._post_or_patch(
             "POST",
-            f"/repos/{corr.repository}/dispatches",
+            f"/repos/{owner}/{repo}/dispatches",
             payload,
         )
 
