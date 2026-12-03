@@ -10,6 +10,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import shutil
@@ -96,6 +97,38 @@ def _is_sensitive_key(key: str) -> bool:
     if not key or key == "HEXAQUEUE_SSH_KEY":
         return False
     return bool(SENSITIVE_KEY_RE.search(key))
+
+
+def _resolve_mode(raw_mode: str, async_ci: bool) -> tuple[str, str]:
+    """Resolve effective execution mode (``sync`` or ``async``) and its source."""
+    normalized = raw_mode.lower().strip()
+    if normalized not in ("auto", "sync", "async"):
+        msg = f"Unsupported action mode {raw_mode!r}; expected 'auto', 'sync', or 'async'."
+        raise ValueError(msg)
+
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        event_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
+        if event_path and Path(event_path).is_file():
+            try:
+                payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
+                raw_labels = payload.get("pull_request", {}).get("labels", [])
+                labels = {
+                    str(item.get("name", ""))
+                    for item in raw_labels
+                    if isinstance(item, dict)
+                }
+                if "ci:sync" in labels:
+                    return "sync", "PR label `ci:sync`"
+                if "ci:async" in labels:
+                    return "async", "PR label `ci:async`"
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    if normalized in ("sync", "async"):
+        return normalized, f"action input `mode={normalized}`"
+    if async_ci or os.environ.get("HEXAQUEUE_ASYNC_CI", "").lower() == "true":
+        return "async", "repository variable `HEXAQUEUE_ASYNC_CI=true`"
+    return "sync", "default"
 
 
 def _emit_outputs(cluster_ready: str, cluster_host: str, mode: str = "sync") -> None:
@@ -233,10 +266,16 @@ def main() -> int:
     probe_only = _get_input("probe-only", "false") == "true"
     auto_tunnel = _get_input("auto-tunnel", "true") == "true"
     version_req = _get_input("version", ">=0.12.0")
-    mode = _get_input("mode", "sync").lower()
-    if mode not in ("sync", "async"):
-        msg = f"Unsupported action mode {mode!r}; expected 'sync' or 'async'."
-        raise ValueError(msg)
+    raw_mode = _get_input("mode", "auto")
+    async_ci = _get_input("async-ci", "false").lower() == "true"
+    mode, mode_source = _resolve_mode(raw_mode, async_ci)
+    _log(f"Resolved CI execution mode: {mode} ({mode_source})")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if step_summary and summary_path:
+        with Path(summary_path).open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"> [!NOTE]\n> **CI Execution Mode**: `{mode}` (resolved from {mode_source})\n\n"
+            )
     cluster_env_payload = os.environ.get("INPUT_CLUSTER-ENV", "")
 
     runner_temp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())

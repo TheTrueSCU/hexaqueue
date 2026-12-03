@@ -235,16 +235,12 @@ def simulate_ci_blast_radius(
     has_async = is_pr and "ci:async" in scenario.labels
 
     jobs = ci_data["jobs"]
-    assert "ci:local-only" in str(
-        next(s for s in jobs["cluster-probe"]["steps"] if s.get("id") == "probe")[
-            "with"
-        ]["local-only"]
-    )
-    resolve_step = next(
-        s for s in jobs["cluster-probe"]["steps"] if s.get("id") == "resolve_mode"
-    )
-    assert "ci:sync" in str(resolve_step["env"]["HAS_SYNC"])
-    assert "ci:async" in str(resolve_step["env"]["HAS_ASYNC"])
+    probe_with = next(
+        s for s in jobs["cluster-probe"]["steps"] if s.get("id") == "probe"
+    )["with"]
+    assert "ci:local-only" in str(probe_with["local-only"])
+    assert probe_with["mode"] == "auto"
+    assert "HEXAQUEUE_ASYNC_CI" in str(probe_with["async-ci"])
     assert "ci:skip-mutation" in str(jobs["mutation-verification"]["if"])
     assert "github.event_name == 'pull_request'" in str(
         jobs["mutation-verification"]["if"]

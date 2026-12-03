@@ -166,35 +166,8 @@ jobs:
     outputs:
       cluster_ready: ${{ steps.local_override.outputs.cluster_ready || steps.probe.outputs.cluster_ready }}
       cluster_host: ${{ steps.probe.outputs.cluster_host }}
-      ci_mode: ${{ steps.resolve_mode.outputs.ci_mode }}
+      ci_mode: ${{ steps.probe.outputs.mode || 'sync' }}
     steps:
-      - name: Resolve CI Execution Mode (sync vs. async)
-        id: resolve_mode
-        env:
-          IS_PR: ${{ github.event_name == 'pull_request' }}
-          HAS_SYNC: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:sync') }}
-          HAS_ASYNC: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:async') }}
-          ASYNC_VAR: ${{ vars.HEXAQUEUE_ASYNC_CI }}
-        run: |
-          ci_mode="sync"
-          source="default"
-          if [ "$IS_PR" = "true" ] && [ "$HAS_SYNC" = "true" ]; then
-            ci_mode="sync"
-            source="PR label \`ci:sync\`"
-          elif [ "$IS_PR" = "true" ] && [ "$HAS_ASYNC" = "true" ]; then
-            ci_mode="async"
-            source="PR label \`ci:async\`"
-          elif [ "$ASYNC_VAR" = "true" ]; then
-            ci_mode="async"
-            source="repository variable \`HEXAQUEUE_ASYNC_CI=true\`"
-          fi
-          echo "ci_mode=$ci_mode" >> "$GITHUB_OUTPUT"
-          echo "Resolved CI execution mode: $ci_mode ($source)"
-          {
-            echo "> [!NOTE]"
-            echo "> **CI Execution Mode**: \`$ci_mode\` (resolved from $source)"
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
       - name: Check PR Local-Only Override Label
         id: local_override
         if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only')
@@ -227,6 +200,8 @@ jobs:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
           probe-only: "true"
           step-summary: "true"
+          mode: "auto"
+          async-ci: ${{ vars.HEXAQUEUE_ASYNC_CI == 'true' }}
           local-only: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only') }}
 
   # =========================================================================
@@ -403,38 +378,21 @@ jobs:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && !startsWith(github.head_ref, 'dependabot/')
     runs-on: ubuntu-latest
     outputs:
-      matrix: ${{ steps.skip_check.outputs.matrix || steps.plan.outputs.matrix }}
-      has_affected: ${{ steps.skip_check.outputs.has_affected || steps.plan.outputs.has_affected }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_affected: ${{ steps.plan.outputs.has_affected }}
     steps:
-      - name: Check Skip-Mutation Override Label
-        id: skip_check
-        if: contains(github.event.pull_request.labels.*.name, 'ci:skip-mutation')
-        run: |
-          {
-            echo "has_affected=false"
-            echo 'matrix={"include":[]}'
-          } >> "$GITHUB_OUTPUT"
-          {
-            echo "> [!WARNING]"
-            echo "> **CI Override Active (\`ci:skip-mutation\`)**: Skipping AST-weighted mutation planning and \`mutation-verification\` (requested via PR label; actor: \`${{ github.actor }}\`)."
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: steps.skip_check.outputs.has_affected != 'false'
         with:
           fetch-depth: 0
 
       - name: Install uv
-        if: steps.skip_check.outputs.has_affected != 'false'
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
 
       - name: Plan AST-Weighted Changed Mutation Slices
         id: plan
-        if: steps.skip_check.outputs.has_affected != 'false'
-        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@b730a8c6e7e2e9a781f6581760756a290aa372e5 # v0.13.1
+        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@43c3004357bc4b9602baa09b7e4244aad6541c73 # v0.14.0
         with:
           mode: changed-slices
           base-ref: ${{ github.base_ref }}
@@ -554,7 +512,7 @@ jobs:
           sudo install -m 0755 /tmp/actionlint /usr/local/bin/actionlint
           rm -f /tmp/actionlint.tar.gz /tmp/actionlint
       - name: Run Tier 1 (Blast-Radius), Tier 2 (actionlint) & Tier 3 (Action/Workflow Tests)
-        run: uv run python .github/scripts/run_workflow_tests.py --tier logic lint graph
+        run: uv run hexaqual workflows test --tier logic,lint,graph
 
   # =========================================================================
   # Stage 5: Unified CI Success Status Check (Branch Protection Gate)
