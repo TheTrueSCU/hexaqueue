@@ -4,15 +4,16 @@ on:
   repository_dispatch:
     types: [hexaqueue-run-completed]
 
-permissions:
-  actions: read
-  statuses: write
-  contents: read
+permissions: read-all
 
 jobs:
   ci-success:
     name: CI Success (All Required Checks)
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      statuses: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Finalize Async CI Status
