@@ -66,8 +66,8 @@ jobs:
 
       - name: Execute Full Property-Based State Machine Fuzzing
         run: |
-          CLUSTER_FLAGS=""
+          CLUSTER_FLAGS=()
           if [ "${{ steps.cluster-probe.outputs.cluster_ready }}" = "true" ]; then
-            CLUSTER_FLAGS="-- --hexaqueue --hq-server http://127.0.0.1:8000"
+            CLUSTER_FLAGS=(-- --hexaqueue --hq-server http://127.0.0.1:8000)
           fi
-          uv run hexaqual test run -P --no-cov --allow-empty $CLUSTER_FLAGS
+          uv run hexaqual test run -P --no-cov --allow-empty "${CLUSTER_FLAGS[@]}"

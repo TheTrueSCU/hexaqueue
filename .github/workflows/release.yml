@@ -33,17 +33,22 @@ jobs:
         id: resolve
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          GH_REF: ${{ github.ref }}
         run: |
           if [ -n "$INPUT_VERSION" ]; then
-            echo "released=true" >> "$GITHUB_OUTPUT"
-            echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-            echo "tag=v$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
+            {
+              echo "released=true"
+              echo "version=$INPUT_VERSION"
+              echo "tag=v$INPUT_VERSION"
+            } >> "$GITHUB_OUTPUT"
+          elif [[ "$GH_REF" == refs/tags/v* ]]; then
+            TAG="${GH_REF#refs/tags/}"
             VERSION="${TAG#v}"
-            echo "released=true" >> "$GITHUB_OUTPUT"
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            {
+              echo "released=true"
+              echo "version=$VERSION"
+              echo "tag=$TAG"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "released=false" >> "$GITHUB_OUTPUT"
           fi

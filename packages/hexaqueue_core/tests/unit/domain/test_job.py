@@ -53,3 +53,32 @@ def test_job_spec_group_path_validation() -> None:
                 command="echo bad",
                 group_path=bad_path,
             )
+
+
+def test_job_spec_timeout_and_deadline_roundtrip() -> None:
+    """Verify optional timeout_seconds and deadline_at serialize and validate cleanly."""
+    from datetime import UTC, datetime
+
+    deadline = datetime(2026, 12, 3, 0, 0, tzinfo=UTC)
+    job = JobSpec(
+        id="job-t1",
+        run_id="run-1",
+        name="timed",
+        command="echo ok",
+        timeout_seconds=300,
+        deadline_at=deadline,
+    )
+    assert job.timeout_seconds == 300
+    assert job.deadline_at == deadline
+    reloaded = JobSpec.model_validate_json(job.model_dump_json())
+    assert reloaded.timeout_seconds == 300
+    assert reloaded.deadline_at == deadline
+
+    with pytest.raises(ValueError, match="greater than or equal to 1"):
+        JobSpec(
+            id="job-t0",
+            run_id="run-1",
+            name="bad-timeout",
+            command="echo bad",
+            timeout_seconds=0,
+        )

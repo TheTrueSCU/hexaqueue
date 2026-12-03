@@ -1,0 +1,137 @@
+"""Hermetic tests for ``.github/actions/finalize-async/action.yml``.
+
+Notes/Architectural Intent:
+    Executes the composite action's bash step against a stubbed ``gh`` CLI
+    binary in ``tmp_path`` to verify ADR-009 Part 1 job verification, Commit
+    Status posting, ``GITHUB_OUTPUT``, and ``GITHUB_STEP_SUMMARY`` without
+    requiring live GitHub API access.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from hexaqual.adapters.workspace import get_repo_root
+
+
+def _run_finalize_async(
+    tmp_path: Path,
+    *,
+    hq_status: str,
+    gh_failed_jobs: int,
+    verify_part1: str = "true",
+    status_context: str = "ci-success",
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str], str, list[str]]:
+    repo_root = get_repo_root()
+    action_yml = repo_root / ".github" / "actions" / "finalize-async" / "action.yml"
+    data = yaml.safe_load(action_yml.read_text(encoding="utf-8"))
+    raw_script = str(data["runs"]["steps"][0]["run"])
+    script = raw_script.replace("${{ github.repository }}", "TheTrueSCU/hexaqueue")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    gh_calls_log = tmp_path / "gh_calls.log"
+    fake_gh = bin_dir / "gh"
+    fake_gh.write_text(
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "{gh_calls_log}"
+if [[ "$*" == *"/jobs"* ]]; then
+  echo "{gh_failed_jobs}"
+  exit 0
+fi
+exit 0
+""",
+        encoding="utf-8",
+    )
+    fake_gh.chmod(0o755)
+
+    gh_output = tmp_path / "github_output"
+    gh_summary = tmp_path / "github_summary"
+    gh_output.write_text("", encoding="utf-8")
+    gh_summary.write_text("", encoding="utf-8")
+
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        "GH_TOKEN": "ghs_test_token",
+        "GH_RUN_ID": "123456",
+        "HEAD_SHA": "a" * 40,
+        "HQ_RUN_ID": "run-async-1",
+        "HQ_STATUS": hq_status,
+        "STATUS_CONTEXT": status_context,
+        "VERIFY_PART1": verify_part1,
+        "GITHUB_OUTPUT": str(gh_output),
+        "GITHUB_STEP_SUMMARY": str(gh_summary),
+    }
+
+    res = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    outputs: dict[str, str] = {}
+    for line in gh_output.read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            outputs[k] = v
+    summary_text = gh_summary.read_text(encoding="utf-8")
+    calls = (
+        gh_calls_log.read_text(encoding="utf-8").splitlines()
+        if gh_calls_log.is_file()
+        else []
+    )
+    return res, outputs, summary_text, calls
+
+
+@pytest.mark.parametrize(
+    ("hq_status", "gh_failed_jobs", "expected_rc", "expected_state"),
+    [
+        ("COMPLETED", 0, 0, "success"),
+        ("FAILED", 0, 1, "failure"),
+        ("CANCELLED", 0, 1, "failure"),
+        ("COMPLETED", 2, 1, "failure"),
+    ],
+)
+def test_finalize_async_verifies_part1_and_posts_commit_status(
+    tmp_path: Path,
+    hq_status: str,
+    gh_failed_jobs: int,
+    expected_rc: int,
+    expected_state: str,
+) -> None:
+    """Verify finalize-async gates on both Part 1 jobs and Hexaqueue status."""
+    res, outputs, summary, calls = _run_finalize_async(
+        tmp_path,
+        hq_status=hq_status,
+        gh_failed_jobs=gh_failed_jobs,
+    )
+    assert res.returncode == expected_rc
+    assert outputs["final_state"] == expected_state
+    assert outputs["failed_jobs"] == str(gh_failed_jobs)
+    assert "Async CI Finalization (ADR-009)" in summary
+    assert any("actions/runs/123456/jobs" in c for c in calls)
+    assert any(
+        f"state={expected_state}" in c and "context=ci-success" in c for c in calls
+    )
+
+
+def test_finalize_async_skips_part1_query_when_disabled(tmp_path: Path) -> None:
+    """Verify verify-part1-jobs=false posts Commit Status without querying jobs."""
+    res, outputs, _summary, calls = _run_finalize_async(
+        tmp_path,
+        hq_status="COMPLETED",
+        gh_failed_jobs=99,
+        verify_part1="false",
+    )
+    assert res.returncode == 0
+    assert outputs["final_state"] == "success"
+    assert outputs["failed_jobs"] == "0"
+    assert not any("/jobs" in c for c in calls)
+    assert any("statuses/" in c and "state=success" in c for c in calls)

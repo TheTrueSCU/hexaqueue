@@ -2,6 +2,10 @@ name: "Setup Hexaqueue Cloud Mesh"
 description: "Zero-trust tunnel, CAS collateral hydration, and distributed test mesh orchestration for pytest-hexaqueue"
 author: "TheTrueSCU"
 
+branding:
+  icon: "cpu"
+  color: "blue"
+
 inputs:
   cluster-env:
     description: "Multi-line environment secret containing cluster definitions and SSH keys (e.g. secrets.HEXAQUEUE_ENV)"
@@ -10,7 +14,7 @@ inputs:
   version:
     description: "Hexaqueue package version requirement to install on runner"
     required: false
-    default: ">=0.9.0"
+    default: ">=0.12.0"
   probe-only:
     description: "Only probe and verify cluster connectivity; stop tunnel before step completion (for probe stages)"
     required: false
@@ -27,133 +31,25 @@ inputs:
     description: "Bypass cluster discovery and tunneling and force local runner fallback (cluster_ready=false)"
     required: false
     default: "false"
+  mode:
+    description: "Execution mode: 'sync' (default, live log streaming) or 'async' (submit with GitHub correlation metadata and exit immediately)"
+    required: false
+    default: "sync"
 
 outputs:
+  mode:
+    description: "Resolved action execution mode ('sync' or 'async')"
   cluster-ready:
     description: "Whether an active cloud node was discovered and successfully tunneled"
-    value: ${{ steps.local_override.outputs.cluster_ready || steps.tunnel.outputs.cluster_ready }}
   cluster_ready:
     description: "Whether an active cloud node was discovered and successfully tunneled (snake_case alias)"
-    value: ${{ steps.local_override.outputs.cluster_ready || steps.tunnel.outputs.cluster_ready }}
   cluster-host:
     description: "Hostname or IP address of the connected cluster controller"
-    value: ${{ steps.tunnel.outputs.cluster_host }}
   cluster_host:
     description: "Hostname or IP address of the connected cluster controller (snake_case alias)"
-    value: ${{ steps.tunnel.outputs.cluster_host }}
 
 runs:
-  using: "composite"
-  steps:
-    - name: Handle Local-Only Override
-      id: local_override
-      if: inputs.local-only == 'true'
-      shell: bash
-      run: |
-        echo "cluster_ready=false" >> "$GITHUB_OUTPUT"
-        echo "cluster_host=" >> "$GITHUB_OUTPUT"
-        echo "local-only=true: bypassing Hexaqueue cluster discovery and tunneling."
-        if [ "${{ inputs.step-summary }}" = "true" ]; then
-          {
-            echo "### ⚠️ Hexaqueue Cloud Bypassed (\`local-only=true\`)"
-            echo ""
-            echo "Cluster discovery and tunneling skipped; runner will execute locally."
-          } >> "$GITHUB_STEP_SUMMARY"
-        fi
-
-    - name: Install Hexaqueue CLI
-      if: inputs.local-only != 'true'
-      shell: bash
-      run: |
-        if [ -d "$HOME/.local/bin" ]; then
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
-        fi
-        if command -v hq >/dev/null 2>&1; then
-          echo "Hexaqueue CLI is already installed ($(hq --version 2>/dev/null || echo 'ready'))."
-        elif [ -f ".venv/bin/hq" ]; then
-          echo "Hexaqueue CLI found in local .venv/bin/hq"
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-        elif [ -f "packages/hexaqueue_cli/pyproject.toml" ]; then
-          echo "Detected local workspace; syncing hexaqueue..."
-          uv sync --package hexaqueue
-          if [ -d ".venv/bin" ]; then
-            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-          fi
-        else
-          echo "Installing Hexaqueue CLI (${{ inputs.version }})..."
-          uv tool install --from "hexaqueue${{ inputs.version }}" --with hypothesis --with greenlet hexaqueue-cli 2>/dev/null || pip install --user "hexaqueue${{ inputs.version }}" hypothesis greenlet 2>/dev/null || pip install "hexaqueue${{ inputs.version }}" hypothesis greenlet
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        fi
-
-    - name: Hydrate Cluster Environment & SSH Credentials
-      if: inputs.local-only != 'true'
-      shell: bash
-      env:
-        DOTENV_PAYLOAD: ${{ inputs.cluster-env }}
-      run: |
-        if [ -n "$DOTENV_PAYLOAD" ]; then
-          echo "$DOTENV_PAYLOAD" > .env
-          chmod 600 .env
-          if grep -q "HEXAQUEUE_SSH_KEY_B64=" .env; then
-            mkdir -p ~/.ssh && chmod 700 ~/.ssh
-            grep "HEXAQUEUE_SSH_KEY_B64=" .env | cut -d '=' -f2- | tr -d ' \r\n"' | base64 -d -i > ~/.ssh/hexaqueue_ci_id
-            chmod 600 ~/.ssh/hexaqueue_ci_id
-            echo "HEXAQUEUE_SSH_KEY=$HOME/.ssh/hexaqueue_ci_id" >> .env
-            echo "HEXAQUEUE_SSH_KEY=$HOME/.ssh/hexaqueue_ci_id" >> "$GITHUB_ENV"
-          fi
-          grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env | grep -v '^HEXAQUEUE_SSH_KEY_B64=' | tr -d '\r' >> "$GITHUB_ENV" || true
-        fi
-
-    - name: Discover and Tunnel Cluster Fleet
-      id: tunnel
-      if: inputs.local-only != 'true'
-      shell: bash
-      env:
-        NO_COLOR: "1"
-        AUTO_TUNNEL: ${{ inputs.auto-tunnel }}
-        PROBE_ONLY: ${{ inputs.probe-only }}
-        EMIT_SUMMARY: ${{ inputs.step-summary }}
-      run: |
-        export PATH="$HOME/.local/bin:$PWD/.venv/bin:$PATH"
-        DISCOVERY=$(hq cluster discover --format json || echo "[]")
-        echo "Discovered fleet topology: $DISCOVERY"
-
-        SELECTED_HOST=$(echo "$DISCOVERY" | python3 "${{ github.action_path }}/.github/scripts/probe_cluster_readiness.py" --select-host)
-
-        CLUSTER_READY="false"
-        if [ "$AUTO_TUNNEL" = "true" ] && [ -n "$SELECTED_HOST" ]; then
-          echo "Establishing zero-trust SSH tunnel to $SELECTED_HOST..."
-          KEY_ARG=""
-          if [ -f "$HOME/.ssh/hexaqueue_ci_id" ]; then
-            KEY_ARG="--key $HOME/.ssh/hexaqueue_ci_id"
-          fi
-          if hq cluster tunnel --host "$SELECTED_HOST" $KEY_ARG; then
-            echo "Tunnel successfully established to Hexaqueue controller ($SELECTED_HOST)."
-            READY_OK=$(python3 "${{ github.action_path }}/.github/scripts/probe_cluster_readiness.py" --check-ready || echo "false")
-            if [ "$READY_OK" = "true" ]; then
-              CLUSTER_READY="true"
-              echo "cluster_ready=true" >> "$GITHUB_OUTPUT"
-              echo "cluster_host=$SELECTED_HOST" >> "$GITHUB_OUTPUT"
-            else
-              echo "Controller at $SELECTED_HOST reported DEGRADED capacity on /health/ready; falling back to local execution."
-              hq cluster tunnel --stop || true
-            fi
-
-            if [ "$PROBE_ONLY" = "true" ] && [ "$CLUSTER_READY" = "true" ]; then
-              echo "Probe-only mode enabled: tearing down probe tunnel..."
-              hq cluster tunnel --stop || true
-            fi
-          fi
-        fi
-
-        if [ "$CLUSTER_READY" != "true" ]; then
-          echo "No reachable cloud cluster nodes available; setting cluster_ready=false."
-          echo "cluster_ready=false" >> "$GITHUB_OUTPUT"
-          echo "cluster_host=" >> "$GITHUB_OUTPUT"
-        fi
-
-        if [ "$EMIT_SUMMARY" = "true" ]; then
-          DISCOVERY_JSON="$DISCOVERY" SELECTED_HOST="$SELECTED_HOST" CLUSTER_READY="$CLUSTER_READY" \
-            python3 "${{ github.action_path }}/.github/scripts/emit_cluster_summary.py"
-        fi
+  using: "node20"
+  main: ".github/action/main.js"
+  post: ".github/action/post.js"
+  post-if: "always()"

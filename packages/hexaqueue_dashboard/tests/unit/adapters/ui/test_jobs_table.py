@@ -229,3 +229,66 @@ async def test_jobs_table_group_prefix_filter_and_cascade_cancel_dialog(
 
     cli_after = await controller.get_job("j-f-cli")
     assert cli_after.outcome == TerminalOutcome.CANCELLED
+
+
+def test_format_job_timeout_and_sort_by_timeout() -> None:
+    """Verify timeout formatting, UTC deadline tooltip, and timeout column sorting."""
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 3, 0, 0, 0, tzinfo=UTC)
+    j_imminent = JobSpec(
+        id="j-imminent",
+        run_id="r-t",
+        name="imminent",
+        command="echo 1",
+        timeout_seconds=60,
+        deadline_at=now + timedelta(seconds=10),
+        status=JobStatus(state=JobState.RUNNING),
+    )
+    j_short = JobSpec(
+        id="j-short",
+        run_id="r-t",
+        name="short",
+        command="echo 2",
+        timeout_seconds=120,
+        deadline_at=now + timedelta(seconds=45),
+        status=JobStatus(state=JobState.RUNNING),
+    )
+    j_long = JobSpec(
+        id="j-long",
+        run_id="r-t",
+        name="long",
+        command="echo 3",
+        timeout_seconds=900,
+        deadline_at=now + timedelta(minutes=12, seconds=30),
+        status=JobStatus(state=JobState.RUNNING),
+    )
+    j_none = JobSpec(
+        id="j-none",
+        run_id="r-t",
+        name="none",
+        command="echo 4",
+        status=JobStatus(state=JobState.RUNNING),
+    )
+
+    lbl_imm, tip_imm, _, urg_imm = jobs_mod.format_job_timeout(j_imminent, now=now)
+    assert lbl_imm == "Imminent"
+    assert "2026-12-03 00:00:10 UTC" in tip_imm
+    assert urg_imm is True
+
+    lbl_short, _, _, urg_short = jobs_mod.format_job_timeout(j_short, now=now)
+    assert lbl_short == "<1m"
+    assert urg_short is True
+
+    lbl_long, _, _, urg_long = jobs_mod.format_job_timeout(j_long, now=now)
+    assert lbl_long == "12m 30s"
+    assert urg_long is False
+
+    lbl_none, tip_none, _, urg_none = jobs_mod.format_job_timeout(j_none, now=now)
+    assert lbl_none == "—"
+    assert tip_none == "No timeout configured"
+    assert urg_none is False
+
+    rows = jobs_mod.build_job_rows([j_none, j_long, j_imminent])
+    sorted_rows = jobs_mod.sort_job_rows(rows, "timeout", descending=False)
+    assert [r["job_id"] for r in sorted_rows] == ["j-imminent", "j-long", "j-none"]

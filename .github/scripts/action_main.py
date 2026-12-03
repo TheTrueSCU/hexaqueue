@@ -1,0 +1,386 @@
+"""GitHub Action main entrypoint for Setup Hexaqueue Cloud Mesh.
+
+Notes/Architectural Intent:
+    Invoked by the thin ``node20`` shim (``.github/action/main.js``) using only
+    the Python standard library. Handles local-only bypass, CLI installation,
+    ``$RUNNER_TEMP`` credential hydration with ``::add-mask::`` secret masking,
+    cluster discovery/tunneling, and ``$GITHUB_STATE`` persistence for ``post:``.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+SENSITIVE_KEY_RE = re.compile(r"(?:_TOKEN|_KEY|_SECRET|_PASSWORD|_B64)$", re.IGNORECASE)
+VALID_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _get_input(name: str, default: str = "") -> str:
+    """Read a GitHub Action input from ``INPUT_<NAME>``."""
+    raw = os.environ.get(f"INPUT_{name.upper()}")
+    if raw is None:
+        return default
+    stripped = raw.strip()
+    return stripped if stripped else default
+
+
+def _append_github_file_var(file_env_var: str, name: str, value: str) -> None:
+    """Append ``name=value`` to a GitHub Actions file command (EOF-safe)."""
+    target = os.environ.get(file_env_var, "").strip()
+    if not target:
+        return
+    path = Path(target)
+    if "\n" in value or "\r" in value:
+        delimiter = f"ghadelimiter_{uuid.uuid4().hex}"
+        payload = f"{name}<<{delimiter}\n{value}\n{delimiter}\n"
+    else:
+        payload = f"{name}={value}\n"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(payload)
+
+
+def _set_output(name: str, value: str) -> None:
+    """Write an action output variable to ``GITHUB_OUTPUT``."""
+    _append_github_file_var("GITHUB_OUTPUT", name, value)
+
+
+def _set_env(name: str, value: str) -> None:
+    """Export an environment variable to both current process and ``GITHUB_ENV``."""
+    os.environ[name] = value
+    _append_github_file_var("GITHUB_ENV", name, value)
+
+
+def _save_state(name: str, value: str) -> None:
+    """Persist state to ``GITHUB_STATE`` for the ``post:`` lifecycle hook."""
+    _append_github_file_var("GITHUB_STATE", name, value)
+
+
+def _add_path(dir_path: Path) -> None:
+    """Prepend ``dir_path`` to ``PATH`` and ``GITHUB_PATH``."""
+    dir_str = str(dir_path)
+    current = os.environ.get("PATH", "")
+    parts = current.split(os.pathsep) if current else []
+    if dir_str not in parts:
+        os.environ["PATH"] = f"{dir_str}{os.pathsep}{current}" if current else dir_str
+    github_path = os.environ.get("GITHUB_PATH", "").strip()
+    if github_path:
+        with Path(github_path).open("a", encoding="utf-8") as handle:
+            handle.write(f"{dir_str}\n")
+
+
+def _log(message: str) -> None:
+    """Write a line to stdout and flush immediately for GitHub Actions logs."""
+    sys.stdout.write(f"{message}\n")
+    sys.stdout.flush()
+
+
+def _mask_secret(value: str) -> None:
+    """Emit ``::add-mask::`` for each non-empty line of a secret value."""
+    for line in value.splitlines():
+        stripped = line.strip()
+        if stripped:
+            sys.stdout.write(f"::add-mask::{stripped}\n")
+            sys.stdout.flush()
+
+
+def _is_sensitive_key(key: str) -> bool:
+    """Return True when ``key`` represents a secret that should be masked."""
+    if not key or key == "HEXAQUEUE_SSH_KEY":
+        return False
+    return bool(SENSITIVE_KEY_RE.search(key))
+
+
+def _emit_outputs(cluster_ready: str, cluster_host: str, mode: str = "sync") -> None:
+    """Emit both kebab-case and snake_case action outputs."""
+    _set_output("cluster-ready", cluster_ready)
+    _set_output("cluster_ready", cluster_ready)
+    _set_output("cluster-host", cluster_host)
+    _set_output("cluster_host", cluster_host)
+    _set_output("mode", mode)
+
+
+def _ensure_cli_installed(version_req: str) -> None:
+    """Locate or install ``hexaqueue-cli`` (``hq``) safely without shell=True."""
+    home_local_bin = Path.home() / ".local" / "bin"
+    if home_local_bin.is_dir():
+        _add_path(home_local_bin)
+
+    if shutil.which("hq"):
+        ver_res = subprocess.run(
+            ["hq", "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        ver_text = ver_res.stdout.strip() if ver_res.returncode == 0 else "ready"
+        _log(f"Hexaqueue CLI is already installed ({ver_text}).")
+        return
+
+    local_venv_bin = Path.cwd() / ".venv" / "bin"
+    if (local_venv_bin / "hq").is_file():
+        _log("Hexaqueue CLI found in local .venv/bin/hq")
+        _add_path(local_venv_bin)
+        return
+
+    if (Path.cwd() / "packages" / "hexaqueue_cli" / "pyproject.toml").is_file():
+        _log("Detected local workspace; syncing hexaqueue...")
+        sync_res = subprocess.run(
+            ["uv", "sync", "--package", "hexaqueue"],
+            check=False,
+        )
+        if sync_res.returncode != 0:
+            msg = f"uv sync --package hexaqueue failed with exit code {sync_res.returncode}"
+            raise RuntimeError(msg)
+        if local_venv_bin.is_dir():
+            _add_path(local_venv_bin)
+        return
+
+    _log(f"Installing Hexaqueue CLI ({version_req})...")
+    pkg_spec = f"hexaqueue{version_req}"
+    install_attempts = [
+        [
+            "uv",
+            "tool",
+            "install",
+            "--from",
+            pkg_spec,
+            "--with",
+            "hypothesis",
+            "--with",
+            "greenlet",
+            "hexaqueue-cli",
+        ],
+        ["pip", "install", "--user", pkg_spec, "hypothesis", "greenlet"],
+        ["pip", "install", pkg_spec, "hypothesis", "greenlet"],
+    ]
+    for cmd in install_attempts:
+        if not shutil.which(cmd[0]):
+            continue
+        res = subprocess.run(cmd, check=False)
+        if res.returncode == 0:
+            _add_path(home_local_bin)
+            return
+
+    msg = f"Failed to install Hexaqueue CLI ({pkg_spec})."
+    raise RuntimeError(msg)
+
+
+def _hydrate_cluster_env(payload: str, runner_temp: Path) -> Path | None:
+    """Write ``cluster-env`` to ``$RUNNER_TEMP`` (0600), mask secrets, and export."""
+    if not payload.strip():
+        return None
+
+    env_file = runner_temp / "hexaqueue-cluster.env"
+    env_file.write_text(f"{payload}\n", encoding="utf-8")
+    env_file.chmod(0o600)
+
+    ssh_key_b64 = ""
+    entries: list[tuple[str, str]] = []
+    for raw_line in payload.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, raw_val = line.split("=", 1)
+        key = key.strip()
+        if not VALID_ENV_KEY_RE.match(key):
+            continue
+        val = raw_val.replace("\r", "")
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        if key == "HEXAQUEUE_SSH_KEY_B64":
+            ssh_key_b64 = re.sub(r'[\s"\']', "", val)
+            continue
+        entries.append((key, val))
+
+    if ssh_key_b64:
+        _mask_secret(ssh_key_b64)
+        ssh_dir = Path.home() / ".ssh"
+        ssh_dir.mkdir(parents=True, exist_ok=True)
+        ssh_dir.chmod(0o700)
+        key_path = ssh_dir / "hexaqueue_ci_id"
+        key_path.write_bytes(base64.b64decode(ssh_key_b64))
+        key_path.chmod(0o600)
+        with env_file.open("a", encoding="utf-8") as handle:
+            handle.write(f"HEXAQUEUE_SSH_KEY={key_path}\n")
+        _set_env("HEXAQUEUE_SSH_KEY", str(key_path))
+
+    for key, val in entries:
+        if _is_sensitive_key(key):
+            _mask_secret(val)
+        _set_env(key, val)
+
+    return env_file
+
+
+def _parse_pr_number(github_ref: str) -> str:
+    """Extract PR number from ``refs/pull/<num>/merge`` when present."""
+    match = re.match(r"^refs/pull/(\d+)/", github_ref.strip())
+    return match.group(1) if match else ""
+
+
+def main() -> int:
+    """Execute action setup, cluster discovery, and SSH tunnel initialization."""
+    local_only = _get_input("local-only", "false") == "true"
+    step_summary = _get_input("step-summary", "true") == "true"
+    probe_only = _get_input("probe-only", "false") == "true"
+    auto_tunnel = _get_input("auto-tunnel", "true") == "true"
+    version_req = _get_input("version", ">=0.12.0")
+    mode = _get_input("mode", "sync").lower()
+    if mode not in ("sync", "async"):
+        msg = f"Unsupported action mode {mode!r}; expected 'sync' or 'async'."
+        raise ValueError(msg)
+    cluster_env_payload = os.environ.get("INPUT_CLUSTER-ENV", "")
+
+    runner_temp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+    runner_temp.mkdir(parents=True, exist_ok=True)
+    run_id_file = os.environ.get("HEXAQUEUE_RUN_ID_FILE") or str(
+        runner_temp / "hexaqueue-active-run.id"
+    )
+    session_id_file = os.environ.get("HEXAQUEUE_SESSION_ID_FILE") or str(
+        runner_temp / "hexaqueue-active-session.id"
+    )
+
+    _save_state("LOCAL_ONLY", "true" if local_only else "false")
+    _save_state("PROBE_ONLY", "true" if probe_only else "false")
+    _save_state("ACTION_MODE", mode)
+    _save_state("RUN_ID_FILE", run_id_file)
+    _save_state("SESSION_ID_FILE", session_id_file)
+
+    if local_only:
+        _emit_outputs("false", "", mode)
+        _save_state("CLUSTER_READY", "false")
+        _log("local-only=true: bypassing Hexaqueue cluster discovery and tunneling.")
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+        if step_summary and summary_path:
+            with Path(summary_path).open("a", encoding="utf-8") as handle:
+                handle.write(
+                    "### ⚠️ Hexaqueue Cloud Bypassed (`local-only=true`)\n\n"
+                    "Cluster discovery and tunneling skipped; runner will execute locally.\n"
+                )
+        return 0
+
+    if not os.environ.get("HEXAQUEUE_RUN_ID_FILE"):
+        _set_env("HEXAQUEUE_RUN_ID_FILE", run_id_file)
+    if not os.environ.get("HEXAQUEUE_SESSION_ID_FILE"):
+        _set_env("HEXAQUEUE_SESSION_ID_FILE", session_id_file)
+    _set_env("HEXAQUEUE_ACTION_MODE", mode)
+    if mode == "async":
+        gh_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+        gh_sha = os.environ.get("GITHUB_SHA", "").strip()
+        gh_run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+        gh_pr = _parse_pr_number(os.environ.get("GITHUB_REF", ""))
+        if gh_repo:
+            _set_env("HEXAQUEUE_GH_REPOSITORY", gh_repo)
+        if gh_sha:
+            _set_env("HEXAQUEUE_GH_HEAD_SHA", gh_sha)
+        if gh_run_id:
+            _set_env("HEXAQUEUE_GH_RUN_ID", gh_run_id)
+        if gh_pr:
+            _set_env("HEXAQUEUE_GH_PR_NUMBER", gh_pr)
+
+    _ensure_cli_installed(version_req)
+    _hydrate_cluster_env(cluster_env_payload, runner_temp)
+
+    scripts_dir = Path(__file__).resolve().parent
+    probe_script = scripts_dir / "probe_cluster_readiness.py"
+    summary_script = scripts_dir / "emit_cluster_summary.py"
+
+    cmd_env = {**os.environ, "NO_COLOR": "1"}
+    discover_res = subprocess.run(
+        ["hq", "cluster", "discover", "--format", "json"],
+        capture_output=True,
+        text=True,
+        env=cmd_env,
+        check=False,
+    )
+    discovery = (
+        discover_res.stdout.strip()
+        if discover_res.returncode == 0 and discover_res.stdout.strip()
+        else "[]"
+    )
+    _log(f"Discovered fleet topology: {discovery}")
+
+    select_res = subprocess.run(
+        [sys.executable, str(probe_script), "--select-host"],
+        input=discovery,
+        capture_output=True,
+        text=True,
+        env=cmd_env,
+        check=False,
+    )
+    selected_host = select_res.stdout.strip() if select_res.returncode == 0 else ""
+
+    cluster_ready = "false"
+    cluster_host = ""
+
+    if auto_tunnel and selected_host:
+        _log(f"Establishing zero-trust SSH tunnel to {selected_host}...")
+        tunnel_cmd = ["hq", "cluster", "tunnel", "--host", selected_host]
+        ssh_key_path = Path.home() / ".ssh" / "hexaqueue_ci_id"
+        if ssh_key_path.is_file():
+            tunnel_cmd.extend(["--key", str(ssh_key_path)])
+
+        tunnel_res = subprocess.run(tunnel_cmd, env=cmd_env, check=False)
+        if tunnel_res.returncode == 0:
+            _log(
+                f"Tunnel successfully established to Hexaqueue controller ({selected_host})."
+            )
+            ready_res = subprocess.run(
+                [sys.executable, str(probe_script), "--check-ready"],
+                capture_output=True,
+                text=True,
+                env=cmd_env,
+                check=False,
+            )
+            ready_ok = (
+                ready_res.stdout.strip() if ready_res.returncode == 0 else "false"
+            )
+            if ready_ok == "true":
+                cluster_ready = "true"
+                cluster_host = selected_host
+            else:
+                _log(
+                    f"Controller at {selected_host} reported DEGRADED capacity on "
+                    "/health/ready; falling back to local execution."
+                )
+                subprocess.run(
+                    ["hq", "cluster", "tunnel", "--stop"], env=cmd_env, check=False
+                )
+
+            if probe_only and cluster_ready == "true":
+                _log("Probe-only mode enabled: tearing down probe tunnel...")
+                subprocess.run(
+                    ["hq", "cluster", "tunnel", "--stop"], env=cmd_env, check=False
+                )
+
+    if cluster_ready != "true":
+        _log("No reachable cloud cluster nodes available; setting cluster_ready=false.")
+
+    _emit_outputs(cluster_ready, cluster_host, mode)
+    _save_state("CLUSTER_READY", cluster_ready)
+
+    if step_summary:
+        subprocess.run(
+            [sys.executable, str(summary_script)],
+            env={
+                **cmd_env,
+                "DISCOVERY_JSON": discovery,
+                "SELECTED_HOST": selected_host,
+                "CLUSTER_READY": cluster_ready,
+            },
+            check=False,
+        )
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

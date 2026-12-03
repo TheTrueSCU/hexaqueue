@@ -1,0 +1,100 @@
+name: "Finalize Hexaqueue Async CI"
+description: "Verify originating GitHub Actions workflow jobs via GitHub API and post a unified Commit Status (ADR-009)"
+author: "TheTrueSCU"
+
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  github-token:
+    description: "GitHub token with actions:read and statuses:write permissions"
+    required: false
+    default: ${{ github.token }}
+  gh-run-id:
+    description: "Originating GitHub Actions workflow run ID to verify"
+    required: false
+    default: ${{ github.event.client_payload.gh_run_id }}
+  head-sha:
+    description: "Target commit SHA for the Commit Status"
+    required: false
+    default: ${{ github.event.client_payload.head_sha || github.event.pull_request.head.sha || github.sha }}
+  hexaqueue-run-id:
+    description: "Hexaqueue run identifier from repository_dispatch payload"
+    required: false
+    default: ${{ github.event.client_payload.hexaqueue_run_id }}
+  hexaqueue-status:
+    description: "Terminal Hexaqueue run status (COMPLETED, FAILED, CANCELLED)"
+    required: false
+    default: ${{ github.event.client_payload.status || 'COMPLETED' }}
+  status-context:
+    description: "Commit Status context name required by branch protection"
+    required: false
+    default: "ci-success"
+  verify-part1-jobs:
+    description: "Query GitHub Actions API directly to verify all jobs in gh-run-id succeeded or were skipped"
+    required: false
+    default: "true"
+
+outputs:
+  final-state:
+    description: "Resolved Commit Status state ('success' or 'failure')"
+    value: ${{ steps.finalize.outputs.final_state }}
+  failed-jobs:
+    description: "Number of failed/cancelled jobs in the originating workflow run"
+    value: ${{ steps.finalize.outputs.failed_jobs }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Verify Upstream Jobs & Post Unified Commit Status
+      id: finalize
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_RUN_ID: ${{ inputs.gh-run-id }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        HQ_RUN_ID: ${{ inputs.hexaqueue-run-id }}
+        HQ_STATUS: ${{ inputs.hexaqueue-status }}
+        STATUS_CONTEXT: ${{ inputs.status-context }}
+        VERIFY_PART1: ${{ inputs.verify-part1-jobs }}
+      run: |
+        if [ -z "$HEAD_SHA" ]; then
+          echo "::error::Missing head-sha for Commit Status reporting."
+          exit 1
+        fi
+
+        failed_jobs=0
+        if [ "$VERIFY_PART1" = "true" ]; then
+          if [ -z "$GH_RUN_ID" ]; then
+            echo "::error::Missing gh-run-id while verify-part1-jobs=true."
+            exit 1
+          fi
+          failed_jobs=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}/jobs" \
+            --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length')
+        fi
+
+        final_state="success"
+        if [ "$failed_jobs" -gt 0 ] || [ "$HQ_STATUS" != "COMPLETED" ]; then
+          final_state="failure"
+        fi
+
+        echo "final_state=${final_state}" >> "$GITHUB_OUTPUT"
+        echo "failed_jobs=${failed_jobs}" >> "$GITHUB_OUTPUT"
+
+        gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
+          -f state="$final_state" \
+          -f context="$STATUS_CONTEXT" \
+          -f description="CI + Hexaqueue (${HQ_STATUS})"
+
+        {
+          echo "### Async CI Finalization (ADR-009)"
+          echo ""
+          echo "- **CI Run**: \`${GH_RUN_ID:-n/a}\` (failed jobs: \`${failed_jobs}\`)"
+          echo "- **Hexaqueue Run**: \`${HQ_RUN_ID:-n/a}\` (\`${HQ_STATUS}\`)"
+          echo "- **Status Context**: \`${STATUS_CONTEXT}\` → \`${final_state}\`"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        if [ "$final_state" != "success" ]; then
+          exit 1
+        fi

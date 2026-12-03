@@ -294,3 +294,44 @@ def test_cancel_group_api_endpoint_and_validation(
     )
     bad_code = bad_resp.status_code
     assert bad_code == 422
+
+
+def test_register_github_callback_endpoint_and_dedup(
+    hermetic_api_client: TestClient,
+) -> None:
+    """Verify POST /v1/runs/{run_id}/callbacks/github registers and dedups PR SHAs."""
+    for run_id, sha in [("run-cb-1", "1" * 40), ("run-cb-2", "2" * 40)]:
+        sub = hermetic_api_client.post(
+            "/v1/runs",
+            json={
+                "run_spec": {"id": run_id, "name": run_id},
+                "jobs": [
+                    {
+                        "id": f"job-{run_id}",
+                        "run_id": run_id,
+                        "name": "j",
+                        "command": "echo 1",
+                        "tags": ["owner:alice"],
+                    }
+                ],
+            },
+            headers={"X-Hexaqueue-User": "alice"},
+        )
+        assert sub.status_code == 201
+
+        cb = hermetic_api_client.post(
+            f"/v1/runs/{run_id}/callbacks/github",
+            json={
+                "repository": "TheTrueSCU/hexaqueue",
+                "head_sha": sha,
+                "gh_run_id": "999",
+                "pr_number": 263,
+                "callback_kind": "repository_dispatch",
+            },
+            headers={"X-Hexaqueue-User": "alice"},
+        )
+        assert cb.status_code == 201
+        data = cb.json()
+        assert data["status"] == "registered"
+        if run_id == "run-cb-2":
+            assert data["superseded_runs"] == ["run-cb-1"]

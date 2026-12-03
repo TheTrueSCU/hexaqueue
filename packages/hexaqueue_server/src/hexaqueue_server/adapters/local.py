@@ -6,8 +6,8 @@ Notes/Architectural Intent:
 """
 
 import contextlib
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from hexaqueue_collateral.ports.service import CollateralServicePort
@@ -134,6 +134,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
         self._cost_model = cost_model
         self._cluster_monitor = cluster_monitor
         self._lease_coordinator = lease_coordinator
+        self._on_run_terminal: Callable[[str, str], Awaitable[Any]] | None = None
         self._storage = storage
         self._hydrated = storage is None
         self._persisted_runs: dict[str, RunStatusReport] = {}
@@ -148,6 +149,10 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
     def set_lease_coordinator(self, coordinator: Any) -> None:
         """Attach or update the cluster SliceLeaseCoordinator."""
         self._lease_coordinator = coordinator
+
+    def set_run_terminal_hook(self, hook: Callable[[str, str], Awaitable[Any]]) -> None:
+        """Attach an async callback invoked when a run reaches a terminal state."""
+        self._on_run_terminal = hook
 
     @property
     def is_active_leader(self) -> bool:
@@ -637,11 +642,16 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
             if current_job is None or current_job.state == JobState.DONE:
                 return
             await self._queue.remove(job_id)
+            now = datetime.now(UTC)
+            deadline_at = current_job.deadline_at
+            if deadline_at is None and current_job.timeout_seconds is not None:
+                deadline_at = now + timedelta(seconds=current_job.timeout_seconds)
             running_job = current_job.model_copy(
                 update={
                     "assigned_worker_id": worker_id,
+                    "deadline_at": deadline_at,
                     "status": JobStatus(state=JobState.RUNNING),
-                    "updated_at": datetime.now(UTC),
+                    "updated_at": now,
                 }
             )
             self._jobs[job_id] = running_job
@@ -791,6 +801,9 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
 
         job_outcomes = [j.outcome for j in run_jobs if j.outcome is not None]
         run_outcome = compute_run_outcome(job_outcomes)
+        if self._on_run_terminal is not None and run_outcome is not None:
+            with contextlib.suppress(Exception):
+                await self._on_run_terminal(submission.run_spec.id, run_outcome.value)
         trigger = map_lifecycle_to_trigger(run_state, run_outcome)
         if trigger:
             completed_cnt = sum(

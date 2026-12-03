@@ -61,3 +61,8 @@ repos:
         stages: [pre-push]
         pass_filenames: false
         files: ^(packages/.*\.py|\.importlinter)$
+      - id: actionlint
+        name: actionlint GitHub workflows (temporary until hexaqual#79)
+        entry: bash -c 'bin=$(command -v actionlint || echo "$HOME/.local/share/mise/shims/actionlint"); [ -x "$bin" ] && exec "$bin" "$@" || exit 0' --
+        language: system
+        files: ^\.github/workflows/.*\.ya?ml$

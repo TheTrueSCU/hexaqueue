@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from hexastack_auth.domain.models import Identity
@@ -85,6 +86,13 @@ JOB_TABLE_COLUMNS: list[dict[str, object]] = [
         "name": "updated_at",
         "label": "Updated",
         "field": "updated_at",
+        "sortable": True,
+        "align": "left",
+    },
+    {
+        "name": "timeout",
+        "label": "Remaining",
+        "field": "timeout",
         "sortable": True,
         "align": "left",
     },
@@ -168,6 +176,57 @@ def compute_filtered_kpi_counts(
     return len(filtered), running, pending, is_filtered
 
 
+def _format_duration_compact(seconds: int) -> str:
+    """Format a positive integer duration in seconds into a compact label."""
+    if seconds >= 3600:
+        return f"{seconds // 3600}h {(seconds % 3600) // 60}m"
+    if seconds >= 60:
+        return f"{seconds // 60}m {seconds % 60}s"
+    return f"{seconds}s"
+
+
+def format_job_timeout(
+    job: JobSpec,
+    *,
+    now: datetime | None = None,
+) -> tuple[str, str, float, bool]:
+    """Compute human-readable remaining time, UTC deadline tooltip, and sort key.
+
+    Args:
+        job: Target JobSpec instance.
+        now: Optional UTC reference timestamp (defaults to ``datetime.now(UTC)``).
+
+    Returns:
+        Tuple of ``(display_label, tooltip_text, sort_seconds, is_urgent)``.
+    """
+    ref_now = now or datetime.now(UTC)
+    if job.deadline_at is not None:
+        deadline_utc = (
+            job.deadline_at.astimezone(UTC)
+            if job.deadline_at.tzinfo is not None
+            else job.deadline_at.replace(tzinfo=UTC)
+        )
+        tooltip = f"Deadline: {deadline_utc.strftime('%Y-%m-%d %H:%M:%S UTC')}"
+        if job.timeout_seconds is not None:
+            tooltip = f"{tooltip} (timeout {job.timeout_seconds}s)"
+        display_status = resolve_job_display_status(job)
+        if display_status in TERMINAL_DISPLAY_STATES:
+            return "—", tooltip, 9e18, False
+        remaining = (deadline_utc - ref_now).total_seconds()
+        if remaining <= 15:
+            return "Imminent", tooltip, max(0.0, remaining), True
+        if remaining < 60:
+            return "<1m", tooltip, remaining, True
+        return _format_duration_compact(int(remaining)), tooltip, remaining, False
+
+    if job.timeout_seconds is not None:
+        label = _format_duration_compact(job.timeout_seconds)
+        tooltip = f"Configured timeout: {job.timeout_seconds}s (starts when running)"
+        return label, tooltip, float(job.timeout_seconds), False
+
+    return "—", "No timeout configured", 9e18, False
+
+
 def build_job_rows(jobs: list[JobSpec]) -> list[dict[str, object]]:
     """Transform JobSpec objects into sortable ui.table row dictionaries.
 
@@ -186,6 +245,9 @@ def build_job_rows(jobs: list[JobSpec]) -> list[dict[str, object]]:
             if hasattr(job.updated_at, "strftime")
             else str(job.updated_at or "")
         )
+        timeout_label, timeout_tooltip, timeout_sort_seconds, timeout_urgent = (
+            format_job_timeout(job)
+        )
         rows.append(
             {
                 "job_id": job.id,
@@ -197,6 +259,10 @@ def build_job_rows(jobs: list[JobSpec]) -> list[dict[str, object]]:
                 "badge_bg": STATUS_BADGE_COLORS.get(display_status, "#374151"),
                 "worker_id": job.assigned_worker_id or "—",
                 "updated_at": updated_str,
+                "timeout": timeout_label,
+                "timeout_tooltip": timeout_tooltip,
+                "timeout_sort_seconds": timeout_sort_seconds,
+                "timeout_urgent": timeout_urgent,
                 "can_hold": display_status in ("PENDING", "SUBMITTED"),
                 "can_release": display_status == "HELD",
                 "can_cancel": not is_terminal,
@@ -232,6 +298,17 @@ def sort_job_rows(
             rows,
             key=lambda r: (
                 rank if isinstance(rank := r.get("status_rank", 99), int) else 99,
+                str(r.get("job_id", "")),
+            ),
+            reverse=descending,
+        )
+    if sort_by == "timeout":
+        return sorted(
+            rows,
+            key=lambda r: (
+                val
+                if isinstance(val := r.get("timeout_sort_seconds", 9e18), (int, float))
+                else 9e18,
                 str(r.get("job_id", "")),
             ),
             reverse=descending,
@@ -467,6 +544,21 @@ async def render_jobs_section(
         """,
     )
     table.add_slot(
+        "body-cell-timeout",
+        """
+        <q-td :props="props">
+            <span
+                :class="props.row.timeout_urgent ? 'text-amber-300 font-semibold font-mono text-xs' : 'text-slate-200 font-mono text-xs'"
+            >
+                {{ props.value }}
+                <q-tooltip v-if="props.row.timeout_tooltip">
+                    {{ props.row.timeout_tooltip }}
+                </q-tooltip>
+            </span>
+        </q-td>
+        """,
+    )
+    table.add_slot(
         "body-cell-actions",
         """
         <q-td :props="props">
@@ -545,6 +637,7 @@ __all__ = [
     "build_job_rows",
     "compute_filtered_kpi_counts",
     "filter_jobs",
+    "format_job_timeout",
     "JOB_TABLE_COLUMNS",
     "render_jobs_section",
     "sort_job_rows",
