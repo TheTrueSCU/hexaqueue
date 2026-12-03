@@ -519,8 +519,12 @@ jobs:
           python-version: "3.13"
       - name: Install dependencies
         run: uv sync --all-packages --all-groups
-      - name: Run Tier 1 (Blast-Radius) & Tier 3 (Action/Workflow Tests)
-        run: uv run python .github/scripts/run_workflow_tests.py --tier logic graph
+      - name: Install actionlint
+        uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # v2.90.9
+        with:
+          tool: actionlint
+      - name: Run Tier 1 (Blast-Radius), Tier 2 (actionlint) & Tier 3 (Action/Workflow Tests)
+        run: uv run python .github/scripts/run_workflow_tests.py --tier logic lint graph
 
       - name: Run Action with local-only=true
         id: local_action
