@@ -73,16 +73,7 @@ jobs:
       - name: Execute Package Mutation Sweep
         env:
           HEXAQUEUE_TIMEOUT: "6900"
-          HEXAQUEUE_RUN_ID_FILE: ${{ runner.temp }}/hexaqueue-active-run.id
         run: uv run hexaqual mutate run -p "${{ matrix.package }}" -e gremlins -w auto --batch-size 10 -n auto --cluster hexaqueue
-
-      - name: Cancel Orphaned Hexaqueue Mutation Run (On Failure/Cancel)
-        if: cancelled() || failure()
-        run: python3 .github/scripts/cancel_orphaned_workload.py --kind run --id-file "${{ runner.temp }}/hexaqueue-active-run.id"
-
-      - name: Disconnect Hexaqueue Cluster Tunnel
-        if: always()
-        run: uv run hq cluster tunnel --stop || true
 
       - name: Generate Mutation Triage Summary
         if: always()

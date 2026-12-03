@@ -34,6 +34,9 @@ class JobSpec(BaseModel):
         collateral_ids: Associated collateral bundle IDs required by this job.
         tags: Categorization tags for node affinity and filtering.
         notifications: Optional notification policies for lifecycle events.
+        last_checkpoint_id: Snapshot checkpoint identifier if checkpointable.
+        timeout_seconds: Optional per-job execution timeout in seconds.
+        deadline_at: Optional UTC deadline timestamp computed when running.
         status: Current lifecycle state and history.
         created_at: Creation timestamp in UTC.
         updated_at: Last update timestamp in UTC.
@@ -104,6 +107,15 @@ class JobSpec(BaseModel):
     )
     last_checkpoint_id: str | None = Field(
         default=None, description="Snapshot checkpoint identifier if checkpointable"
+    )
+    timeout_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional per-job execution timeout in seconds",
+    )
+    deadline_at: datetime | None = Field(
+        default=None,
+        description="Optional UTC deadline timestamp for job execution",
     )
     status: JobStatus = Field(default_factory=JobStatus, description="Lifecycle status")
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

@@ -7,7 +7,7 @@ Notes/Architectural Intent:
 
 import contextlib
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from hexaqueue_collateral.ports.service import CollateralServicePort
@@ -637,11 +637,16 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
             if current_job is None or current_job.state == JobState.DONE:
                 return
             await self._queue.remove(job_id)
+            now = datetime.now(UTC)
+            deadline_at = current_job.deadline_at
+            if deadline_at is None and current_job.timeout_seconds is not None:
+                deadline_at = now + timedelta(seconds=current_job.timeout_seconds)
             running_job = current_job.model_copy(
                 update={
                     "assigned_worker_id": worker_id,
+                    "deadline_at": deadline_at,
                     "status": JobStatus(state=JobState.RUNNING),
-                    "updated_at": datetime.now(UTC),
+                    "updated_at": now,
                 }
             )
             self._jobs[job_id] = running_job

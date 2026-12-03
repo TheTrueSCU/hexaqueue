@@ -213,3 +213,26 @@ To validate Hexaqueue under authentic production conditions while remaining stri
 - *Object Storage Polling as Queue*: Rejected because polling high-frequency tasks over S3/OCI Object Storage introduces multi-second latency and rapidly exhausts monthly request allowances.
 - *Exposing Controller API Publicly*: Rejected because exposing cluster execution control planes to the public internet violates ADR-007 zero-trust boundaries.
 - *Static 4 OCPU Always-On VM*: Rejected because it wastes compute budget during idle hours and fails to dogfood Hexaqueue's native autoscaling, state machines, and failover logic.
+
+---
+
+## ADR-009: Async GitHub Actions Mode, Durable Outbound Callback Outbox & ADR-007 Trust Boundaries
+
+### Context
+In synchronous CI mode (`mode: sync`), GitHub Actions runners remain allocated and idle while polling a remote Hexaqueue cluster over the SSH tunnel—consuming GitHub Actions runner minutes and hitting the 6-hour job wall-clock ceiling on long mutation or property-testing sweeps. Decoupling submission from execution requires an asynchronous submission mode (`mode: async`) where the GitHub Actions job submits the workload with correlation metadata and exits `0` immediately, while `hexaqueue-server` reports completion back to GitHub.
+
+### Decision
+1. **Explicit `mode: sync | async` Action Contract**:
+   - `mode: sync` *(default)* preserves zero-extra-auth live log streaming and direct job pass/fail exit codes.
+   - `mode: async` exports `HEXAQUEUE_ACTION_MODE=async` and GitHub correlation context (`repository`, `head_sha`, `run_id`, `pr_number`), submits the workload, and exits `0` once accepted by the controller. In `async` mode, the `post:` hook closes the temporary SSH tunnel without cancelling the active remote run/session.
+2. **Durable Outbound Callback Outbox (`CallbackOutboxPort`)**:
+   - Outbound completion callbacks (GitHub Check Runs via `checks: write`, or `repository_dispatch` events `hexaqueue-run-completed` for `ci-part-1` → `ci-part-2` workflows) are persisted in a restart-safe SQLite outbox with deterministic idempotency keys (`<run_id>:<terminal_status>`) and exponential backoff retry.
+3. **PR `head_sha` Deduplication & Superseded-Run Cancellation**:
+   - When a new `async` run is registered for `(repository, pr_number)` with a newer `head_sha`, any earlier in-flight Hexaqueue runs for that PR with a different `head_sha` are automatically cancelled to prevent wasted cluster capacity.
+4. **ADR-007 Security & Trust Boundary Invariants**:
+   - **Zero-Secret Persistence**: GitHub App installation tokens or scoped PATs (`checks: write` / `contents: write`) are resolved strictly at delivery time from runtime environment/vault and are never written to the SQLite outbox or logs.
+   - **Tamper-Proof Two-Phase Verification**: In `repository_dispatch` (`ci-part-1` → `ci-part-2`) workflows, `ci-part-2` must query `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` directly from GitHub's API rather than blindly trusting forwarded `client_payload` fields before posting a unified `ci-success` Commit Status (`statuses: write`).
+
+### Rejected Alternatives
+- *Best-Effort Fire-and-Forget HTTP Callback*: Rejected because a controller restart or transient GitHub 5xx during a long sweep would permanently strand PR checks in `in_progress`.
+- *Storing GitHub Tokens in JobSpec/Outbox Rows*: Rejected because persisting bearer credentials in SQLite or job metadata violates ADR-007 secret-hygiene boundaries.

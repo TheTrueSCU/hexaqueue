@@ -1,0 +1,97 @@
+"""Tests for ``.github/scripts/action_main.py``.
+
+Notes/Architectural Intent:
+    Verifies local-only bypass, ``$RUNNER_TEMP`` credential hydration,
+    ``::add-mask::`` secret masking, and ``$GITHUB_OUTPUT`` / ``$GITHUB_STATE``
+    emission without requiring a live GitHub Actions runner.
+"""
+
+from __future__ import annotations
+
+import base64
+import stat
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from _pytest.capture import CaptureFixture
+    from _pytest.monkeypatch import MonkeyPatch
+
+
+def test_action_main_local_only_bypasses_and_writes_outputs(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    load_gh_script: Callable[[str], ModuleType],
+) -> None:
+    """Verify ``local-only=true`` skips setup, emits false outputs, and saves state."""
+    action_main = load_gh_script("action_main")
+    gh_output = tmp_path / "github_output"
+    gh_state = tmp_path / "github_state"
+    gh_summary = tmp_path / "github_summary"
+    gh_env = tmp_path / "github_env"
+
+    monkeypatch.setenv("INPUT_LOCAL-ONLY", "true")
+    monkeypatch.setenv("INPUT_STEP-SUMMARY", "true")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+    monkeypatch.setenv("GITHUB_STATE", str(gh_state))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
+    monkeypatch.setenv("GITHUB_ENV", str(gh_env))
+
+    rc = action_main.main()
+    assert rc == 0
+    out_text = gh_output.read_text(encoding="utf-8")
+    assert "cluster_ready=false" in out_text
+    assert "cluster-ready=false" in out_text
+    state_text = gh_state.read_text(encoding="utf-8")
+    assert "LOCAL_ONLY=true" in state_text
+    assert "Hexaqueue Cloud Bypassed" in gh_summary.read_text(encoding="utf-8")
+
+
+def test_hydrate_cluster_env_uses_runner_temp_and_masks_secrets(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    capsys: CaptureFixture[str],
+    load_gh_script: Callable[[str], ModuleType],
+) -> None:
+    """Verify cluster-env is written to RUNNER_TEMP (0600) with ::add-mask::."""
+    action_main = load_gh_script("action_main")
+    gh_env = tmp_path / "github_env"
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("GITHUB_ENV", str(gh_env))
+
+    b64_key = base64.b64encode(b"FAKE-PRIVATE-KEY").decode("ascii")
+    payload = "\n".join(
+        [
+            "HEXAQUEUE_CLUSTER_HOST=10.0.0.1",
+            "HEXAQUEUE_CLUSTER_TOKEN=super-secret-token-123",
+            f"HEXAQUEUE_SSH_KEY_B64={b64_key}",
+        ]
+    )
+
+    env_file = action_main._hydrate_cluster_env(payload, runner_temp)
+    assert env_file is not None
+    assert env_file.parent == runner_temp
+    assert not (Path.cwd() / ".env").exists()
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+
+    ssh_key = fake_home / ".ssh" / "hexaqueue_ci_id"
+    assert ssh_key.read_bytes() == b"FAKE-PRIVATE-KEY"
+    assert stat.S_IMODE(ssh_key.stat().st_mode) == 0o600
+
+    captured = capsys.readouterr()
+    assert "::add-mask::super-secret-token-123" in captured.out
+    assert f"::add-mask::{b64_key}" in captured.out
+
+    env_text = gh_env.read_text(encoding="utf-8")
+    assert "HEXAQUEUE_CLUSTER_HOST=10.0.0.1" in env_text
+    assert f"HEXAQUEUE_SSH_KEY={ssh_key}" in env_text
+    assert "HEXAQUEUE_SSH_KEY_B64" not in env_text

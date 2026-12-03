@@ -1739,3 +1739,33 @@ async def test_cancel_job_cascade_cancels_transitive_dependents() -> None:
         [leases_by_job2["a2"], leases_by_job2["d2"]]
     )
     assert evicted2 == [leases_by_job2["a2"]]
+
+
+@pytest.mark.asyncio
+async def test_mark_job_running_computes_deadline_at_from_timeout_seconds() -> None:
+    """Verify mark_job_running populates deadline_at when timeout_seconds is set."""
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    await controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id="run-dl", name="deadline-test"),
+            jobs=[
+                JobSpec(
+                    id="job-dl-1",
+                    run_id="run-dl",
+                    name="timed-job",
+                    command="echo ok",
+                    timeout_seconds=120,
+                )
+            ],
+        )
+    )
+    before = await controller.get_job("job-dl-1")
+    assert before.deadline_at is None
+
+    await controller.mark_job_running("job-dl-1", "worker-1")
+    after = await controller.get_job("job-dl-1")
+    assert after.state == JobState.RUNNING
+    assert after.deadline_at is not None
+    delta = (after.deadline_at - after.updated_at).total_seconds()
+    assert 119.0 <= delta <= 121.0

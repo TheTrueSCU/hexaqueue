@@ -651,6 +651,17 @@ def _render_job_drawer_contents(
         "font-mono text-xs text-slate-300 mt-2"
     )
     ui.label(f"Command: {job.command}").classes("font-mono text-xs text-slate-300")
+    timeout_display = (
+        f"{job.timeout_seconds}s" if job.timeout_seconds is not None else "—"
+    )
+    deadline_display = (
+        job.deadline_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+        if job.deadline_at is not None
+        else "—"
+    )
+    ui.label(
+        f"Configured Timeout: {timeout_display} | Deadline (UTC): {deadline_display}"
+    ).classes("font-mono text-xs text-slate-300")
 
     with ui.row().classes("w-full flex-wrap gap-2 mt-3"):
         if on_filter_run is not None:
