@@ -175,15 +175,13 @@ def _run_tier(tier: str, repo_root: Path) -> int:
         )
         return 0
     return _run_step(
-        "Tier 4 (deep): wrkflw emulation action_ci.yml",
+        "Tier 4 (deep): wrkflw emulation ci-finalize.yml",
         [
             wrkflw_bin,
             "run",
             "--runtime",
             "emulation",
-            ".github/workflows/action_ci.yml",
-            "--job",
-            "action-local-only",
+            ".github/workflows/ci-finalize.yml",
         ],
         repo_root,
     )
