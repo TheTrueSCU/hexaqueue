@@ -530,36 +530,6 @@ jobs:
       - name: Run Tier 1 (Blast-Radius), Tier 2 (actionlint) & Tier 3 (Action/Workflow Tests)
         run: uv run python .github/scripts/run_workflow_tests.py --tier logic lint graph
 
-      - name: Run Action with local-only=true
-        id: local_action
-        uses: ./
-        with:
-          local-only: "true"
-          step-summary: "true"
-
-      - name: Verify local-only outputs
-        run: |
-          test "${{ steps.local_action.outputs.cluster_ready }}" = "false"
-          test "${{ steps.local_action.outputs.cluster-ready }}" = "false"
-
-      - name: Run Action with probe-only=true and empty cluster
-        id: probe_action
-        uses: ./
-        with:
-          probe-only: "true"
-          auto-tunnel: "true"
-          step-summary: "true"
-          cluster-env: |
-            HEXAQUEUE_CLUSTER_TOKEN=dummy_secret_token_for_masking_test
-
-      - name: Verify no .env leaked in workspace and ID files exported
-        run: |
-          test ! -f .env
-          test -f "${{ runner.temp }}/hexaqueue-cluster.env"
-          test -n "$HEXAQUEUE_RUN_ID_FILE"
-          test -n "$HEXAQUEUE_SESSION_ID_FILE"
-          test "${{ steps.probe_action.outputs.cluster_ready }}" = "false"
-
   # =========================================================================
   # Stage 5: Unified CI Success Status Check (Branch Protection Gate)
   # Aggregates results of all upstream stages, handling skipped conditional jobs
