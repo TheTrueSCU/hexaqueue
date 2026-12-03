@@ -441,12 +441,13 @@ def resolve_namespace_settings(
         )
 
     drift = persisted.config_hash != current_env_hash
+    safe_namespace = namespace.replace("\r", "").replace("\n", "")
     if mode == SettingsPrecedenceMode.ENV_WINS:
         if drift:
             logger.info(
                 "Settings namespace '%s' has persisted override (base_hash=%s) "
                 "overridden by env_wins (env_hash=%s).",
-                namespace,
+                safe_namespace,
                 persisted.config_hash[:12],
                 current_env_hash[:12],
             )
@@ -469,10 +470,10 @@ def resolve_namespace_settings(
             "startup env hash %s differs from persisted base_config_hash %s. "
             "Persisted override remains active (persisted_wins); reset via "
             "DELETE /v1/cluster/settings/%s to adopt new env defaults.",
-            namespace,
+            safe_namespace,
             current_env_hash[:12],
             persisted.config_hash[:12],
-            namespace,
+            safe_namespace,
         )
 
     unprotected_persisted = unprotect_settings_dict(
