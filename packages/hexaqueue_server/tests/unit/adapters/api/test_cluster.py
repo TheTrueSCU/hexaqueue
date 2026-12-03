@@ -2,6 +2,17 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from hexastack_core.infra.container import create_container
+
+from hexaqueue_core.adapters.settings import InMemoryClusterSettingsAdapter
+from hexaqueue_core.domain.settings import SettingNamespace
+from hexaqueue_core.ports.settings import ClusterSettingsPort
+from hexaqueue_server.adapters.api.app import _hydrate_budget_settings
+from hexaqueue_server.domain.autoscaler import (
+    BudgetAwareInstancePoolAutoscaler,
+    BudgetStrategyMode,
+    CreditPacingPolicy,
+)
 
 
 def test_cluster_fairshare_stats_and_dlq(hermetic_api_client: TestClient) -> None:
@@ -240,3 +251,106 @@ def test_cluster_scaling_endpoints(
     assert ok_code == 200
     ok_payload = resp_ok.json()
     assert "scaling_status" in ok_payload
+
+
+def test_cluster_settings_crud_and_secret_masking(
+    hermetic_api_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify GET/PUT/DELETE /v1/cluster/settings with elevation and secret masking."""
+    monkeypatch.setenv("HEXAQUEUE_SETTINGS_ENCRYPTION_KEY", "api-test-key")
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
+    client = hermetic_api_client
+
+    # List namespaces
+    list_resp = client.get(
+        "/v1/cluster/settings",
+        headers={"X-Hexaqueue-User": "viewer"},
+    )
+    list_code = list_resp.status_code
+    assert list_code == 200
+    namespaces = [item["namespace"] for item in list_resp.json()]
+    assert "budget" in namespaces
+    assert "intake" in namespaces
+    assert "notifications" in namespaces
+
+    # Non-elevated PUT is rejected
+    denied_resp = client.put(
+        "/v1/cluster/settings/notifications",
+        json={"ntfy_url": "https://ntfy.sh/secret"},
+        headers={"X-Hexaqueue-User": "viewer"},
+    )
+    denied_code = denied_resp.status_code
+    assert denied_code == 403
+
+    # Elevated PUT persists and masks literal secret in response
+    put_resp = client.put(
+        "/v1/cluster/settings/notifications",
+        json={"ntfy_url": "https://ntfy.sh/secret", "enabled": True},
+        headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+    )
+    put_code = put_resp.status_code
+    assert put_code == 200
+    put_body = put_resp.json()
+    assert put_body["source"] == "persisted"
+    assert put_body["has_persisted_override"] is True
+    assert put_body["values"]["ntfy_url"] == "********"
+    assert put_body["values"]["enabled"] is True
+
+    # GET single namespace reflects persisted override and masked secret
+    get_resp = client.get(
+        "/v1/cluster/settings/notifications",
+        headers={"X-Hexaqueue-User": "viewer"},
+    )
+    get_code = get_resp.status_code
+    assert get_code == 200
+    get_body = get_resp.json()
+    assert get_body["values"]["ntfy_url"] == "********"
+
+    # Non-elevated DELETE is rejected
+    del_denied = client.delete(
+        "/v1/cluster/settings/notifications",
+        headers={"X-Hexaqueue-User": "viewer"},
+    )
+    del_denied_code = del_denied.status_code
+    assert del_denied_code == 403
+
+    # Elevated DELETE resets back to env defaults
+    del_ok = client.delete(
+        "/v1/cluster/settings/notifications",
+        headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+    )
+    del_ok_code = del_ok.status_code
+    assert del_ok_code == 200
+    assert del_ok.json()["reset"] is True
+    assert del_ok.json()["status"] == "reset_to_env_defaults"
+
+
+@pytest.mark.asyncio
+async def test_hydrate_budget_settings_restores_persisted_policy() -> None:
+    """Verify _hydrate_budget_settings restores persisted budget strategy onto autoscaler."""
+    di = create_container()
+    settings_port = InMemoryClusterSettingsAdapter()
+    autoscaler = BudgetAwareInstancePoolAutoscaler(
+        credit_pacing=CreditPacingPolicy(
+            strategy=BudgetStrategyMode.FIXED_DAILY_CAP, daily_cap_usd=1.0
+        )
+    )
+    di.add_instance(settings_port, declared_class=ClusterSettingsPort)
+    di.add_instance(autoscaler, declared_class=BudgetAwareInstancePoolAutoscaler)
+
+    persisted_policy = CreditPacingPolicy(
+        strategy=BudgetStrategyMode.LINEAR_CREDIT_PACING,
+        total_credits_usd=250.0,
+        daily_cap_usd=15.0,
+    )
+    await settings_port.save_namespace(
+        SettingNamespace.BUDGET,
+        persisted_policy.model_dump(mode="json"),
+        updated_by="operator",
+    )
+
+    await _hydrate_budget_settings(di)
+    assert autoscaler.credit_pacing is not None
+    assert autoscaler.credit_pacing.strategy == BudgetStrategyMode.LINEAR_CREDIT_PACING
+    assert autoscaler.credit_pacing.daily_cap_usd == 15.0

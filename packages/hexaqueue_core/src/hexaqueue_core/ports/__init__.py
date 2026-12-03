@@ -54,6 +54,9 @@ from hexaqueue_core.ports.security import (
     SpiffeAuthorizerPort,
     WorkloadIdentityPort,
 )
+from hexaqueue_core.ports.settings import (
+    ClusterSettingsPort,
+)
 from hexaqueue_core.ports.storage import (
     PresignedStoragePort,
     StorageVolumePort,
@@ -69,6 +72,7 @@ __all__ = [
     "BootstrapperPort",
     "BoundaryAuditLoggerPort",
     "BudgetAccountingPort",
+    "ClusterSettingsPort",
     "ComputeResourcePort",
     "CostRate",
     "CostRateModelPort",

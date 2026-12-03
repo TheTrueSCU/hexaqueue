@@ -25,6 +25,8 @@ from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.adapters.security.audit import InMemoryBoundaryAuditLoggerAdapter
 from hexaqueue_core.adapters.security.spiffe import PolicySpiffeAuthorizerAdapter
 from hexaqueue_core.domain.security import SpiffeAuthorizationPolicy
+from hexaqueue_core.domain.settings import SettingNamespace, SettingSource
+from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_server.adapters.api.budget import create_budget_router
 from hexaqueue_server.adapters.api.cluster import create_cluster_router
 from hexaqueue_server.adapters.api.jobs import create_jobs_router
@@ -36,9 +38,16 @@ from hexaqueue_server.adapters.api.test_runs import create_test_runs_router
 from hexaqueue_server.adapters.api.webhooks import create_webhooks_router
 from hexaqueue_server.adapters.api.worker_pool import create_worker_pool_router
 from hexaqueue_server.adapters.mcp import mount_mcp_server
+from hexaqueue_server.domain.autoscaler import (
+    BudgetAwareInstancePoolAutoscaler,
+    CreditPacingPolicy,
+)
 from hexaqueue_server.domain.config import ServerConfig, ServerInterfaceConfig
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
-from hexaqueue_server.infra.bootstrap import bootstrap_server_container
+from hexaqueue_server.infra.bootstrap import (
+    _resolve_cluster_settings,
+    bootstrap_server_container,
+)
 from hexaqueue_server.ports.controller import SchedulerControllerPort
 from hexaqueue_server.ports.storage import SchedulerStoragePort
 
@@ -181,6 +190,8 @@ def create_server_app(
         di = bootstrap_server_container(config=server_cfg)
         effective_pipeline = di.resolve(ExecutionPipeline)
 
+    _resolve_cluster_settings(di)
+
     fastapi_cfg = HexastackFastApiConfig(health=HealthConfig(enable=False))
     app = create_fastapi_app(
         config=fastapi_cfg, container=di, pipeline=effective_pipeline
@@ -216,6 +227,29 @@ def create_server_app(
     return app
 
 
+async def _hydrate_budget_settings(di: ContainerPort) -> None:
+    """Restore persisted budget strategy onto the autoscaler during startup."""
+    settings_port = (
+        di.resolve(ClusterSettingsPort) if ClusterSettingsPort in di else None
+    )
+    autoscaler = (
+        di.resolve(BudgetAwareInstancePoolAutoscaler)
+        if BudgetAwareInstancePoolAutoscaler in di
+        else None
+    )
+    if settings_port is None or autoscaler is None:
+        return
+    env_policy = CreditPacingPolicy.from_env()
+    env_defaults = env_policy.model_dump(mode="json") if env_policy is not None else {}
+    resolved_budget = await settings_port.resolve_namespace(
+        SettingNamespace.BUDGET, env_defaults
+    )
+    if resolved_budget.source == SettingSource.PERSISTED and resolved_budget.values:
+        autoscaler.set_credit_pacing(
+            CreditPacingPolicy.model_validate(resolved_budget.values)
+        )
+
+
 def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
     """Attach startup hydration and graceful shutdown storage flush to app."""
     original_lifespan = app.router.lifespan_context
@@ -239,6 +273,7 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
             col_hydrate_fn: Any = getattr(collateral_svc, "hydrate_from_storage", None)
             if callable(col_hydrate_fn):
                 await col_hydrate_fn()
+            await _hydrate_budget_settings(di)
             coordinator = (
                 di.resolve(SliceLeaseCoordinator)
                 if SliceLeaseCoordinator in di
