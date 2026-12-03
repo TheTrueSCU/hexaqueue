@@ -35,6 +35,8 @@ from hexaqueue_core.domain.cqrs import (
     ReserveBudgetCommand,
     SettleSegmentCommand,
 )
+from hexaqueue_core.domain.settings import SettingNamespace
+from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_server.adapters.api.auth import get_auth_context
 from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_server.domain.autoscaler import (
@@ -449,7 +451,7 @@ def create_budget_router() -> APIRouter:
         cmd: BudgetStrategyUpdateRequest,
         auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
     ) -> BudgetStrategyStatusResponse:
-        _, is_elevated = auth
+        actor_id, is_elevated = auth
         if not is_elevated:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -458,6 +460,19 @@ def create_budget_router() -> APIRouter:
         autoscaler, coordinator = _resolve_autoscaler_and_coordinator(request)
         new_policy = _merge_strategy_policy(autoscaler.credit_pacing, cmd)
         autoscaler.set_credit_pacing(new_policy)
+        di: ContainerPort | None = getattr(request.app.state, "container", None)
+        if di is not None and ClusterSettingsPort in di:
+            settings_port = di.resolve(ClusterSettingsPort)
+            env_policy = CreditPacingPolicy.from_env()
+            env_defaults = (
+                env_policy.model_dump(mode="json") if env_policy is not None else {}
+            )
+            await settings_port.save_namespace(
+                SettingNamespace.BUDGET,
+                new_policy.model_dump(mode="json"),
+                env_defaults=env_defaults,
+                updated_by=actor_id,
+            )
         reconcile_triggered = False
         if coordinator is not None and coordinator.has_autoscaler:
             await coordinator.reconcile_capacity()

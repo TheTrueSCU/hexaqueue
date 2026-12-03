@@ -1,5 +1,6 @@
 """Tests for ServerBootstrapper and bootstrap_server_container composition root."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -7,8 +8,13 @@ from hexastack_core.infra.container import create_container
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 
 from hexaqueue_collateral.ports.service import CollateralServicePort
+from hexaqueue_core.adapters.settings import (
+    InMemoryClusterSettingsAdapter,
+    JsonFileClusterSettingsAdapter,
+)
 from hexaqueue_core.infra.bootstrap import HexaqueueBootstrapContext
 from hexaqueue_core.infra.registries import HexaqueueConfigRegistry
+from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_core.ports.storage import PresignedStoragePort
 from hexaqueue_server.adapters.storage.in_memory import (
     InMemorySchedulerStorageAdapter,
@@ -16,6 +22,7 @@ from hexaqueue_server.adapters.storage.in_memory import (
 from hexaqueue_server.adapters.storage.oracle import (
     OciAutonomousDatabaseStorageAdapter,
 )
+from hexaqueue_server.adapters.storage.settings import DatabaseClusterSettingsAdapter
 from hexaqueue_server.domain.config import ServerConfig
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
 from hexaqueue_server.infra.bootstrap import (
@@ -106,6 +113,34 @@ def test_bootstrap_server_container_wires_scheduler_storage(
     di_adb = bootstrap_server_container()
     adb_storage = di_adb.resolve(SchedulerStoragePort)
     assert isinstance(adb_storage, OciAutonomousDatabaseStorageAdapter)
+
+
+def test_bootstrap_server_container_wires_cluster_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Verify bootstrap_server_container wires InMemory, JsonFile, and Database settings."""
+    monkeypatch.delenv("HEXAQUEUE_ORACLE_ADB_DSN", raising=False)
+    monkeypatch.delenv("HEXAQUEUE_ORACLE_ADB_PASSWORD", raising=False)
+    monkeypatch.delenv("HEXAQUEUE_DATABASE_URL", raising=False)
+    monkeypatch.delenv("HEXAQUEUE_SETTINGS_FILE", raising=False)
+
+    di_mem = bootstrap_server_container()
+    assert isinstance(
+        di_mem.resolve(ClusterSettingsPort), InMemoryClusterSettingsAdapter
+    )
+
+    monkeypatch.setenv("HEXAQUEUE_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    di_file = bootstrap_server_container()
+    assert isinstance(
+        di_file.resolve(ClusterSettingsPort), JsonFileClusterSettingsAdapter
+    )
+
+    monkeypatch.setenv("HEXAQUEUE_DATABASE_URL", "sqlite:///:memory:")
+    di_db = bootstrap_server_container()
+    assert isinstance(
+        di_db.resolve(ClusterSettingsPort), DatabaseClusterSettingsAdapter
+    )
 
 
 def test_bootstrap_server_container_parses_multi_pool_ids() -> None:

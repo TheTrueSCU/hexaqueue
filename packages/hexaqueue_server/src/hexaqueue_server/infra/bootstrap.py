@@ -19,6 +19,10 @@ from hexaqueue_collateral.adapters.local import LocalCollateralServiceAdapter
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
 from hexaqueue_core.adapters.security.noop import NoOpSecurityQuarantineAdapter
+from hexaqueue_core.adapters.settings import (
+    InMemoryClusterSettingsAdapter,
+    JsonFileClusterSettingsAdapter,
+)
 from hexaqueue_core.adapters.storage.oci import OciPresignedStorageAdapter
 from hexaqueue_core.adapters.storage.presigned import InMemoryPresignedStorageAdapter
 from hexaqueue_core.domain.credentials import OciCredentialsConfig
@@ -26,6 +30,7 @@ from hexaqueue_core.infra.bootstrap import HexaqueueBootstrapContext
 from hexaqueue_core.infra.registries import HexaqueueConfigRegistry
 from hexaqueue_core.ports.bootstrap import BootstrapperPort
 from hexaqueue_core.ports.logging import LogChunk
+from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_core.ports.storage import PresignedStoragePort
 from hexaqueue_monitor.adapters.ledger import InMemoryBudgetLedgerAdapter
 from hexaqueue_monitor.adapters.local import LocalClusterMonitorAdapter
@@ -35,6 +40,7 @@ from hexaqueue_server.adapters.local import (
 )
 from hexaqueue_server.adapters.storage.in_memory import InMemorySchedulerStorageAdapter
 from hexaqueue_server.adapters.storage.oracle import OciAutonomousDatabaseStorageAdapter
+from hexaqueue_server.adapters.storage.settings import DatabaseClusterSettingsAdapter
 from hexaqueue_server.domain.autoscaler import BudgetAwareInstancePoolAutoscaler
 from hexaqueue_server.domain.config import ServerConfig
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
@@ -154,6 +160,24 @@ def _resolve_scheduler_storage(di: ContainerPort) -> SchedulerStoragePort:
     return storage
 
 
+def _resolve_cluster_settings(di: ContainerPort) -> ClusterSettingsPort:
+    """Resolve or construct ClusterSettingsPort implementation."""
+    settings_port = (
+        di.resolve(ClusterSettingsPort) if ClusterSettingsPort in di else None
+    )
+    if settings_port is not None:
+        return settings_port
+
+    if OciAutonomousDatabaseStorageAdapter.is_adb_configured():
+        settings_port = DatabaseClusterSettingsAdapter.from_env()
+    elif os.environ.get("HEXAQUEUE_SETTINGS_FILE"):
+        settings_port = JsonFileClusterSettingsAdapter()
+    else:
+        settings_port = InMemoryClusterSettingsAdapter()
+    di.add_instance(settings_port, declared_class=ClusterSettingsPort)
+    return settings_port
+
+
 def _resolve_pipeline(
     di: ContainerPort,
     coordinator: SliceLeaseCoordinator,
@@ -231,6 +255,7 @@ def bootstrap_server_container(
 
     storage_port = _resolve_storage_port(di, provider, pool_id)
     scheduler_storage = _resolve_scheduler_storage(di)
+    _resolve_cluster_settings(di)
 
     collateral_service = (
         di.resolve(CollateralServicePort) if CollateralServicePort in di else None

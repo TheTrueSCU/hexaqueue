@@ -14,8 +14,14 @@ from hexaqueue_server.adapters.storage.oracle import (
     HexaqueueTelemetryPulseModel,
     OciAutonomousDatabaseStorageAdapter,
 )
+from hexaqueue_server.adapters.storage.settings import (
+    ClusterSettingModel,
+    DatabaseClusterSettingsAdapter,
+)
 
 __all__ = [
+    "ClusterSettingModel",
+    "DatabaseClusterSettingsAdapter",
     "DatabaseLeaderElectionAdapter",
     "HexaqueueJobModel",
     "HexaqueueLeaderLeaseModel",
