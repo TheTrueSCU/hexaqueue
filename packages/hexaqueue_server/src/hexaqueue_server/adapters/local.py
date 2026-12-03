@@ -6,7 +6,7 @@ Notes/Architectural Intent:
 """
 
 import contextlib
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -134,6 +134,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
         self._cost_model = cost_model
         self._cluster_monitor = cluster_monitor
         self._lease_coordinator = lease_coordinator
+        self._on_run_terminal: Callable[[str, str], Awaitable[Any]] | None = None
         self._storage = storage
         self._hydrated = storage is None
         self._persisted_runs: dict[str, RunStatusReport] = {}
@@ -148,6 +149,10 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
     def set_lease_coordinator(self, coordinator: Any) -> None:
         """Attach or update the cluster SliceLeaseCoordinator."""
         self._lease_coordinator = coordinator
+
+    def set_run_terminal_hook(self, hook: Callable[[str, str], Awaitable[Any]]) -> None:
+        """Attach an async callback invoked when a run reaches a terminal state."""
+        self._on_run_terminal = hook
 
     @property
     def is_active_leader(self) -> bool:
@@ -796,6 +801,9 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
 
         job_outcomes = [j.outcome for j in run_jobs if j.outcome is not None]
         run_outcome = compute_run_outcome(job_outcomes)
+        if self._on_run_terminal is not None and run_outcome is not None:
+            with contextlib.suppress(Exception):
+                await self._on_run_terminal(submission.run_spec.id, run_outcome.value)
         trigger = map_lifecycle_to_trigger(run_state, run_outcome)
         if trigger:
             completed_cnt = sum(

@@ -34,6 +34,8 @@ from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_core.ports.storage import PresignedStoragePort
 from hexaqueue_monitor.adapters.ledger import InMemoryBudgetLedgerAdapter
 from hexaqueue_monitor.adapters.local import LocalClusterMonitorAdapter
+from hexaqueue_server.adapters.callbacks.github import GitHubRestCallbackAdapter
+from hexaqueue_server.adapters.callbacks.outbox import SqliteCallbackOutboxAdapter
 from hexaqueue_server.adapters.cloud.oci import OciInstancePoolAdapter
 from hexaqueue_server.adapters.local import (
     LocalSchedulerControllerAdapter,
@@ -44,9 +46,11 @@ from hexaqueue_server.adapters.storage.settings import DatabaseClusterSettingsAd
 from hexaqueue_server.domain.autoscaler import BudgetAwareInstancePoolAutoscaler
 from hexaqueue_server.domain.config import ServerConfig
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
+from hexaqueue_server.infra.callbacks import GitHubCallbackDispatcher
 from hexaqueue_server.infra.cqrs.pipeline import (
     create_hexaqueue_execution_pipeline,
 )
+from hexaqueue_server.ports.callbacks import CallbackOutboxPort, GitHubCallbackPort
 from hexaqueue_server.ports.controller import SchedulerControllerPort
 from hexaqueue_server.ports.storage import SchedulerStoragePort
 
@@ -279,11 +283,44 @@ def bootstrap_server_container(
     _resolve_pipeline(
         di, coordinator, storage_port, collateral_service, scheduler_storage
     )
+    _resolve_github_callbacks(di)
 
     if ServerConfig not in di:
         di.add_instance(server_cfg, declared_class=ServerConfig)
 
     return di
+
+
+def _resolve_github_callbacks(di: ContainerPort) -> GitHubCallbackDispatcher:
+    """Resolve or construct durable GitHubCallbackDispatcher and attach controller hook."""
+    if CallbackOutboxPort not in di:
+        db_path = os.environ.get("HEXAQUEUE_CALLBACK_DB_PATH", ":memory:")
+        di.add_instance(
+            SqliteCallbackOutboxAdapter(db_path),
+            declared_class=CallbackOutboxPort,
+        )
+    if GitHubCallbackPort not in di:
+        di.add_instance(
+            GitHubRestCallbackAdapter(),
+            declared_class=GitHubCallbackPort,
+        )
+    dispatcher = (
+        di.resolve(GitHubCallbackDispatcher)
+        if GitHubCallbackDispatcher in di
+        else GitHubCallbackDispatcher(
+            di.resolve(CallbackOutboxPort),
+            di.resolve(GitHubCallbackPort),
+        )
+    )
+    if GitHubCallbackDispatcher not in di:
+        di.add_instance(dispatcher, declared_class=GitHubCallbackDispatcher)
+    if SchedulerControllerPort in di:
+        controller = di.resolve(SchedulerControllerPort)
+        if isinstance(controller, LocalSchedulerControllerAdapter):
+            controller.set_run_terminal_hook(
+                lambda run_id, outcome: dispatcher.on_run_completed(run_id, outcome)
+            )
+    return dispatcher
 
 
 class ServerBootstrapper(BootstrapperPort):

@@ -34,11 +34,16 @@ from hexaqueue_server.adapters.api.common import (
     _dispatch,
     _generate_run_status_events,
 )
+from hexaqueue_server.adapters.callbacks.github import GitHubRestCallbackAdapter
+from hexaqueue_server.adapters.callbacks.outbox import SqliteCallbackOutboxAdapter
+from hexaqueue_server.domain.callbacks import GitHubCorrelationContext
 from hexaqueue_server.domain.memento import (
     DagRewindReport,
     DagRewindRequest,
 )
 from hexaqueue_server.domain.models import RunStatusReport
+from hexaqueue_server.infra.callbacks import GitHubCallbackDispatcher
+from hexaqueue_server.ports.controller import SchedulerControllerPort
 
 
 def create_runs_router() -> APIRouter:
@@ -278,6 +283,45 @@ def create_runs_router() -> APIRouter:
             elevate=is_elevated,
         )
         return _dispatch(pipeline, effective_cmd)
+
+    # 5b. Register Async GitHub Completion Callback
+    @router.post(
+        "/runs/{run_id}/callbacks/github",
+        status_code=status.HTTP_201_CREATED,
+        summary="Register GitHub PR/commit correlation for async completion callback",
+    )
+    async def register_github_callback(
+        run_id: str,
+        correlation: GitHubCorrelationContext,
+        request: Request,
+        _auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> dict[str, Any]:
+        di = getattr(request.app.state, "container", None) or getattr(
+            request.app.state, "di", None
+        )
+        if di is not None and GitHubCallbackDispatcher in di:
+            dispatcher: GitHubCallbackDispatcher = di.resolve(GitHubCallbackDispatcher)
+        else:
+            dispatcher = getattr(request.app.state, "github_callback_dispatcher", None)
+            if dispatcher is None:
+                dispatcher = GitHubCallbackDispatcher(
+                    SqliteCallbackOutboxAdapter(":memory:"),
+                    GitHubRestCallbackAdapter(),
+                )
+                request.app.state.github_callback_dispatcher = dispatcher
+        controller = (
+            di.resolve(SchedulerControllerPort)
+            if di is not None and SchedulerControllerPort in di
+            else None
+        )
+        superseded = await dispatcher.on_run_submitted(
+            run_id, correlation, controller=controller
+        )
+        return {
+            "run_id": run_id,
+            "superseded_runs": superseded,
+            "status": "registered",
+        }
 
     return router
 
