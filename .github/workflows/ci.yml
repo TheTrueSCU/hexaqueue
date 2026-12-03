@@ -166,7 +166,26 @@ jobs:
     outputs:
       cluster_ready: ${{ steps.local_override.outputs.cluster_ready || steps.probe.outputs.cluster_ready }}
       cluster_host: ${{ steps.probe.outputs.cluster_host }}
+      ci_mode: ${{ steps.resolve_mode.outputs.ci_mode }}
     steps:
+      - name: Resolve CI Execution Mode (sync vs. async)
+        id: resolve_mode
+        env:
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+          HAS_SYNC: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:sync') }}
+          HAS_ASYNC: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:async') }}
+          ASYNC_VAR: ${{ vars.HEXAQUEUE_ASYNC_CI }}
+        run: |
+          ci_mode="sync"
+          if [ "$IS_PR" = "true" ] && [ "$HAS_SYNC" = "true" ]; then
+            ci_mode="sync"
+          elif [ "$IS_PR" = "true" ] && [ "$HAS_ASYNC" = "true" ]; then
+            ci_mode="async"
+          elif [ "$ASYNC_VAR" = "true" ]; then
+            ci_mode="async"
+          fi
+          echo "ci_mode=$ci_mode" >> "$GITHUB_OUTPUT"
+          echo "Resolved CI execution mode: $ci_mode"
       - name: Check PR Local-Only Override Label
         id: local_override
         if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only')
@@ -239,7 +258,7 @@ jobs:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
           auto-tunnel: "true"
           step-summary: "false"
-          mode: ${{ vars.HEXAQUEUE_ASYNC_CI == 'true' && 'async' || 'sync' }}
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
       - name: Run Tests via Hexaqueue Cloud (Push to Main / Manual Dispatch)
         if: needs.cluster-probe.outputs.cluster_ready == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -355,7 +374,7 @@ jobs:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
           auto-tunnel: "true"
           step-summary: "false"
-          mode: ${{ vars.HEXAQUEUE_ASYNC_CI == 'true' && 'async' || 'sync' }}
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
       - name: Run Affected Property-Based Fuzzing
         run: |
@@ -430,7 +449,7 @@ jobs:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
           auto-tunnel: "true"
           step-summary: "false"
-          mode: ${{ vars.HEXAQUEUE_ASYNC_CI == 'true' && 'async' || 'sync' }}
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
       - name: Run Package Mutation Testing via Hexaqueue Cloud
         if: needs.cluster-probe.outputs.cluster_ready == 'true'
@@ -590,7 +609,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          ASYNC_CI: ${{ vars.HEXAQUEUE_ASYNC_CI }}
+          CI_MODE: ${{ needs.cluster-probe.outputs.ci_mode }}
           CLUSTER_READY: ${{ needs.cluster-probe.outputs.cluster_ready }}
         run: |
           echo "Evaluating CI pipeline status:"
@@ -612,6 +631,13 @@ jobs:
             if [ "${{ contains(github.event.pull_request.labels.*.name, 'ci:skip-mutation') }}" = "true" ]; then
               echo "  ⚠️ Override Label Active:     ci:skip-mutation"
               echo "⚠️ **CI Override Active**: \`ci:skip-mutation\` (mutation verification bypassed)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ "${{ contains(github.event.pull_request.labels.*.name, 'ci:sync') }}" = "true" ]; then
+              echo "  ⚠️ Override Label Active:     ci:sync"
+              echo "⚠️ **CI Override Active**: \`ci:sync\` (forced synchronous execution)" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "${{ contains(github.event.pull_request.labels.*.name, 'ci:async') }}" = "true" ]; then
+              echo "  ⚠️ Override Label Active:     ci:async"
+              echo "⚠️ **CI Override Active**: \`ci:async\` (forced asynchronous execution)" >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
 
@@ -639,7 +665,7 @@ jobs:
             fi
           done
 
-          if [ "$ASYNC_CI" = "true" ] && [ "$CLUSTER_READY" = "true" ]; then
+          if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ]; then
             echo "⏳ Async CI enabled with active cluster: deferring ci-success Commit Status to ci-finalize.yml."
           else
             gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \

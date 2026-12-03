@@ -231,6 +231,8 @@ def simulate_ci_blast_radius(
     is_pr = scenario.event_name == "pull_request"
     has_local_only = is_pr and "ci:local-only" in scenario.labels
     has_skip_mut = is_pr and "ci:skip-mutation" in scenario.labels
+    has_sync = is_pr and "ci:sync" in scenario.labels
+    has_async = is_pr and "ci:async" in scenario.labels
 
     jobs = ci_data["jobs"]
     assert "ci:local-only" in str(
@@ -238,6 +240,11 @@ def simulate_ci_blast_radius(
             "with"
         ]["local-only"]
     )
+    resolve_step = next(
+        s for s in jobs["cluster-probe"]["steps"] if s.get("id") == "resolve_mode"
+    )
+    assert "ci:sync" in str(resolve_step["env"]["HAS_SYNC"])
+    assert "ci:async" in str(resolve_step["env"]["HAS_ASYNC"])
     assert "ci:skip-mutation" in str(jobs["mutation-verification"]["if"])
     assert "github.event_name == 'pull_request'" in str(
         jobs["mutation-verification"]["if"]
@@ -247,7 +254,7 @@ def simulate_ci_blast_radius(
         for s in jobs["ci-success"]["steps"]
         if s.get("name") == "Verify All Upstream Jobs Succeeded or Skipped"
     )
-    assert 'if [ "$ASYNC_CI" = "true" ] && [ "$CLUSTER_READY" = "true" ]' in str(
+    assert 'if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ]' in str(
         verify_step["run"]
     )
 
@@ -270,7 +277,8 @@ def simulate_ci_blast_radius(
         active.add("ci-workflow-tests")
     if is_pr and not has_skip_mut and scenario.mutation_has_affected:
         active.add("mutation-verification")
-    ci_success_deferred = scenario.async_ci and not has_local_only
+    effective_async = False if has_sync else (True if has_async else scenario.async_ci)
+    ci_success_deferred = effective_async and not has_local_only
     return active, has_local_only, ci_success_deferred
 
 
@@ -513,6 +521,50 @@ BLAST_RADIUS_SCENARIOS: tuple[BlastRadiusScenario, ...] = (
         ),
         expected_local_only=True,
         expected_ci_success_deferred=False,
+    ),
+    BlastRadiusScenario(
+        name="PR + ci:sync (overrides async)",
+        files_changed=("packages/hexaqueue_core/src/hexaqueue_core/domain/job.py",),
+        labels=("ci:sync",),
+        mutation_has_affected=True,
+        async_ci=True,
+        expected_jobs=frozenset(
+            {
+                "changes",
+                "quality-gate",
+                "cluster-probe",
+                "test-suite",
+                "architecture-diagrams",
+                "hypothesis-fuzzing",
+                "mutation-plan",
+                "e2e-a11y",
+                "mutation-verification",
+                "ci-success",
+            }
+        ),
+        expected_ci_success_deferred=False,
+    ),
+    BlastRadiusScenario(
+        name="PR + ci:async (overrides sync)",
+        files_changed=("packages/hexaqueue_core/src/hexaqueue_core/domain/job.py",),
+        labels=("ci:async",),
+        mutation_has_affected=True,
+        async_ci=False,
+        expected_jobs=frozenset(
+            {
+                "changes",
+                "quality-gate",
+                "cluster-probe",
+                "test-suite",
+                "architecture-diagrams",
+                "hypothesis-fuzzing",
+                "mutation-plan",
+                "e2e-a11y",
+                "mutation-verification",
+                "ci-success",
+            }
+        ),
+        expected_ci_success_deferred=True,
     ),
 )
 
