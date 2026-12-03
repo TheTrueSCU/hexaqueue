@@ -519,10 +519,14 @@ jobs:
           python-version: "3.13"
       - name: Install dependencies
         run: uv sync --all-packages --all-groups
-      - name: Install actionlint
-        uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # v2.90.9
-        with:
-          tool: actionlint
+      - name: Install actionlint (SHA-256 pinned)
+        run: |
+          curl -fsSL -o /tmp/actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          sudo install -m 0755 /tmp/actionlint /usr/local/bin/actionlint
+          rm -f /tmp/actionlint.tar.gz /tmp/actionlint
       - name: Run Tier 1 (Blast-Radius), Tier 2 (actionlint) & Tier 3 (Action/Workflow Tests)
         run: uv run python .github/scripts/run_workflow_tests.py --tier logic lint graph
 
