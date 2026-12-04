@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v0.13.0 (2026-12-03)
+
+### Async CI Callbacks, Marketplace Action, Cluster Settings & Hierarchical DAG Grouping
+
+* **Async CI Check Runs & GitHub Marketplace Action (`hexaqueue_server`, `action.yml`, `.github/actions/finalize-async`, `#256`, `#263`, `#264`, `#266`)**:
+  * Added `mode: sync | async` and `resolve_mode` in `action.yml` / `action_main.py`, durable `GitHubCallbackDispatcher` + outbox, and `.github/actions/finalize-async` (`COMPLETED`/`SUCCEEDED` + deferred PR `ci-duration` updates) for non-blocking `repository_dispatch` (`hexaqueue-run-completed`) CI finalization.
+  * Added RBAC-safe PR label overrides (`ci:skip-mutation`, `ci:local-only`, `ci:async`) and `local-only` action input (`#258`).
+* **Hierarchical `group_path` & Cascade Cancel (`hexaqueue_core`, `hexaqueue_server`, `hexaqueue_dashboard`, `#221`, `#246`)**:
+  * Added hierarchical `group_path` rendering, `CancelGroupCommand` subtree/cascade cancellation, and single top-level runs per package in CI.
+* **Cluster Settings, Job Deadlines & Observability (`hexaqueue_core`, `hexaqueue_server`, `hexaqueue_dashboard`, `#214`, `#218`, `#250`, `#254`, `#259`, `#261`, `#262`)**:
+  * Added foundational `ClusterSettingsPort` (ADB/SQLite + `0600` JSON file, `persisted_wins` vs. `env_wins` precedence, secret refs/encryption).
+  * Added per-job `timeout_seconds` / `deadline_at` surfacing, worker idle scale-down TTL, burst-pool scaling observability, and polling flicker fix on Active Nodes / Fair-Share tabs.
+* **Concurrency & CI Hardening (`hexaqueue_core`, `hexaqueue_server`, `deploy/tofu/oci`, `#241`, `#248`, `#249`, `#265`)**:
+  * Fixed `CrossLoopAsyncCondition.wait()` lock re-acquisition under cancellation and `_wait_for_completion_or_disconnect` clean task exit when `Request.is_disconnected()` swallows `CancelledError`.
+  * Enabled `hexaqual-iac` strict IaC gate, path-scoped CI jobs, and ephemeral public IPs + strict NSG replacing the OCI NAT Gateway.
+
 ## v0.12.2 (2026-11-27)
 
 ### Lazy Plugin Imports, Slice Worker Coverage Isolation & Deployment Hardening

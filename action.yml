@@ -14,7 +14,7 @@ inputs:
   version:
     description: "Hexaqueue package version requirement to install on runner"
     required: false
-    default: ">=0.12.0"
+    default: ">=0.13.0"
   probe-only:
     description: "Only probe and verify cluster connectivity; stop tunnel before step completion (for probe stages)"
     required: false
