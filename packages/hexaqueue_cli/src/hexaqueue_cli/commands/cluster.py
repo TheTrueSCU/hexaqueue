@@ -1161,9 +1161,167 @@ def pool_cmd(
         raise typer.Exit(code=130) from None
 
 
+intake_app = typer.Typer(
+    name="intake",
+    help="Pause, resume, or inspect cluster job intake state",
+    no_args_is_help=True,
+)
+app.add_typer(intake_app, name="intake")
+
+
+def _cluster_api_request(
+    method: str,
+    url: str,
+    path: str,
+    *,
+    token: str | None = None,
+    payload: dict[str, Any] | None = None,
+    timeout: float = 5.0,
+) -> dict[str, Any]:
+    """Perform an authenticated JSON HTTP request against the Hexaqueue server."""
+    target = f"{url.rstrip('/')}{path}"
+    if not target.startswith(("http://", "https://")):
+        raise ValueError(f"Unsupported cluster URL scheme: {target}")
+    headers: dict[str, str] = {"User-Agent": "hexaqueue-cli"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    data: bytes | None = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(  # noqa: S310
+        target, data=data, headers=headers, method=method
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@intake_app.command("status")
+def intake_status_cmd(
+    url: str = typer.Option(
+        "http://127.0.0.1:8000",
+        "--url",
+        envvar="HEXAQUEUE_SERVER_URL",
+        help="Hexaqueue controller base URL",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_ADMIN_TOKEN",
+        help="Bearer auth token",
+    ),
+    format_str: str = format_option(),
+) -> None:
+    """Display current cluster job intake readiness and pause reason."""
+    fmt = resolve_format(format_str)
+    try:
+        snapshot = _cluster_api_request("GET", url, "/v1/cluster/scaling", token=token)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to query cluster intake status:[/] {exc}")
+        raise typer.Exit(code=1) from None
+    accepting = bool(snapshot.get("accepting_jobs", True))
+    reason = snapshot.get("intake_pause_reason")
+    result = {
+        "accepting_jobs": accepting,
+        "intake_pause_reason": reason,
+        "scaling_status": snapshot.get("scaling_status", "IDLE"),
+    }
+    if fmt == "json":
+        typer.echo(json.dumps(result, indent=2))
+        return
+    badge = (
+        "[green]ACCEPTING JOBS[/]" if accepting else "[yellow]NOT ACCEPTING NEW JOBS[/]"
+    )
+    console.print(f"Cluster Intake: {badge}")
+    if reason:
+        console.print(f"Reason: {reason}")
+
+
+@intake_app.command("pause")
+def intake_pause_cmd(
+    reason: str | None = typer.Option(
+        None,
+        "--reason",
+        "-r",
+        help="Optional maintenance or fallback reason",
+    ),
+    url: str = typer.Option(
+        "http://127.0.0.1:8000",
+        "--url",
+        envvar="HEXAQUEUE_SERVER_URL",
+        help="Hexaqueue controller base URL",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_ADMIN_TOKEN",
+        help="Operator/admin bearer auth token",
+    ),
+    format_str: str = format_option(),
+) -> None:
+    """Pause cluster job intake (GET /health/ready returns 503 for local-runner fallback)."""
+    fmt = resolve_format(format_str)
+    try:
+        snapshot = _cluster_api_request(
+            "POST",
+            url,
+            "/v1/cluster/intake",
+            token=token,
+            payload={"accepting_jobs": False, "reason": reason},
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to pause cluster intake:[/] {exc}")
+        raise typer.Exit(code=1) from None
+    if fmt == "json":
+        typer.echo(json.dumps(snapshot, indent=2))
+        return
+    console.print("[yellow]Cluster intake paused (NOT ACCEPTING NEW JOBS).[/]")
+    if snapshot.get("intake_pause_reason"):
+        console.print(f"Reason: {snapshot['intake_pause_reason']}")
+
+
+@intake_app.command("resume")
+def intake_resume_cmd(
+    url: str = typer.Option(
+        "http://127.0.0.1:8000",
+        "--url",
+        envvar="HEXAQUEUE_SERVER_URL",
+        help="Hexaqueue controller base URL",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_ADMIN_TOKEN",
+        help="Operator/admin bearer auth token",
+    ),
+    format_str: str = format_option(),
+) -> None:
+    """Resume cluster job intake so remote runners accept new jobs."""
+    fmt = resolve_format(format_str)
+    try:
+        snapshot = _cluster_api_request(
+            "POST",
+            url,
+            "/v1/cluster/intake",
+            token=token,
+            payload={"accepting_jobs": True},
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to resume cluster intake:[/] {exc}")
+        raise typer.Exit(code=1) from None
+    if fmt == "json":
+        typer.echo(json.dumps(snapshot, indent=2))
+        return
+    console.print("[green]Cluster intake resumed (ACCEPTING JOBS).[/]")
+
+
 __all__ = [
     "app",
     "discover_cmd",
+    "intake_app",
+    "intake_pause_cmd",
+    "intake_resume_cmd",
+    "intake_status_cmd",
     "journal_cmd",
     "ping_cmd",
     "pool_cmd",

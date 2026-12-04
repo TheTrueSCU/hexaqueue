@@ -57,6 +57,7 @@ from hexaqueue_core.domain.cqrs import (
     RequestLogUploadUrlCommand,
     ReserveBudgetCommand,
     RewindRunCommand,
+    SetClusterIntakeCommand,
     SettleBudgetCommand,
     SettleSegmentCommand,
     SimulatePlacementQuery,
@@ -263,6 +264,12 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         ReconcileCapacityCommand,
         lambda cmd: run_coro_sync(service.handle_reconcile_capacity(cmd)),
+    )
+
+    command_reg.register(SetClusterIntakeCommand)
+    handler_reg.register(
+        SetClusterIntakeCommand,
+        lambda cmd: run_coro_sync(service.handle_set_cluster_intake(cmd)),
     )
 
     # Queries

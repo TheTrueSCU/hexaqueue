@@ -161,3 +161,17 @@ def test_health_and_health_ready_capacity_circuit_breaker() -> None:
     assert deg_data["capacity_state"] == "DEGRADED"
     assert deg_data["pool_circuit"]["state"] == "OPEN"
     assert deg_data["budget_strategy"] == "LINEAR_CREDIT_PACING"
+
+    # Explicit intake pause -> /health stays 200 while /health/ready returns 503 PAUSED
+    coord.set_intake_state(False, reason="Baseline-only fallback")
+    paused_health = client.get("/health")
+    paused_health_code = paused_health.status_code
+    assert paused_health_code == 200
+
+    paused_ready = client.get("/health/ready")
+    paused_ready_code = paused_ready.status_code
+    assert paused_ready_code == 503
+    paused_data = paused_ready.json()
+    assert paused_data["accepting_jobs"] is False
+    assert paused_data["capacity_state"] == "PAUSED"
+    assert paused_data["intake_pause_reason"] == "Baseline-only fallback"

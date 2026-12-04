@@ -235,7 +235,7 @@ __all__ = [
     "resolve_run_display_status",
     "RUN_STATUS_FILTER_OPTIONS",
     "STATUS_BADGE_COLORS",
-    "STATUS_SORT_RANK",
     "status_sort_rank",
+    "STATUS_SORT_RANK",
     "TERMINAL_DISPLAY_STATES",
 ]

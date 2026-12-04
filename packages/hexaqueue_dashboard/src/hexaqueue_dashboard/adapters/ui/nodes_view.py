@@ -30,6 +30,7 @@ from nicegui import ui
 from hexaqueue_core.domain.cqrs import (
     CreateBastionSessionCommand,
     ReconcileCapacityCommand,
+    SetClusterIntakeCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
@@ -750,6 +751,8 @@ def scaling_render_key(
     circuit = scaling.pool_circuit or {}
     dec = scaling.last_decision
     return (
+        scaling.accepting_jobs,
+        scaling.intake_pause_reason,
         scaling.pool_id,
         scaling.scaling_status,
         scaling.csp_lifecycle_state,
@@ -775,9 +778,16 @@ def _scaling_badge_classes(status_label: str) -> str:
     upper = status_label.upper()
     if upper in ("DEGRADED", "STALLED", "OPEN"):
         return "bg-red-900 text-red-100 border border-red-700"
-    if upper in ("SCALING_UP", "SCALING", "HALF_OPEN"):
+    if upper in (
+        "SCALING_UP",
+        "SCALING",
+        "HALF_OPEN",
+        "PAUSED",
+        "DRAINING",
+        "NOT ACCEPTING NEW JOBS",
+    ):
         return "bg-amber-900 text-amber-100 border border-amber-700"
-    if upper in ("READY", "ACTIVE", "CLOSED"):
+    if upper in ("READY", "ACTIVE", "CLOSED", "ACCEPTING JOBS"):
         return "bg-emerald-900 text-emerald-100 border border-emerald-700"
     return "bg-slate-800 text-slate-100 border border-slate-700"
 
@@ -813,6 +823,63 @@ def _render_reconcile_button(
     )
 
 
+def _render_intake_toggle_button(
+    pipeline: ExecutionPipeline | None,
+    identity: Identity | None,
+    scaling: ClusterScalingSnapshot,
+    on_reconciled: Any,
+) -> None:
+    """Render operator/admin role-gated cluster intake pause/resume button."""
+    if pipeline is None or identity is None:
+        return
+    if not any(r in identity.roles for r in ("admin", "operator")):
+        return
+
+    next_accepting = not scaling.accepting_jobs
+    label = "Resume Intake" if next_accepting else "Pause Intake"
+    icon = "play_arrow" if next_accepting else "pause"
+    color = "positive" if next_accepting else "warning"
+    aria = (
+        "Resume cluster job intake"
+        if next_accepting
+        else "Pause cluster job intake for maintenance or local fallback"
+    )
+
+    async def _toggle_intake() -> None:
+        await dispatch_command(
+            pipeline,
+            SetClusterIntakeCommand(
+                user_id=identity.user_id,
+                elevate=True,
+                accepting_jobs=next_accepting,
+                reason=None if next_accepting else "Paused by operator via Dashboard",
+            ),
+        )
+        if callable(on_reconciled):
+            on_reconciled()
+
+    ui.button(
+        label,
+        icon=icon,
+        on_click=_toggle_intake,
+    ).props(f'dense outline size="sm" color="{color}" aria-label="{aria}"')
+
+
+def _render_intake_badge(scaling: ClusterScalingSnapshot) -> None:
+    """Render WCAG 2.1 AA intake acceptance status badge."""
+    if scaling.accepting_jobs:
+        intake_label = "ACCEPTING JOBS"
+        badge_key = "ACCEPTING JOBS"
+    else:
+        intake_label = "NOT ACCEPTING NEW JOBS"
+        if scaling.intake_pause_reason:
+            intake_label = f"{intake_label} — {scaling.intake_pause_reason}"
+        badge_key = "NOT ACCEPTING NEW JOBS"
+    ui.label(intake_label).classes(
+        f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(badge_key)}"
+    )
+
+
 def render_burst_pool_status_bar(
     scaling: ClusterScalingSnapshot | None,
     *,
@@ -836,7 +903,7 @@ def render_burst_pool_status_bar(
         or scaling.pool_state is not None
         or scaling.scaling_status != "IDLE"
     )
-    if not has_pool:
+    if not has_pool and scaling.accepting_jobs:
         return
 
     pool_state = scaling.pool_state
@@ -878,8 +945,11 @@ def render_burst_pool_status_bar(
                 ui.label(circuit_label).classes(
                     f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(circuit_state)}"
                 )
+                _render_intake_badge(scaling)
 
-            _render_reconcile_button(pipeline, identity, on_reconciled)
+            with ui.row().classes("items-center gap-2"):
+                _render_intake_toggle_button(pipeline, identity, scaling, on_reconciled)
+                _render_reconcile_button(pipeline, identity, on_reconciled)
 
         ui.label(
             f"Desired: {desired} | Provisioned: {current} | Ready: {ready} | "

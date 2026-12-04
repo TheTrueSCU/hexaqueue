@@ -33,6 +33,7 @@ from hexaqueue_core.domain.cqrs import (
     PromoteCollateralCommand,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
+    SetClusterIntakeCommand,
     SettleBudgetCommand,
     UnpinCollateralCommand,
 )
@@ -467,6 +468,37 @@ class ClusterCqrsMixin(BaseCqrsService):
             if hasattr(coord, "get_scaling_snapshot"):
                 return await coord.get_scaling_snapshot()
         return ClusterScalingSnapshot(scaling_status="IDLE")
+
+    async def handle_set_cluster_intake(
+        self, cmd: SetClusterIntakeCommand
+    ) -> ClusterScalingSnapshot:
+        """Handle SetClusterIntakeCommand (requires operator or admin elevation).
+
+        Args:
+            cmd: Command payload with ``accepting_jobs`` and optional ``reason``.
+
+        Returns:
+            Updated ClusterScalingSnapshot reflecting the new intake state.
+
+        Raises:
+            PermissionDeniedError: If caller lacks operator/admin elevation.
+        """
+        if not cmd.elevate:
+            msg = "Permission denied: Toggling cluster intake requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
+        set_intake = getattr(self.controller, "set_intake_state", None)
+        if callable(set_intake):
+            return await set_intake(cmd.accepting_jobs, reason=cmd.reason)
+        coord = getattr(self.controller, "_lease_coordinator", None)
+        if coord is not None and hasattr(coord, "set_intake_state"):
+            coord.set_intake_state(cmd.accepting_jobs, reason=cmd.reason)
+            if hasattr(coord, "get_scaling_snapshot"):
+                return await coord.get_scaling_snapshot()
+        return ClusterScalingSnapshot(
+            accepting_jobs=cmd.accepting_jobs,
+            intake_pause_reason=None if cmd.accepting_jobs else cmd.reason,
+            scaling_status="IDLE",
+        )
 
 
 __all__ = [

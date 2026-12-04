@@ -44,6 +44,26 @@ def select_first_ready_host(raw: str) -> str:
     return ""
 
 
+def _parse_unready_details(raw_body: bytes) -> str:
+    """Format a concise diagnostic reason from a /health/ready JSON payload."""
+    try:
+        data = json.loads(raw_body.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    parts: list[str] = []
+    if data.get("accepting_jobs") is False:
+        parts.append("accepting_jobs=false")
+    reason = data.get("intake_pause_reason")
+    if reason:
+        parts.append(f"reason={reason}")
+    state = data.get("capacity_state")
+    if state:
+        parts.append(f"capacity_state={state}")
+    return ", ".join(parts)
+
+
 def check_capacity_ready(url: str = "http://127.0.0.1:8000/health/ready") -> bool:
     """Check whether the controller's ``/health/ready`` endpoint reports ready capacity.
 
@@ -52,7 +72,7 @@ def check_capacity_ready(url: str = "http://127.0.0.1:8000/health/ready") -> boo
 
     Returns:
         True if the controller is ready (or on legacy 404 without ``/health/ready``),
-        False if ``503 DEGRADED`` or unreachable.
+        False if ``503 DEGRADED/PAUSED``, ``accepting_jobs=false``, or unreachable.
     """
     if not url.startswith(("http://", "https://")):
         return False
@@ -61,9 +81,17 @@ def check_capacity_ready(url: str = "http://127.0.0.1:8000/health/ready") -> boo
     )
     try:
         with urllib.request.urlopen(req, timeout=3.0) as resp:  # noqa: S310
-            data = json.loads(resp.read().decode("utf-8"))
+            raw_body = resp.read()
+            data = json.loads(raw_body.decode("utf-8"))
             state = str(data.get("capacity_state", "READY")).upper()
-            if resp.status != 200 or state == "DEGRADED":
+            if (
+                resp.status != 200
+                or data.get("accepting_jobs") is False
+                or state in {"DEGRADED", "PAUSED", "DRAINING"}
+            ):
+                details = _parse_unready_details(raw_body)
+                if details:
+                    sys.stderr.write(f"{details}\n")
                 return False
             active_workers = int(data.get("active_workers", 0) or 0)
             circuit = data.get("pool_circuit")
@@ -74,7 +102,12 @@ def check_capacity_ready(url: str = "http://127.0.0.1:8000/health/ready") -> boo
             )
             return not (active_workers <= 1 and circuit_state == "OPEN")
     except urllib.error.HTTPError as err:
-        return err.code == 404
+        if err.code == 404:
+            return True
+        details = _parse_unready_details(err.read())
+        if details:
+            sys.stderr.write(f"{details}\n")
+        return False
     except Exception:  # noqa: BLE001
         return False
 

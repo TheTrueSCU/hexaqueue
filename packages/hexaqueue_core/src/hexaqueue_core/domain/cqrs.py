@@ -1338,6 +1338,30 @@ class ReconcileCapacityCommand(Command):
     user_id: str = Field(default="default", description="Requesting user identity")
 
 
+class SetClusterIntakeCommand(Command):
+    """Command to pause or resume cluster job intake for local-runner fallback.
+
+    Args:
+        accepting_jobs: Whether the cluster should accept new jobs.
+        reason: Optional operator reason when pausing job intake.
+        user_id: Identity of requesting actor.
+        elevate: Explicit operator/admin privilege elevation flag.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    accepting_jobs: bool = Field(
+        default=True, description="Whether cluster intake accepts new jobs"
+    )
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    reason: str | None = Field(
+        default=None, description="Optional reason when pausing job intake"
+    )
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
 __all__ = [
     "BudgetReportResponse",
     "CancelGroupCommand",
@@ -1387,6 +1411,7 @@ __all__ = [
     "RequestLogUploadUrlCommand",
     "ReserveBudgetCommand",
     "RewindRunCommand",
+    "SetClusterIntakeCommand",
     "SettleBudgetCommand",
     "SettleSegmentCommand",
     "SimulatePlacementQuery",
