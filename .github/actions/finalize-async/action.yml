@@ -35,6 +35,22 @@ inputs:
     description: "Query GitHub Actions API directly to verify all jobs in gh-run-id succeeded or were skipped"
     required: false
     default: "true"
+  pr-number:
+    description: "Optional PR number for updating the CI duration breakdown comment"
+    required: false
+    default: ${{ github.event.client_payload.pr_number }}
+  update-pr-duration:
+    description: "Run 'hexaqual gh ci-duration' to update step summary and PR duration comment"
+    required: false
+    default: "true"
+  duration-workflow:
+    description: "Workflow name/filename passed to 'hexaqual gh ci-duration'"
+    required: false
+    default: "CI"
+  duration-branch:
+    description: "Base branch passed to 'hexaqual gh ci-duration'"
+    required: false
+    default: "main"
 
 outputs:
   final-state:
@@ -98,3 +114,40 @@ runs:
         if [ "$final_state" != "success" ]; then
           exit 1
         fi
+
+    - name: Install uv for CI Duration Summary
+      if: always() && inputs.update-pr-duration == 'true'
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        enable-cache: true
+
+    - name: Set up Python for CI Duration Summary
+      if: always() && inputs.update-pr-duration == 'true'
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.13"
+
+    - name: Update CI Duration Breakdown & Trend Chart
+      if: always() && inputs.update-pr-duration == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GH_RUN_ID: ${{ inputs.gh-run-id }}
+        INPUT_PR: ${{ inputs.pr-number }}
+        DURATION_WORKFLOW: ${{ inputs.duration-workflow }}
+        DURATION_BRANCH: ${{ inputs.duration-branch }}
+      run: |
+        PR_NUMBER="${INPUT_PR:-}"
+        if [ -z "$PR_NUMBER" ] && [ -n "$GH_RUN_ID" ]; then
+          PR_NUMBER=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}" --jq '.pull_requests[0].number // empty' 2>/dev/null || true)
+        fi
+        PR_ARGS=()
+        if [ -n "$PR_NUMBER" ]; then
+          PR_ARGS=(--pr "$PR_NUMBER")
+        fi
+        RUN_ARGS=()
+        if [ -n "$GH_RUN_ID" ]; then
+          RUN_ARGS=(--run-id "$GH_RUN_ID")
+        fi
+        uvx --from "hexaqual>=0.14.0" hexaqual gh ci-duration --workflow "$DURATION_WORKFLOW" --branch "$DURATION_BRANCH" --summary "${RUN_ARGS[@]}" "${PR_ARGS[@]}" || true
