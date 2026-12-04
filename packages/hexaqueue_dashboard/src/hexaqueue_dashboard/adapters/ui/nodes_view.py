@@ -893,11 +893,13 @@ def _render_notifications_button(
     pipeline: ExecutionPipeline | None,
     identity: Identity | None,
 ) -> None:
-    """Render operator/admin role-gated Notifications settings drawer trigger."""
+    """Render RBAC-gated Notifications settings drawer trigger (read vs write)."""
     if pipeline is None or identity is None:
         return
-    if not any(r in identity.roles for r in ("admin", "operator")):
+    can_read = any(r in identity.roles for r in ("admin", "operator", "auditor"))
+    if not can_read:
         return
+    can_write = "admin" in identity.roles
 
     async def _open_notifications_dialog() -> None:
         current = await dispatch_query(
@@ -913,27 +915,48 @@ def _render_notifications_button(
             ui.label("Cluster Notification Settings (Apprise)").classes(
                 "text-base font-semibold text-slate-100"
             )
-            ops_crit_in = ui.input(
-                "ops_critical URLs (comma-separated)",
-                value=", ".join(current.ops_critical),
-            ).classes("w-full")
-            ops_info_in = ui.input(
-                "ops_info URLs (comma-separated)",
-                value=", ".join(current.ops_info),
-            ).classes("w-full")
-            budget_in = ui.input(
-                "budget URLs (comma-separated)",
-                value=", ".join(current.budget),
-            ).classes("w-full")
-            runs_in = ui.input(
-                "runs_default URLs (comma-separated)",
-                value=", ".join(current.runs_default),
-            ).classes("w-full")
-            cooldown_in = ui.number(
-                "Alert Cooldown (seconds)",
-                value=current.cooldown_seconds,
-                min=0.0,
-            ).classes("w-full")
+            ro_props = "readonly" if not can_write else ""
+            ops_crit_in = (
+                ui.input(
+                    "ops_critical URLs (comma-separated)",
+                    value=", ".join(current.ops_critical),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            ops_info_in = (
+                ui.input(
+                    "ops_info URLs (comma-separated)",
+                    value=", ".join(current.ops_info),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            budget_in = (
+                ui.input(
+                    "budget URLs (comma-separated)",
+                    value=", ".join(current.budget),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            runs_in = (
+                ui.input(
+                    "runs_default URLs (comma-separated)",
+                    value=", ".join(current.runs_default),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            cooldown_in = (
+                ui.number(
+                    "Alert Cooldown (seconds)",
+                    value=current.cooldown_seconds,
+                    min=0.0,
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
 
             async def _save() -> None:
                 await dispatch_command(
@@ -969,14 +992,17 @@ def _render_notifications_button(
                 )
 
             with ui.row().classes("w-full justify-end gap-2 mt-3"):
-                ui.button(
-                    "Send Test Alert", icon="notifications_active", on_click=_test_alert
-                ).props(
-                    'dense outline size="sm" color="secondary" aria-label="Send test notification"'
-                )
-                ui.button("Save", icon="save", on_click=_save).props(
-                    'dense size="sm" color="primary" aria-label="Save notification settings"'
-                )
+                if can_write:
+                    ui.button(
+                        "Send Test Alert",
+                        icon="notifications_active",
+                        on_click=_test_alert,
+                    ).props(
+                        'dense outline size="sm" color="secondary" aria-label="Send test notification"'
+                    )
+                    ui.button("Save", icon="save", on_click=_save).props(
+                        'dense size="sm" color="primary" aria-label="Save notification settings"'
+                    )
                 ui.button("Close", on_click=dialog.close).props('dense flat size="sm"')
         dialog.open()
 

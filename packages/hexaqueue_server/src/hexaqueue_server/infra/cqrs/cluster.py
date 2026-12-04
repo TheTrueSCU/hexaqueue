@@ -539,7 +539,9 @@ class ClusterCqrsMixin(BaseCqrsService):
         self, qry: GetNotificationSettingsQuery
     ) -> NotificationRoutingConfig:
         """Return active notification routing settings with secret tokens masked."""
-        _ = qry
+        if not qry.elevate:
+            msg = "Permission denied: Reading notification settings requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
         dispatcher = getattr(self.controller, "_dispatcher", None)
         if dispatcher is not None and hasattr(dispatcher, "routing"):
             return dispatcher.routing.masked()

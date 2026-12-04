@@ -435,6 +435,13 @@ def test_cluster_notification_settings_endpoints_and_test_ping(
         unauth_code = unauth.status_code
         assert unauth_code == 403
 
+        unauth_get = client.get(
+            "/v1/cluster/notifications/settings",
+            headers={"X-Hexaqueue-User": "viewer", "X-Hexaqueue-Elevate": "false"},
+        )
+        unauth_get_code = unauth_get.status_code
+        assert unauth_get_code == 403
+
         updated = client.put(
             "/v1/cluster/notifications/settings",
             json={
