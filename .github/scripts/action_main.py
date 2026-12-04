@@ -388,9 +388,11 @@ def main() -> int:
                 cluster_ready = "true"
                 cluster_host = selected_host
             else:
+                reason_detail = ready_res.stderr.strip()
+                suffix = f" ({reason_detail})" if reason_detail else ""
                 _log(
-                    f"Controller at {selected_host} reported DEGRADED capacity on "
-                    "/health/ready; falling back to local execution."
+                    f"Controller at {selected_host} is not ready on "
+                    f"/health/ready{suffix}; falling back to local execution."
                 )
                 subprocess.run(
                     ["hq", "cluster", "tunnel", "--stop"], env=cmd_env, check=False

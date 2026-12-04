@@ -95,6 +95,8 @@ def _register_health_routes(app: FastAPI, di: ContainerPort) -> None:
         if coord is not None and hasattr(coord, "get_capacity_readiness"):
             return coord.get_capacity_readiness()
         return {
+            "accepting_jobs": True,
+            "intake_pause_reason": None,
             "capacity_state": "READY",
             "ready": True,
             "active_workers": 0,
@@ -250,6 +252,33 @@ async def _hydrate_budget_settings(di: ContainerPort) -> None:
         )
 
 
+async def _hydrate_intake_settings(di: ContainerPort) -> None:
+    """Restore persisted cluster intake pause state onto the coordinator on startup."""
+    settings_port = (
+        di.resolve(ClusterSettingsPort) if ClusterSettingsPort in di else None
+    )
+    coord = di.resolve(SliceLeaseCoordinator) if SliceLeaseCoordinator in di else None
+    if settings_port is None or coord is None:
+        return
+    raw_accept = os.environ.get("HEXAQUEUE_ACCEPTING_JOBS", "true").strip().lower()
+    env_accept = raw_accept not in {"0", "false", "no", "off"}
+    raw_reason = os.environ.get("HEXAQUEUE_INTAKE_PAUSE_REASON", "").strip()
+    env_defaults = {
+        "accepting_jobs": env_accept,
+        "reason": None if env_accept else (raw_reason or None),
+    }
+    resolved_intake = await settings_port.resolve_namespace(
+        SettingNamespace.INTAKE, env_defaults
+    )
+    if resolved_intake.source == SettingSource.PERSISTED and resolved_intake.values:
+        accepting = bool(resolved_intake.values.get("accepting_jobs", True))
+        reason = resolved_intake.values.get("reason")
+        coord.set_intake_state(
+            accepting,
+            reason=str(reason) if reason is not None else None,
+        )
+
+
 def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
     """Attach startup hydration and graceful shutdown storage flush to app."""
     original_lifespan = app.router.lifespan_context
@@ -274,6 +303,7 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
             if callable(col_hydrate_fn):
                 await col_hydrate_fn()
             await _hydrate_budget_settings(di)
+            await _hydrate_intake_settings(di)
             coordinator = (
                 di.resolve(SliceLeaseCoordinator)
                 if SliceLeaseCoordinator in di

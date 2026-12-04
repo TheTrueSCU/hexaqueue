@@ -261,6 +261,7 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 │           over SSH.                                                          │
 │ pool      Inspect cloud compute worker pool scaling status and instance      │
 │           health.                                                            │
+│ intake    Pause, resume, or inspect cluster job intake state                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -300,6 +301,24 @@ Usage: hq cluster discover [OPTIONS]
 │                             markdown, rich, plain, auto).                    │
 │                             [default: table]                                 │
 │ --help              <bool>  Show this message and exit.                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster intake`
+
+```text
+Usage: hq cluster intake [OPTIONS] COMMAND [ARGS]...
+
+ Pause, resume, or inspect cluster job intake state
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ status  Display current cluster job intake readiness and pause reason.       │
+│ pause   Pause cluster job intake (GET /health/ready returns 503 for          │
+│         local-runner fallback).                                              │
+│ resume  Resume cluster job intake so remote runners accept new jobs.         │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

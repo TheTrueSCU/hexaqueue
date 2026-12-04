@@ -966,3 +966,30 @@ async def test_worker_ttl_metadata_and_cached_scaling_snapshot() -> None:
     assert snap3.pool_circuit["state"] == "OPEN"
     assert snap3.last_decision is not None
     assert snap3.last_decision.action == "SCALE_UP"
+
+
+@pytest.mark.asyncio
+async def test_lease_coordinator_intake_pause_toggle_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify HEXAQUEUE_ACCEPTING_JOBS and set_intake_state control capacity readiness."""
+    monkeypatch.setenv("HEXAQUEUE_ACCEPTING_JOBS", "false")
+    monkeypatch.setenv("HEXAQUEUE_INTAKE_PAUSE_REASON", "PAYG quota cutover")
+    coord = SliceLeaseCoordinator()
+
+    paused_ready = coord.get_capacity_readiness()
+    assert paused_ready["accepting_jobs"] is False
+    assert paused_ready["intake_pause_reason"] == "PAYG quota cutover"
+    assert paused_ready["ready"] is False
+    assert paused_ready["capacity_state"] == "PAUSED"
+
+    paused_snap = await coord.get_scaling_snapshot(refresh_ttl_seconds=60.0)
+    assert paused_snap.accepting_jobs is False
+    assert paused_snap.intake_pause_reason == "PAYG quota cutover"
+
+    coord.set_intake_state(True)
+    resumed_ready = coord.get_capacity_readiness()
+    assert resumed_ready["accepting_jobs"] is True
+    assert resumed_ready["intake_pause_reason"] is None
+    assert resumed_ready["ready"] is True
+    assert resumed_ready["capacity_state"] == "READY"

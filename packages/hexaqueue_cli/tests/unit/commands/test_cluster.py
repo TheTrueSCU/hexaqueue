@@ -999,6 +999,53 @@ def test_cluster_pool_cmd_local_failure() -> None:
         assert result.exit_code == 2
 
 
+def test_cluster_intake_status_pause_resume_commands() -> None:
+    """Verify 'hq cluster intake status|pause|resume' call server API and format output."""
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={
+            "accepting_jobs": False,
+            "intake_pause_reason": "Maintenance window",
+            "scaling_status": "IDLE",
+        },
+    ) as mock_req:
+        pause_res = runner.invoke(
+            app,
+            [
+                "cluster",
+                "intake",
+                "pause",
+                "--reason",
+                "Maintenance window",
+                "--token",
+                "tok",
+            ],
+        )
+        assert pause_res.exit_code == 0
+        assert "NOT ACCEPTING NEW JOBS" in pause_res.output
+        assert mock_req.call_args.kwargs["payload"] == {
+            "accepting_jobs": False,
+            "reason": "Maintenance window",
+        }
+
+        status_res = runner.invoke(
+            app, ["cluster", "intake", "status", "--format", "json"]
+        )
+        assert status_res.exit_code == 0
+        assert '"accepting_jobs": false' in status_res.output
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={"accepting_jobs": True, "intake_pause_reason": None},
+    ) as mock_resume:
+        resume_res = runner.invoke(
+            app, ["cluster", "intake", "resume", "--token", "tok"]
+        )
+        assert resume_res.exit_code == 0
+        assert "ACCEPTING JOBS" in resume_res.output
+        assert mock_resume.call_args.kwargs["payload"] == {"accepting_jobs": True}
+
+
 def test_cluster_pool_cmd_remote_failure() -> None:
     """Verify 'hq cluster pool' propagates exit code when remote SSH command fails."""
     with (
