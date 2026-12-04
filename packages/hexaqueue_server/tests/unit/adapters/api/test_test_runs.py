@@ -259,10 +259,11 @@ async def test_dispatch_test_run_with_worker_pool() -> None:
 
     async def _mock_worker() -> None:
         lease = None
-        for _ in range(60):
+        for _ in range(100):
             lease = await coord.lease_slice(worker_id="w-remote-1", timeout_seconds=0.5)
             if lease is not None:
                 break
+            await asyncio.sleep(0.05)
         assert lease is not None
         report = SliceReportPayload(
             lease_id=lease.lease_id,

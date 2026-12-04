@@ -32,9 +32,13 @@ inputs:
     required: false
     default: "false"
   mode:
-    description: "Execution mode: 'sync' (default, live log streaming) or 'async' (submit with GitHub correlation metadata and exit immediately)"
+    description: "Execution mode: 'auto' (resolve from ci:sync/ci:async PR labels or async-ci), 'sync' (live log streaming), or 'async' (submit with GitHub correlation metadata and exit immediately)"
     required: false
-    default: "sync"
+    default: "auto"
+  async-ci:
+    description: "Whether repository-level async CI is enabled (e.g. vars.HEXAQUEUE_ASYNC_CI == 'true') when mode is 'auto'"
+    required: false
+    default: "false"
 
 outputs:
   mode:
