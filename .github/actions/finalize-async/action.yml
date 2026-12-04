@@ -91,7 +91,7 @@ runs:
         fi
 
         final_state="success"
-        if [ "$failed_jobs" -gt 0 ] || [ "$HQ_STATUS" != "COMPLETED" ]; then
+        if [ "$failed_jobs" -gt 0 ] || { [ "$HQ_STATUS" != "COMPLETED" ] && [ "$HQ_STATUS" != "SUCCEEDED" ]; }; then
           final_state="failure"
         fi
 
