@@ -6,6 +6,7 @@ Notes/Architectural Intent:
 """
 
 import asyncio
+import inspect
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.responses import JSONResponse
 from hexastack_core.infra.container import create_container
 from hexastack_core.ports.container import ContainerPort
+from hexastack_core.ports.notification import NotificationPort
 from hexastack_core.utils.context import get_correlation_id
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_fastapi.domain.config import HealthConfig, HexastackFastApiConfig
@@ -24,8 +26,10 @@ from hexastack_fastapi.infra import create_fastapi_app
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.adapters.security.audit import InMemoryBoundaryAuditLoggerAdapter
 from hexaqueue_core.adapters.security.spiffe import PolicySpiffeAuthorizerAdapter
+from hexaqueue_core.domain.notification import NotificationRoutingConfig
 from hexaqueue_core.domain.security import SpiffeAuthorizationPolicy
 from hexaqueue_core.domain.settings import SettingNamespace, SettingSource
+from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_server.adapters.api.budget import create_budget_router
 from hexaqueue_server.adapters.api.cluster import create_cluster_router
@@ -95,6 +99,8 @@ def _register_health_routes(app: FastAPI, di: ContainerPort) -> None:
         if coord is not None and hasattr(coord, "get_capacity_readiness"):
             return coord.get_capacity_readiness()
         return {
+            "accepting_jobs": True,
+            "intake_pause_reason": None,
             "capacity_state": "READY",
             "ready": True,
             "active_workers": 0,
@@ -148,6 +154,29 @@ def _register_health_routes(app: FastAPI, di: ContainerPort) -> None:
         )
 
 
+def _build_fastapi_kwargs(
+    fastapi_cfg: HexastackFastApiConfig,
+    di: ContainerPort,
+    effective_pipeline: ExecutionPipeline,
+) -> dict[str, Any]:
+    """Assemble create_fastapi_app keyword arguments with optional 5xx NotificationPort."""
+    kwargs: dict[str, Any] = {
+        "config": fastapi_cfg,
+        "container": di,
+        "pipeline": effective_pipeline,
+    }
+    if "notification_port" in inspect.signature(create_fastapi_app).parameters:
+        notif_port = di.resolve(NotificationPort) if NotificationPort in di else None
+        dispatcher = (
+            di.resolve(NotificationDispatcher) if NotificationDispatcher in di else None
+        )
+        if notif_port is not None:
+            kwargs["notification_port"] = notif_port
+        if dispatcher is not None:
+            kwargs["alert_cooldown_seconds"] = dispatcher.routing.cooldown_seconds
+    return kwargs
+
+
 def create_server_app(
     pipeline: ExecutionPipeline | None = None,
     config: ServerConfig | None = None,
@@ -194,7 +223,7 @@ def create_server_app(
 
     fastapi_cfg = HexastackFastApiConfig(health=HealthConfig(enable=False))
     app = create_fastapi_app(
-        config=fastapi_cfg, container=di, pipeline=effective_pipeline
+        **_build_fastapi_kwargs(fastapi_cfg, di, effective_pipeline)
     )
     _register_health_routes(app, di)
 
@@ -250,6 +279,53 @@ async def _hydrate_budget_settings(di: ContainerPort) -> None:
         )
 
 
+async def _hydrate_intake_settings(di: ContainerPort) -> None:
+    """Restore persisted cluster intake pause state onto the coordinator on startup."""
+    settings_port = (
+        di.resolve(ClusterSettingsPort) if ClusterSettingsPort in di else None
+    )
+    coord = di.resolve(SliceLeaseCoordinator) if SliceLeaseCoordinator in di else None
+    if settings_port is None or coord is None:
+        return
+    raw_accept = os.environ.get("HEXAQUEUE_ACCEPTING_JOBS", "true").strip().lower()
+    env_accept = raw_accept not in {"0", "false", "no", "off"}
+    raw_reason = os.environ.get("HEXAQUEUE_INTAKE_PAUSE_REASON", "").strip()
+    env_defaults = {
+        "accepting_jobs": env_accept,
+        "reason": None if env_accept else (raw_reason or None),
+    }
+    resolved_intake = await settings_port.resolve_namespace(
+        SettingNamespace.INTAKE, env_defaults
+    )
+    if resolved_intake.source == SettingSource.PERSISTED and resolved_intake.values:
+        accepting = bool(resolved_intake.values.get("accepting_jobs", True))
+        reason = resolved_intake.values.get("reason")
+        coord.set_intake_state(
+            accepting,
+            reason=str(reason) if reason is not None else None,
+        )
+
+
+async def _hydrate_notification_settings(di: ContainerPort) -> None:
+    """Restore persisted notification routing settings onto NotificationDispatcher on startup."""
+    settings_port = (
+        di.resolve(ClusterSettingsPort) if ClusterSettingsPort in di else None
+    )
+    dispatcher = (
+        di.resolve(NotificationDispatcher) if NotificationDispatcher in di else None
+    )
+    if settings_port is None or dispatcher is None:
+        return
+    env_defaults = NotificationRoutingConfig.from_env().model_dump(mode="json")
+    resolved = await settings_port.resolve_namespace(
+        SettingNamespace.NOTIFICATIONS, env_defaults
+    )
+    if resolved.source == SettingSource.PERSISTED and resolved.values:
+        dispatcher.update_routing(
+            NotificationRoutingConfig.model_validate(resolved.values)
+        )
+
+
 def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
     """Attach startup hydration and graceful shutdown storage flush to app."""
     original_lifespan = app.router.lifespan_context
@@ -274,6 +350,8 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
             if callable(col_hydrate_fn):
                 await col_hydrate_fn()
             await _hydrate_budget_settings(di)
+            await _hydrate_intake_settings(di)
+            await _hydrate_notification_settings(di)
             coordinator = (
                 di.resolve(SliceLeaseCoordinator)
                 if SliceLeaseCoordinator in di

@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from hexastack_core.ports.logging import LoggingPort
+from hexastack_core.ports.notification import NotificationPriority
 
 from hexaqueue_core.domain.coordination import (
     CrossLoopAsyncCondition,
@@ -35,6 +36,7 @@ from hexaqueue_core.domain.lease import (
     WorkerRegistration,
 )
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
+from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.pool import (
     AutoscalerDecision,
     ClusterScalingSnapshot,
@@ -110,6 +112,9 @@ class SliceLeaseCoordinator:
         logger: LoggingPort | None = None,
         log_store: dict[str, list[LogChunk]] | None = None,
         pool_ids: Sequence[str] | None = None,
+        accepting_jobs: bool | None = None,
+        intake_pause_reason: str | None = None,
+        alert_callback: Any | None = None,
     ) -> None:
         self._storage_port = storage_port
         self._collateral_service = collateral_service
@@ -140,6 +145,23 @@ class SliceLeaseCoordinator:
         self._last_autoscaler_decision_at: datetime | None = None
         self._scaling_snapshot_refreshed_at: float = 0.0
 
+        # Cluster intake pause state (#251)
+        if accepting_jobs is None:
+            raw_accept = (
+                os.environ.get("HEXAQUEUE_ACCEPTING_JOBS", "true").strip().lower()
+            )
+            self._accepting_jobs: bool = raw_accept not in {"0", "false", "no", "off"}
+        else:
+            self._accepting_jobs = bool(accepting_jobs)
+        if intake_pause_reason is None:
+            raw_reason = os.environ.get("HEXAQUEUE_INTAKE_PAUSE_REASON", "").strip()
+            self._intake_pause_reason: str | None = raw_reason or None
+        else:
+            self._intake_pause_reason = intake_pause_reason.strip() or None
+        if self._accepting_jobs:
+            self._intake_pause_reason = None
+        self._alert_callback = alert_callback
+
         # Queue tracking
         self._pending_tasks: deque[SliceTaskDescriptor] = deque()
         self._active_leases: dict[str, SliceLease] = {}
@@ -150,6 +172,33 @@ class SliceLeaseCoordinator:
         self._session_reports: dict[str, list[SliceOutcomeResponse]] = {}
         self._session_events: dict[str, asyncio.Event] = {}
         self._session_leased_events: dict[str, asyncio.Event] = {}
+
+    def set_alert_callback(self, callback: Any | None) -> None:
+        """Attach an operational alert callback (e.g. NotificationDispatcher.dispatch_ops_alert)."""
+        self._alert_callback = callback
+
+    def _emit_alert(
+        self,
+        category: NotificationAlertCategory,
+        dedup_key: str,
+        title: str,
+        body: str,
+        *,
+        priority: NotificationPriority = NotificationPriority.HIGH,
+        tags: list[str] | None = None,
+    ) -> None:
+        """Invoke alert callback safely without propagating notification errors."""
+        if self._alert_callback is None:
+            return
+        with contextlib.suppress(Exception):
+            self._alert_callback(
+                category,
+                dedup_key,
+                title,
+                body,
+                priority=priority,
+                tags=tags,
+            )
 
     def set_controller(self, controller: Any) -> None:
         """Attach scheduler controller to coordinator for job lifecycle synchronizations.
@@ -163,6 +212,30 @@ class SliceLeaseCoordinator:
     def controller(self) -> Any:
         """Return the bound scheduler controller instance."""
         return self._controller
+
+    @property
+    def accepting_jobs(self) -> bool:
+        """Return whether the cluster is currently accepting new jobs."""
+        return self._accepting_jobs
+
+    @property
+    def intake_pause_reason(self) -> str | None:
+        """Return optional operator reason when job intake is paused."""
+        return self._intake_pause_reason
+
+    def set_intake_state(self, accepting_jobs: bool, reason: str | None = None) -> None:
+        """Pause or resume cluster job intake for maintenance or local-runner fallback.
+
+        Args:
+            accepting_jobs: Whether new jobs should be accepted by readiness probes.
+            reason: Optional operator explanation when pausing intake.
+        """
+        self._accepting_jobs = bool(accepting_jobs)
+        if self._accepting_jobs:
+            self._intake_pause_reason = None
+        else:
+            cleaned = reason.strip() if isinstance(reason, str) else ""
+            self._intake_pause_reason = cleaned or None
 
     @property
     def pending_count(self) -> int:
@@ -328,7 +401,10 @@ class SliceLeaseCoordinator:
         )
         budget_strategy = pacing.strategy.value if pacing is not None else None
 
-        if active_workers > 0:
+        if not self._accepting_jobs:
+            capacity_state = "PAUSED"
+            is_ready = False
+        elif active_workers > 0:
             capacity_state = "READY"
             is_ready = True
         elif circuit_info.get("state") == "OPEN":
@@ -342,6 +418,8 @@ class SliceLeaseCoordinator:
             is_ready = pending == 0
 
         return {
+            "accepting_jobs": self._accepting_jobs,
+            "intake_pause_reason": self._intake_pause_reason,
             "capacity_state": capacity_state,
             "ready": is_ready,
             "active_workers": active_workers,
@@ -707,6 +785,8 @@ class SliceLeaseCoordinator:
         )
 
         return ClusterScalingSnapshot(
+            accepting_jobs=bool(readiness.get("accepting_jobs", True)),
+            intake_pause_reason=readiness.get("intake_pause_reason"),
             pool_id=primary_id,
             pool_ids=pool_ids,
             pool_state=cached_state,
@@ -1322,6 +1402,16 @@ class SliceLeaseCoordinator:
                         job_id=job_id,
                         reason="Lease expired; reclaimed for re-execution",
                     )
+
+        if reclaimed:
+            self._emit_alert(
+                NotificationAlertCategory.OPS_CRITICAL,
+                "leases-reclaimed",
+                f"[Hexaqueue] {len(reclaimed)} Expired Lease(s) Reclaimed",
+                f"Reclaimed expired leases: {', '.join(reclaimed)}",
+                priority=NotificationPriority.HIGH,
+                tags=["leases", "workers", "hexaqueue"],
+            )
 
         return reclaimed
 

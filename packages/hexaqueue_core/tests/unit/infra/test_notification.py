@@ -234,3 +234,89 @@ async def test_dispatcher_async_offloading() -> None:
         job, NotificationTrigger.STARTED
     )
     assert res_none == []
+
+
+def test_notification_routing_config_env_masking_and_ops_dedup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify NotificationRoutingConfig.from_env, secret masking, and ops cooldown dedup."""
+    from hexaqueue_core.domain.notification import (
+        NotificationAlertCategory,
+        NotificationRoutingConfig,
+    )
+
+    monkeypatch.setenv("HEXAQUEUE_NOTIFY_OPS_URLS", "ntfy://secret_tok@ntfy.sh/ops")
+    monkeypatch.setenv(
+        "HEXAQUEUE_NOTIFY_BUDGET_URLS",
+        "https://hooks.slack.com/services/T00/B00/SECRET",
+    )
+    monkeypatch.setenv("HEXAQUEUE_DEFAULT_RUN_NOTIFY_URLS", "discord://id/secret_token")
+    monkeypatch.setenv("HEXAQUEUE_NOTIFY_COOLDOWN_SECONDS", "120")
+
+    cfg = NotificationRoutingConfig.from_env()
+    assert cfg.ops_critical == ["ntfy://secret_tok@ntfy.sh/ops"]
+    assert cfg.budget == ["https://hooks.slack.com/services/T00/B00/SECRET"]
+    assert cfg.runs_default == ["discord://id/secret_token"]
+    assert cfg.cooldown_seconds == 120.0
+
+    masked = cfg.masked()
+    assert "secret_tok" not in masked.ops_critical[0]
+    assert "SECRET" not in masked.budget[0]
+    assert "secret_token" not in masked.runs_default[0]
+
+    mock_port = MagicMock(spec=NotificationPort)
+    mock_port.notify.return_value = True
+    now = [10.0]
+    dispatcher = NotificationDispatcher(
+        notification_port=mock_port,
+        routing=cfg,
+        clock=lambda: now[0],
+    )
+    # First alert delivers
+    assert (
+        dispatcher.dispatch_ops_alert(
+            NotificationAlertCategory.OPS_CRITICAL,
+            "circuit:pool-a1",
+            "Circuit OPEN",
+            "Host capacity exhausted",
+        )
+        is True
+    )
+    assert mock_port.notify.call_count == 1
+    # Duplicate within cooldown is suppressed
+    now[0] = 50.0
+    assert (
+        dispatcher.dispatch_ops_alert(
+            NotificationAlertCategory.OPS_CRITICAL,
+            "circuit:pool-a1",
+            "Circuit OPEN",
+            "Host capacity exhausted",
+        )
+        is False
+    )
+    assert mock_port.notify.call_count == 1
+    # Different category or expired cooldown delivers
+    now[0] = 150.0
+    assert (
+        dispatcher.dispatch_ops_alert(
+            NotificationAlertCategory.BUDGET,
+            "budget:pool-a1",
+            "Budget Throttle",
+            "Cap reached",
+        )
+        is True
+    )
+    assert mock_port.notify.call_count == 2
+
+    # Adapter exception resilience
+    mock_port.notify.side_effect = RuntimeError("Apprise transport error")
+    now[0] = 300.0
+    assert (
+        dispatcher.dispatch_ops_alert(
+            NotificationAlertCategory.OPS_CRITICAL,
+            "circuit:pool-a1",
+            "Circuit OPEN",
+            "Still down",
+        )
+        is False
+    )

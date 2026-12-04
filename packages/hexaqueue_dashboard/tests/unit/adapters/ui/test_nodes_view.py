@@ -487,3 +487,37 @@ def test_scaling_render_key_ignores_volatile_timestamps() -> None:
     any_nodes, _, body_nodes = _selective_refresh_needed("nodes", fp1, fp2, force=False)
     assert any_nodes is True
     assert body_nodes is True
+
+
+def test_render_burst_pool_status_bar_intake_paused_badge_and_toggle(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+) -> None:
+    """Verify NOT ACCEPTING NEW JOBS badge and Resume Intake button render when paused."""
+    from typing import cast
+
+    from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+
+    labels: list[str] = []
+    buttons: list[str] = []
+    fake_ui = SimpleNamespace(
+        card=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        label=lambda text="", *_a, **_k: labels.append(str(text)) or fake_el(),
+        button=lambda text="", *_a, **_k: buttons.append(str(text)) or fake_el(),
+    )
+    monkeypatch.setattr(nodes_mod, "ui", fake_ui)
+    scaling = ClusterScalingSnapshot(
+        accepting_jobs=False,
+        intake_pause_reason="Pre-PAYG local fallback",
+        scaling_status="IDLE",
+    )
+    nodes_mod.render_burst_pool_status_bar(
+        scaling,
+        pipeline=cast("Any", SimpleNamespace()),
+        identity=Identity(user_id="op", roles=frozenset({"operator"})),
+    )
+    assert any(
+        "NOT ACCEPTING NEW JOBS — Pre-PAYG local fallback" in lbl for lbl in labels
+    )
+    assert "Resume Intake" in buttons

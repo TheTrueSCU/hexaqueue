@@ -352,7 +352,8 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
         run_id = submission.run_spec.id
 
         async with self._lock:
-            if run_id in self._runs:
+            existing_sub = self._runs.get(run_id)
+            if existing_sub is not None and not run_id.startswith("github-action-"):
                 msg = f"Run with ID '{run_id}' is already registered"
                 raise HexaqueueError(msg)
 
@@ -361,30 +362,56 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                     msg = f"Job ID '{job.id}' is already registered in another run"
                     raise HexaqueueError(msg)
 
-            # Build and validate DAG
-            dag = JobDagEngine()
-            for child_id, parents in submission.dependencies.items():
-                for parent_id in parents:
-                    dag.add_dependency(
-                        child_job_id=child_id,
-                        parent_job_id=parent_id,
-                        condition=TriggerCondition.AFTER_OK,
+            if existing_sub is not None:
+                merged_deps = {k: list(v) for k, v in existing_sub.dependencies.items()}
+                for child_id, parents in submission.dependencies.items():
+                    merged_deps[child_id] = list(
+                        dict.fromkeys([*merged_deps.get(child_id, []), *parents])
                     )
+                merged_sub = existing_sub.model_copy(
+                    update={
+                        "jobs": [*existing_sub.jobs, *submission.jobs],
+                        "dependencies": merged_deps,
+                    }
+                )
+                dag = self._dag_engines[run_id]
+                for child_id, parents in submission.dependencies.items():
+                    for parent_id in parents:
+                        dag.add_dependency(
+                            child_job_id=child_id,
+                            parent_job_id=parent_id,
+                            condition=TriggerCondition.AFTER_OK,
+                        )
+                dag.validate_and_topological_sort({j.id for j in merged_sub.jobs})
+                self._runs[run_id] = merged_sub
+                await self._enqueue_initial_jobs(submission, dag)
+                await self._persist_run_unlocked(run_id)
+            else:
+                # Build and validate DAG
+                dag = JobDagEngine()
+                for child_id, parents in submission.dependencies.items():
+                    for parent_id in parents:
+                        dag.add_dependency(
+                            child_job_id=child_id,
+                            parent_job_id=parent_id,
+                            condition=TriggerCondition.AFTER_OK,
+                        )
 
-            all_job_ids = {j.id for j in submission.jobs}
-            # Throws DependencyCycleError if cyclic
-            dag.validate_and_topological_sort(all_job_ids)
+                all_job_ids = {j.id for j in submission.jobs}
+                # Throws DependencyCycleError if cyclic
+                dag.validate_and_topological_sort(all_job_ids)
 
-            self._runs[run_id] = submission
-            self._dag_engines[run_id] = dag
+                self._runs[run_id] = submission
+                self._dag_engines[run_id] = dag
 
-            # Register jobs and enqueue root jobs (no prerequisites)
-            await self._enqueue_initial_jobs(submission, dag)
-            await self._persist_run_unlocked(run_id)
+                # Register jobs and enqueue root jobs (no prerequisites)
+                await self._enqueue_initial_jobs(submission, dag)
+                await self._persist_run_unlocked(run_id)
 
-        await self._dispatcher.async_dispatch_run_event(
-            submission.run_spec, NotificationTrigger.SUBMITTED
-        )
+        if existing_sub is None:
+            await self._dispatcher.async_dispatch_run_event(
+                submission.run_spec, NotificationTrigger.SUBMITTED
+            )
 
         return await self.get_run_status(run_id)
 

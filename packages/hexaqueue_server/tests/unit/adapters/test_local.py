@@ -1769,3 +1769,45 @@ async def test_mark_job_running_computes_deadline_at_from_timeout_seconds() -> N
     assert after.deadline_at is not None
     delta = (after.deadline_at - after.updated_at).total_seconds()
     assert 119.0 <= delta <= 121.0
+
+
+@pytest.mark.asyncio
+async def test_submit_run_appends_jobs_to_shared_github_action_run() -> None:
+    """Verify multiple matrix submissions sharing github-action-<run_id> merge into one run."""
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    run_id = "github-action-123456"
+
+    report1 = await controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id=run_id, name=f"CI Run [{run_id}]"),
+            jobs=[
+                JobSpec(
+                    id="job-pkg-a-0",
+                    run_id=run_id,
+                    name="mutation-pkg_a-batch-0",
+                    command="echo a",
+                    group_path=("packages", "pkg_a"),
+                )
+            ],
+        )
+    )
+    assert report1.total_jobs == 1
+
+    report2 = await controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id=run_id, name=f"CI Run [{run_id}]"),
+            jobs=[
+                JobSpec(
+                    id="job-pkg-b-0",
+                    run_id=run_id,
+                    name="mutation-pkg_b-batch-0",
+                    command="echo b",
+                    group_path=("packages", "pkg_b"),
+                )
+            ],
+        )
+    )
+    assert report2.total_jobs == 2
+    run_jobs = [j for j in await controller.list_jobs() if j.run_id == run_id]
+    assert sorted(j.id for j in run_jobs) == ["job-pkg-a-0", "job-pkg-b-0"]

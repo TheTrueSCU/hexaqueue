@@ -20,6 +20,7 @@ from hexaqueue_core.domain.collateral import CollateralKind, CollateralTier
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.node import ComputeNodeProfile
+from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.retention import LogRetentionPolicy
 from hexaqueue_core.domain.retry import DeadLetterRecord
 from hexaqueue_core.domain.run import RunSpec
@@ -1338,6 +1339,77 @@ class ReconcileCapacityCommand(Command):
     user_id: str = Field(default="default", description="Requesting user identity")
 
 
+class SetClusterIntakeCommand(Command):
+    """Command to pause or resume cluster job intake for local-runner fallback.
+
+    Args:
+        accepting_jobs: Whether the cluster should accept new jobs.
+        reason: Optional operator reason when pausing job intake.
+        user_id: Identity of requesting actor.
+        elevate: Explicit operator/admin privilege elevation flag.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    accepting_jobs: bool = Field(
+        default=True, description="Whether cluster intake accepts new jobs"
+    )
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    reason: str | None = Field(
+        default=None, description="Optional reason when pausing job intake"
+    )
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
+class GetNotificationSettingsQuery(Query):
+    """Query to retrieve effective category-routed notification settings (secrets masked)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    elevate: bool = Field(default=False, description="Administrative elevation flag")
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
+class UpdateNotificationSettingsCommand(Command):
+    """Command to update and persist category-routed Apprise notification settings."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    budget: list[str] = Field(default_factory=list, description="Budget alert URLs")
+    cooldown_seconds: float = Field(
+        default=300.0, ge=0.0, description="Deduplication cooldown in seconds"
+    )
+    elevate: bool = Field(default=False, description="Administrative elevation flag")
+    ops_critical: list[str] = Field(
+        default_factory=list, description="Critical ops alert URLs"
+    )
+    ops_info: list[str] = Field(
+        default_factory=list, description="Informational ops alert URLs"
+    )
+    runs_default: list[str] = Field(
+        default_factory=list, description="Default run/job fallback URLs"
+    )
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
+class SendTestNotificationCommand(Command):
+    """Command to dispatch a synthetic test notification to a configured category."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    category: NotificationAlertCategory = Field(
+        default=NotificationAlertCategory.OPS_CRITICAL,
+        description="Target routing category to test",
+    )
+    elevate: bool = Field(default=False, description="Administrative elevation flag")
+    message: str | None = Field(
+        default=None, description="Optional custom test message body"
+    )
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
 __all__ = [
     "BudgetReportResponse",
     "CancelGroupCommand",
@@ -1364,6 +1436,7 @@ __all__ = [
     "GetJobQuery",
     "GetLogsQuery",
     "GetNodesQuery",
+    "GetNotificationSettingsQuery",
     "GetQueueStatsQuery",
     "GetRunStatusQuery",
     "GetTenantBalanceQuery",
@@ -1387,6 +1460,8 @@ __all__ = [
     "RequestLogUploadUrlCommand",
     "ReserveBudgetCommand",
     "RewindRunCommand",
+    "SendTestNotificationCommand",
+    "SetClusterIntakeCommand",
     "SettleBudgetCommand",
     "SettleSegmentCommand",
     "SimulatePlacementQuery",
@@ -1394,4 +1469,5 @@ __all__ = [
     "SubmitRunCommand",
     "SubmitSuiteCommand",
     "UnpinCollateralCommand",
+    "UpdateNotificationSettingsCommand",
 ]

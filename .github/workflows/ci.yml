@@ -246,10 +246,14 @@ jobs:
 
       - name: Run Tests via Hexaqueue Cloud (Push to Main / Manual Dispatch)
         if: needs.cluster-probe.outputs.cluster_ready == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}', github.run_id) || '' }}
         run: uv run hexaqual test run -U --cov=packages --cov-fail-under=0 --profile ci --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
 
       - name: Run Affected Tests via Hexaqueue Cloud (Pull Request)
         if: needs.cluster-probe.outputs.cluster_ready == 'true' && github.event_name == 'pull_request'
+        env:
+          HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}', github.run_id) || '' }}
         run: uv run hexaqual test run -A -U --cov=packages --cov-fail-under=0 --profile ci --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
 
       - name: Run Tests Locally via xdist (Push to Main / Manual Dispatch - Local Fallback)
@@ -361,6 +365,8 @@ jobs:
           mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
       - name: Run Affected Property-Based Fuzzing
+        env:
+          HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}', github.run_id) || '' }}
         run: |
           CLUSTER_FLAGS=()
           if [ "${{ needs.cluster-probe.outputs.cluster_ready }}" = "true" ]; then
@@ -439,6 +445,7 @@ jobs:
         if: needs.cluster-probe.outputs.cluster_ready == 'true'
         env:
           HEXAQUEUE_TIMEOUT: "3300"
+          HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}', github.run_id) || '' }}
         run: uv run hexaqual mutate run -p "${{ matrix.package }}" --targets "${{ matrix.targets }}" -e gremlins -w auto --batch-size 10 -n auto --cluster hexaqueue
 
       - name: Run Package Mutation Testing Locally (Fallback)

@@ -24,14 +24,19 @@ from diagrams.oci.database import Autonomous
 from diagrams.oci.storage import ObjectStorage
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_command
+from hexastack_ui.adapters.nicegui import dispatch_command, dispatch_query
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import (
     CreateBastionSessionCommand,
+    GetNotificationSettingsQuery,
     ReconcileCapacityCommand,
+    SendTestNotificationCommand,
+    SetClusterIntakeCommand,
+    UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
@@ -750,6 +755,8 @@ def scaling_render_key(
     circuit = scaling.pool_circuit or {}
     dec = scaling.last_decision
     return (
+        scaling.accepting_jobs,
+        scaling.intake_pause_reason,
         scaling.pool_id,
         scaling.scaling_status,
         scaling.csp_lifecycle_state,
@@ -775,9 +782,16 @@ def _scaling_badge_classes(status_label: str) -> str:
     upper = status_label.upper()
     if upper in ("DEGRADED", "STALLED", "OPEN"):
         return "bg-red-900 text-red-100 border border-red-700"
-    if upper in ("SCALING_UP", "SCALING", "HALF_OPEN"):
+    if upper in (
+        "SCALING_UP",
+        "SCALING",
+        "HALF_OPEN",
+        "PAUSED",
+        "DRAINING",
+        "NOT ACCEPTING NEW JOBS",
+    ):
         return "bg-amber-900 text-amber-100 border border-amber-700"
-    if upper in ("READY", "ACTIVE", "CLOSED"):
+    if upper in ("READY", "ACTIVE", "CLOSED", "ACCEPTING JOBS"):
         return "bg-emerald-900 text-emerald-100 border border-emerald-700"
     return "bg-slate-800 text-slate-100 border border-slate-700"
 
@@ -813,6 +827,194 @@ def _render_reconcile_button(
     )
 
 
+def _render_intake_toggle_button(
+    pipeline: ExecutionPipeline | None,
+    identity: Identity | None,
+    scaling: ClusterScalingSnapshot,
+    on_reconciled: Any,
+) -> None:
+    """Render operator/admin role-gated cluster intake pause/resume button."""
+    if pipeline is None or identity is None:
+        return
+    if not any(r in identity.roles for r in ("admin", "operator")):
+        return
+
+    next_accepting = not scaling.accepting_jobs
+    label = "Resume Intake" if next_accepting else "Pause Intake"
+    icon = "play_arrow" if next_accepting else "pause"
+    color = "positive" if next_accepting else "warning"
+    aria = (
+        "Resume cluster job intake"
+        if next_accepting
+        else "Pause cluster job intake for maintenance or local fallback"
+    )
+
+    async def _toggle_intake() -> None:
+        await dispatch_command(
+            pipeline,
+            SetClusterIntakeCommand(
+                user_id=identity.user_id,
+                elevate=True,
+                accepting_jobs=next_accepting,
+                reason=None if next_accepting else "Paused by operator via Dashboard",
+            ),
+        )
+        if callable(on_reconciled):
+            on_reconciled()
+
+    ui.button(
+        label,
+        icon=icon,
+        on_click=_toggle_intake,
+    ).props(f'dense outline size="sm" color="{color}" aria-label="{aria}"')
+
+
+def _render_intake_badge(scaling: ClusterScalingSnapshot) -> None:
+    """Render WCAG 2.1 AA intake acceptance status badge."""
+    if scaling.accepting_jobs:
+        intake_label = "ACCEPTING JOBS"
+        badge_key = "ACCEPTING JOBS"
+    else:
+        intake_label = "NOT ACCEPTING NEW JOBS"
+        if scaling.intake_pause_reason:
+            intake_label = f"{intake_label} — {scaling.intake_pause_reason}"
+        badge_key = "NOT ACCEPTING NEW JOBS"
+    ui.label(intake_label).classes(
+        f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(badge_key)}"
+    )
+
+
+def _split_csv_urls(raw: str) -> list[str]:
+    """Split comma-separated Apprise URLs into a stripped list."""
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _render_notifications_button(
+    pipeline: ExecutionPipeline | None,
+    identity: Identity | None,
+) -> None:
+    """Render RBAC-gated Notifications settings drawer trigger (read vs write)."""
+    if pipeline is None or identity is None:
+        return
+    can_read = any(r in identity.roles for r in ("admin", "operator", "auditor"))
+    if not can_read:
+        return
+    can_write = "admin" in identity.roles
+
+    async def _open_notifications_dialog() -> None:
+        current = await dispatch_query(
+            pipeline,
+            GetNotificationSettingsQuery(user_id=identity.user_id, elevate=True),
+        )
+        with (
+            ui.dialog() as dialog,
+            ui.card().classes(
+                "w-[520px] max-w-full p-5 bg-slate-900 border border-slate-700"
+            ),
+        ):
+            ui.label("Cluster Notification Settings (Apprise)").classes(
+                "text-base font-semibold text-slate-100"
+            )
+            ro_props = "readonly" if not can_write else ""
+            ops_crit_in = (
+                ui.input(
+                    "ops_critical URLs (comma-separated)",
+                    value=", ".join(current.ops_critical),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            ops_info_in = (
+                ui.input(
+                    "ops_info URLs (comma-separated)",
+                    value=", ".join(current.ops_info),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            budget_in = (
+                ui.input(
+                    "budget URLs (comma-separated)",
+                    value=", ".join(current.budget),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            runs_in = (
+                ui.input(
+                    "runs_default URLs (comma-separated)",
+                    value=", ".join(current.runs_default),
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+            cooldown_in = (
+                ui.number(
+                    "Alert Cooldown (seconds)",
+                    value=current.cooldown_seconds,
+                    min=0.0,
+                )
+                .classes("w-full")
+                .props(ro_props)
+            )
+
+            async def _save() -> None:
+                await dispatch_command(
+                    pipeline,
+                    UpdateNotificationSettingsCommand(
+                        user_id=identity.user_id,
+                        elevate=True,
+                        ops_critical=_split_csv_urls(str(ops_crit_in.value or "")),
+                        ops_info=_split_csv_urls(str(ops_info_in.value or "")),
+                        budget=_split_csv_urls(str(budget_in.value or "")),
+                        runs_default=_split_csv_urls(str(runs_in.value or "")),
+                        cooldown_seconds=float(cooldown_in.value or 0.0),
+                    ),
+                )
+                ui.notify("Notification settings updated", type="positive")
+                dialog.close()
+
+            async def _test_alert() -> None:
+                res = await dispatch_command(
+                    pipeline,
+                    SendTestNotificationCommand(
+                        user_id=identity.user_id,
+                        elevate=True,
+                        category=NotificationAlertCategory.OPS_CRITICAL,
+                    ),
+                )
+                ok = bool(isinstance(res, dict) and res.get("delivered"))
+                ui.notify(
+                    "Test alert delivered"
+                    if ok
+                    else "No targets configured or delivery failed",
+                    type="positive" if ok else "warning",
+                )
+
+            with ui.row().classes("w-full justify-end gap-2 mt-3"):
+                if can_write:
+                    ui.button(
+                        "Send Test Alert",
+                        icon="notifications_active",
+                        on_click=_test_alert,
+                    ).props(
+                        'dense outline size="sm" color="secondary" aria-label="Send test notification"'
+                    )
+                    ui.button("Save", icon="save", on_click=_save).props(
+                        'dense size="sm" color="primary" aria-label="Save notification settings"'
+                    )
+                ui.button("Close", on_click=dialog.close).props('dense flat size="sm"')
+        dialog.open()
+
+    ui.button(
+        "Notifications",
+        icon="notifications",
+        on_click=_open_notifications_dialog,
+    ).props(
+        'dense outline size="sm" color="secondary" aria-label="Configure cluster notifications"'
+    )
+
+
 def render_burst_pool_status_bar(
     scaling: ClusterScalingSnapshot | None,
     *,
@@ -836,7 +1038,7 @@ def render_burst_pool_status_bar(
         or scaling.pool_state is not None
         or scaling.scaling_status != "IDLE"
     )
-    if not has_pool:
+    if not has_pool and scaling.accepting_jobs:
         return
 
     pool_state = scaling.pool_state
@@ -878,8 +1080,12 @@ def render_burst_pool_status_bar(
                 ui.label(circuit_label).classes(
                     f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(circuit_state)}"
                 )
+                _render_intake_badge(scaling)
 
-            _render_reconcile_button(pipeline, identity, on_reconciled)
+            with ui.row().classes("items-center gap-2"):
+                _render_notifications_button(pipeline, identity)
+                _render_intake_toggle_button(pipeline, identity, scaling, on_reconciled)
+                _render_reconcile_button(pipeline, identity, on_reconciled)
 
         ui.label(
             f"Desired: {desired} | Provisioned: {current} | Ready: {ready} | "

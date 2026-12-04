@@ -50,7 +50,7 @@ async def test_hexaqual_executes_pytest_on_local_cluster() -> None:
                     "packages/hexaqueue_core/tests/unit/domain/test_lifecycle.py"
                 ],
                 extra_args=["-o", "addopts="],
-                cwd=Path(),
+                cwd=Path.cwd(),
             )
             assert exit_code == 0
 

@@ -7,7 +7,10 @@ from hexastack_core.infra.container import create_container
 from hexaqueue_core.adapters.settings import InMemoryClusterSettingsAdapter
 from hexaqueue_core.domain.settings import SettingNamespace
 from hexaqueue_core.ports.settings import ClusterSettingsPort
-from hexaqueue_server.adapters.api.app import _hydrate_budget_settings
+from hexaqueue_server.adapters.api.app import (
+    _hydrate_budget_settings,
+    create_server_app,
+)
 from hexaqueue_server.domain.autoscaler import (
     BudgetAwareInstancePoolAutoscaler,
     BudgetStrategyMode,
@@ -354,3 +357,122 @@ async def test_hydrate_budget_settings_restores_persisted_policy() -> None:
     assert autoscaler.credit_pacing is not None
     assert autoscaler.credit_pacing.strategy == BudgetStrategyMode.LINEAR_CREDIT_PACING
     assert autoscaler.credit_pacing.daily_cap_usd == 15.0
+
+
+def test_cluster_intake_endpoint_role_gated_and_persists_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify POST /v1/cluster/intake requires elevation, updates /health/ready, and persists."""
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
+    with TestClient(create_server_app()) as client:
+        unauth = client.post(
+            "/v1/cluster/intake",
+            json={"accepting_jobs": False, "reason": "Maintenance"},
+            headers={"X-Hexaqueue-User": "viewer", "X-Hexaqueue-Elevate": "false"},
+        )
+        unauth_code = unauth.status_code
+        assert unauth_code == 403
+
+        paused = client.post(
+            "/v1/cluster/intake",
+            json={"accepting_jobs": False, "reason": "Maintenance"},
+            headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+        )
+        paused_code = paused.status_code
+        assert paused_code == 200
+        assert paused.json()["accepting_jobs"] is False
+        assert paused.json()["intake_pause_reason"] == "Maintenance"
+
+        ready_paused = client.get("/health/ready")
+        ready_paused_code = ready_paused.status_code
+        assert ready_paused_code == 503
+        assert ready_paused.json()["accepting_jobs"] is False
+        assert ready_paused.json()["capacity_state"] == "PAUSED"
+        assert ready_paused.json()["intake_pause_reason"] == "Maintenance"
+
+        health_ok = client.get("/health")
+        health_code = health_ok.status_code
+        assert health_code == 200
+
+        resumed = client.post(
+            "/v1/cluster/intake",
+            json={"accepting_jobs": True},
+            headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+        )
+        resumed_code = resumed.status_code
+        assert resumed_code == 200
+        assert resumed.json()["accepting_jobs"] is True
+        assert resumed.json()["intake_pause_reason"] is None
+
+        ready_ok = client.get("/health/ready")
+        ready_ok_code = ready_ok.status_code
+        assert ready_ok_code == 200
+        assert ready_ok.json()["accepting_jobs"] is True
+
+
+def test_cluster_notification_settings_endpoints_and_test_ping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify GET/PUT /v1/cluster/notifications/settings and POST /test with masking."""
+    from hexastack_core.adapters.notification import InMemoryNotificationAdapter
+    from hexastack_core.ports.notification import NotificationPort
+
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
+    app = create_server_app()
+    fake_port = InMemoryNotificationAdapter()
+    app.state.container.add_instance(fake_port, declared_class=NotificationPort)
+    from hexaqueue_core.infra.notification import NotificationDispatcher
+
+    dispatcher = app.state.container.resolve(NotificationDispatcher)
+    dispatcher._port = fake_port
+
+    with TestClient(app) as client:
+        unauth = client.put(
+            "/v1/cluster/notifications/settings",
+            json={"ops_critical": ["ntfy://tok@ntfy.sh/ops"]},
+            headers={"X-Hexaqueue-User": "viewer", "X-Hexaqueue-Elevate": "false"},
+        )
+        unauth_code = unauth.status_code
+        assert unauth_code == 403
+
+        unauth_get = client.get(
+            "/v1/cluster/notifications/settings",
+            headers={"X-Hexaqueue-User": "viewer", "X-Hexaqueue-Elevate": "false"},
+        )
+        unauth_get_code = unauth_get.status_code
+        assert unauth_get_code == 403
+
+        updated = client.put(
+            "/v1/cluster/notifications/settings",
+            json={
+                "ops_critical": ["ntfy://secret_tok@ntfy.sh/ops"],
+                "ops_info": ["ntfy://ntfy.sh/info"],
+                "budget": ["slack://T00/B00/SECRET"],
+                "runs_default": [],
+                "cooldown_seconds": 60.0,
+            },
+            headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+        )
+        updated_code = updated.status_code
+        assert updated_code == 200
+        assert "secret_tok" not in updated.json()["ops_critical"][0]
+        assert "SECRET" not in updated.json()["budget"][0]
+
+        fetched = client.get(
+            "/v1/cluster/notifications/settings",
+            headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+        )
+        fetched_code = fetched.status_code
+        assert fetched_code == 200
+        assert fetched.json()["cooldown_seconds"] == 60.0
+
+        ping = client.post(
+            "/v1/cluster/notifications/test",
+            json={"category": "ops_critical", "message": "Hello Apprise"},
+            headers={"X-Hexaqueue-User": "operator", "X-Hexaqueue-Elevate": "true"},
+        )
+        ping_code = ping.status_code
+        assert ping_code == 200
+        assert ping.json()["delivered"] is True
+        assert len(fake_port.notifications) == 1
+        assert fake_port.notifications[0].targets == ["ntfy://secret_tok@ntfy.sh/ops"]

@@ -9,6 +9,8 @@ Notes/Architectural Intent:
 import time
 from typing import Any
 
+from hexastack_core.ports.notification import NotificationPriority
+
 from hexaqueue_collateral.domain.models import IngestionRequest
 from hexaqueue_core.domain.collateral import (
     CollateralBundle,
@@ -27,14 +29,18 @@ from hexaqueue_core.domain.cqrs import (
     GetCollateralDownloadUrlQuery,
     GetDeadLetterQueueQuery,
     GetFairShareTreeQuery,
+    GetNotificationSettingsQuery,
     GetQueueStatsQuery,
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
+    SendTestNotificationCommand,
+    SetClusterIntakeCommand,
     SettleBudgetCommand,
     UnpinCollateralCommand,
+    UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.domain.exceptions import HexaqueueError, PermissionDeniedError
 from hexaqueue_core.domain.explainability import (
@@ -43,6 +49,10 @@ from hexaqueue_core.domain.explainability import (
 )
 from hexaqueue_core.domain.fairshare import FairShareNode, FairShareTree
 from hexaqueue_core.domain.lifecycle import JobState, TerminalOutcome
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationRoutingConfig,
+)
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_server.adapters.db.analytics import ColumnarAnalyticsAdapter
 from hexaqueue_server.infra.cqrs.common import BaseCqrsService, _extract_job_owner
@@ -467,6 +477,135 @@ class ClusterCqrsMixin(BaseCqrsService):
             if hasattr(coord, "get_scaling_snapshot"):
                 return await coord.get_scaling_snapshot()
         return ClusterScalingSnapshot(scaling_status="IDLE")
+
+    async def handle_set_cluster_intake(
+        self, cmd: SetClusterIntakeCommand
+    ) -> ClusterScalingSnapshot:
+        """Handle SetClusterIntakeCommand (requires operator or admin elevation).
+
+        Args:
+            cmd: Command payload with ``accepting_jobs`` and optional ``reason``.
+
+        Returns:
+            Updated ClusterScalingSnapshot reflecting the new intake state.
+
+        Raises:
+            PermissionDeniedError: If caller lacks operator/admin elevation.
+        """
+        if not cmd.elevate:
+            msg = "Permission denied: Toggling cluster intake requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
+        set_intake = getattr(self.controller, "set_intake_state", None)
+        if callable(set_intake):
+            snap = await set_intake(cmd.accepting_jobs, reason=cmd.reason)
+        else:
+            coord = getattr(self.controller, "_lease_coordinator", None)
+            if coord is not None and hasattr(coord, "set_intake_state"):
+                coord.set_intake_state(cmd.accepting_jobs, reason=cmd.reason)
+                snap = (
+                    await coord.get_scaling_snapshot()
+                    if hasattr(coord, "get_scaling_snapshot")
+                    else ClusterScalingSnapshot(
+                        accepting_jobs=cmd.accepting_jobs,
+                        intake_pause_reason=None if cmd.accepting_jobs else cmd.reason,
+                        scaling_status="IDLE",
+                    )
+                )
+            else:
+                snap = ClusterScalingSnapshot(
+                    accepting_jobs=cmd.accepting_jobs,
+                    intake_pause_reason=None if cmd.accepting_jobs else cmd.reason,
+                    scaling_status="IDLE",
+                )
+        dispatcher = getattr(self.controller, "_dispatcher", None)
+        if dispatcher is not None and hasattr(dispatcher, "async_dispatch_ops_alert"):
+            state_label = "Resumed" if cmd.accepting_jobs else "Paused"
+            body = (
+                f"Cluster job intake {state_label.lower()} by {cmd.user_id}."
+                if cmd.accepting_jobs
+                else f"Cluster job intake paused by {cmd.user_id}: {cmd.reason or 'maintenance'}"
+            )
+            await dispatcher.async_dispatch_ops_alert(
+                NotificationAlertCategory.OPS_INFO,
+                f"intake:{state_label.lower()}",
+                f"[Hexaqueue] Cluster Intake {state_label}",
+                body,
+                priority=NotificationPriority.NORMAL,
+                tags=["intake", "ops_info", "hexaqueue"],
+            )
+        return snap
+
+    async def handle_get_notification_settings(
+        self, qry: GetNotificationSettingsQuery
+    ) -> NotificationRoutingConfig:
+        """Return active notification routing settings with secret tokens masked."""
+        if not qry.elevate:
+            msg = "Permission denied: Reading notification settings requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
+        dispatcher = getattr(self.controller, "_dispatcher", None)
+        if dispatcher is not None and hasattr(dispatcher, "routing"):
+            return dispatcher.routing.masked()
+        return NotificationRoutingConfig.from_env().masked()
+
+    async def handle_update_notification_settings(
+        self, cmd: UpdateNotificationSettingsCommand
+    ) -> NotificationRoutingConfig:
+        """Update live NotificationDispatcher routing configuration (operator/admin only)."""
+        if not cmd.elevate:
+            msg = "Permission denied: Updating notification settings requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
+        new_routing = NotificationRoutingConfig(
+            ops_critical=list(cmd.ops_critical),
+            ops_info=list(cmd.ops_info),
+            budget=list(cmd.budget),
+            runs_default=list(cmd.runs_default),
+            cooldown_seconds=cmd.cooldown_seconds,
+        )
+        dispatcher = getattr(self.controller, "_dispatcher", None)
+        if dispatcher is not None and hasattr(dispatcher, "update_routing"):
+            dispatcher.update_routing(new_routing)
+        return new_routing.masked()
+
+    async def handle_send_test_notification(
+        self, cmd: SendTestNotificationCommand
+    ) -> dict[str, object]:
+        """Dispatch a synthetic test notification to verify Apprise channel delivery."""
+        if not cmd.elevate:
+            msg = "Permission denied: Sending test notifications requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
+        dispatcher = getattr(self.controller, "_dispatcher", None)
+        if dispatcher is None or not hasattr(dispatcher, "notification_port"):
+            return {
+                "delivered": False,
+                "category": cmd.category.value,
+                "target_count": 0,
+            }
+        port = dispatcher.notification_port
+        targets = dispatcher.routing.targets_for_category(cmd.category)
+        if port is None or not targets:
+            return {
+                "delivered": False,
+                "category": cmd.category.value,
+                "target_count": len(targets),
+            }
+        body = (
+            cmd.message
+            or f"Test notification for category '{cmd.category.value}' triggered by {cmd.user_id}."
+        )
+        delivered = bool(
+            port.notify(
+                title=f"[Hexaqueue] Test Notification ({cmd.category.value})",
+                body=body,
+                priority=NotificationPriority.NORMAL,
+                tags=["test", cmd.category.value, "hexaqueue"],
+                targets=targets,
+            )
+        )
+        return {
+            "delivered": delivered,
+            "category": cmd.category.value,
+            "target_count": len(targets),
+        }
 
 
 __all__ = [

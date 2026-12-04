@@ -12,7 +12,9 @@ from collections.abc import Sequence
 from hexastack_core.infra.container import create_container
 from hexastack_core.ports.container import ContainerPort
 from hexastack_core.ports.logging import LoggingPort
+from hexastack_core.ports.notification import NotificationPort
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
+from hexastack_events.adapters.notifications.apprise import AppriseNotificationAdapter
 from hexastack_logging.adapters.logger import StructuredLogger
 
 from hexaqueue_collateral.adapters.local import LocalCollateralServiceAdapter
@@ -26,7 +28,9 @@ from hexaqueue_core.adapters.settings import (
 from hexaqueue_core.adapters.storage.oci import OciPresignedStorageAdapter
 from hexaqueue_core.adapters.storage.presigned import InMemoryPresignedStorageAdapter
 from hexaqueue_core.domain.credentials import OciCredentialsConfig
+from hexaqueue_core.domain.notification import NotificationRoutingConfig
 from hexaqueue_core.infra.bootstrap import HexaqueueBootstrapContext
+from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.infra.registries import HexaqueueConfigRegistry
 from hexaqueue_core.ports.bootstrap import BootstrapperPort
 from hexaqueue_core.ports.logging import LogChunk
@@ -182,6 +186,34 @@ def _resolve_cluster_settings(di: ContainerPort) -> ClusterSettingsPort:
     return settings_port
 
 
+def _resolve_notification_dispatcher(di: ContainerPort) -> NotificationDispatcher:
+    """Resolve or construct NotificationPort + NotificationDispatcher from env/DI."""
+    dispatcher = (
+        di.resolve(NotificationDispatcher) if NotificationDispatcher in di else None
+    )
+    if dispatcher is not None:
+        return dispatcher
+
+    port = di.resolve(NotificationPort) if NotificationPort in di else None
+    if port is None:
+        try:
+            port = AppriseNotificationAdapter()
+            di.add_instance(port, declared_class=NotificationPort)
+        except Exception:  # noqa: BLE001
+            port = None
+
+    logger = di.resolve(LoggingPort) if LoggingPort in di else None
+    routing = NotificationRoutingConfig.from_env()
+    dispatcher = NotificationDispatcher(
+        notification_port=port,
+        routing=routing,
+        logger=logger,
+    )
+    dispatcher.update_routing(routing)
+    di.add_instance(dispatcher, declared_class=NotificationDispatcher)
+    return dispatcher
+
+
 def _resolve_pipeline(
     di: ContainerPort,
     coordinator: SliceLeaseCoordinator,
@@ -205,12 +237,18 @@ def _resolve_pipeline(
     queue = InMemoryJobQueueAdapter()
     budget_port = InMemoryBudgetLedgerAdapter()
     cluster_monitor = LocalClusterMonitorAdapter()
+    dispatcher = _resolve_notification_dispatcher(di)
+    coordinator.set_alert_callback(dispatcher.dispatch_ops_alert)
+    if BudgetAwareInstancePoolAutoscaler in di:
+        autoscaler = di.resolve(BudgetAwareInstancePoolAutoscaler)
+        autoscaler.set_alert_callback(dispatcher.dispatch_ops_alert)
     controller = LocalSchedulerControllerAdapter(
         queue=queue,
         budget_port=budget_port,
         cluster_monitor=cluster_monitor,
         lease_coordinator=coordinator,
         storage=scheduler_storage,
+        notification_dispatcher=dispatcher,
     )
     di.add_instance(controller, declared_class=SchedulerControllerPort)
     coordinator.set_controller(controller)

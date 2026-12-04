@@ -185,6 +185,9 @@ class ClusterScalingSnapshot(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    accepting_jobs: bool = Field(
+        default=True, description="Whether cluster intake is accepting new jobs"
+    )
     active_leases: int = Field(default=0, ge=0, description="Active slice lease count")
     active_workers: int = Field(default=0, ge=0, description="Active worker count")
     budget_strategy: str | None = Field(
@@ -192,6 +195,10 @@ class ClusterScalingSnapshot(BaseModel):
     )
     csp_lifecycle_state: str | None = Field(
         default=None, description="CSP pool lifecycle state label"
+    )
+    intake_pause_reason: str | None = Field(
+        default=None,
+        description="Optional operator reason when cluster job intake is paused",
     )
     last_decision: AutoscalerDecision | None = Field(
         default=None, description="Latest AutoscalerDecision emitted"

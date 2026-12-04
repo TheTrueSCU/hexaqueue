@@ -13,13 +13,21 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lease import (
     SliceReportPayload,
     WorkerRegistration,
 )
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
+from hexaqueue_core.domain.notification import NotificationAlertCategory
+from hexaqueue_core.domain.pool import InstancePoolState
 from hexaqueue_server.adapters.api.test_runs import TestSliceDispatch
+from hexaqueue_server.domain.autoscaler import (
+    BudgetAwareInstancePoolAutoscaler,
+    BudgetStrategyMode,
+    CreditPacingPolicy,
+)
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
 
 
@@ -966,3 +974,70 @@ async def test_worker_ttl_metadata_and_cached_scaling_snapshot() -> None:
     assert snap3.pool_circuit["state"] == "OPEN"
     assert snap3.last_decision is not None
     assert snap3.last_decision.action == "SCALE_UP"
+
+
+@pytest.mark.asyncio
+async def test_lease_coordinator_intake_pause_toggle_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify HEXAQUEUE_ACCEPTING_JOBS and set_intake_state control capacity readiness."""
+    monkeypatch.setenv("HEXAQUEUE_ACCEPTING_JOBS", "false")
+    monkeypatch.setenv("HEXAQUEUE_INTAKE_PAUSE_REASON", "PAYG quota cutover")
+    coord = SliceLeaseCoordinator()
+
+    paused_ready = coord.get_capacity_readiness()
+    assert paused_ready["accepting_jobs"] is False
+    assert paused_ready["intake_pause_reason"] == "PAYG quota cutover"
+    assert paused_ready["ready"] is False
+    assert paused_ready["capacity_state"] == "PAUSED"
+
+    paused_snap = await coord.get_scaling_snapshot(refresh_ttl_seconds=60.0)
+    assert paused_snap.accepting_jobs is False
+    assert paused_snap.intake_pause_reason == "PAYG quota cutover"
+
+    coord.set_intake_state(True)
+    resumed_ready = coord.get_capacity_readiness()
+    assert resumed_ready["accepting_jobs"] is True
+    assert resumed_ready["intake_pause_reason"] is None
+    assert resumed_ready["ready"] is True
+    assert resumed_ready["capacity_state"] == "READY"
+
+
+def test_autoscaler_emits_circuit_and_budget_alerts() -> None:
+    """Verify BudgetAwareInstancePoolAutoscaler emits OPS_CRITICAL, OPS_INFO, and BUDGET alerts."""
+    alerts: list[tuple[NotificationAlertCategory, str, str]] = []
+
+    def _capture(
+        category: NotificationAlertCategory,
+        dedup_key: str,
+        title: str,
+        _body: str,
+        **_kw: object,
+    ) -> None:
+        alerts.append((category, dedup_key, title))
+
+    autoscaler = BudgetAwareInstancePoolAutoscaler(
+        credit_pacing=CreditPacingPolicy(
+            strategy=BudgetStrategyMode.FIXED_DAILY_CAP,
+            daily_cap_usd=0.0,
+        ),
+        alert_callback=_capture,
+    )
+    autoscaler.trip_circuit("pool-a1", "Host capacity exhausted")
+    autoscaler.reset_circuit("pool-a1")
+    decision = autoscaler.evaluate_scaling(
+        InstancePoolState(
+            pool_id="pool-a1",
+            provider=CspProvider.OCI,
+            min_nodes=0,
+            max_nodes=2,
+            current_nodes=0,
+        ),
+        pending_jobs=3,
+    )
+    assert decision.action == "THROTTLED_BUDGET"
+    assert [a[0] for a in alerts] == [
+        NotificationAlertCategory.OPS_CRITICAL,
+        NotificationAlertCategory.OPS_INFO,
+        NotificationAlertCategory.BUDGET,
+    ]

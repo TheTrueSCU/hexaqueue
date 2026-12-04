@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -132,10 +133,150 @@ def _collect_group_subtree_jobs(node: _GroupTrieNode) -> list[JobSpec]:
     return collected
 
 
+_PREFIX_TOKEN_RE = re.compile(r"[^-_]+")
+
+
+@dataclass
+class _PrefixTrieNode:
+    """Internal compressed token-trie node for delimiter-aware prefix grouping."""
+
+    token: str
+    prefix: str
+    jobs: list[JobSpec] = field(default_factory=list)
+    children: dict[str, _PrefixTrieNode] = field(default_factory=dict)
+
+
+def _tokenize_delimiter_prefix(name: str) -> list[tuple[str, str]]:
+    """Split job name into ``(token, cumulative_prefix)`` pairs at ``-``/``_`` boundaries."""
+    return [
+        (match.group(0), name[: match.end()])
+        for match in _PREFIX_TOKEN_RE.finditer(name)
+    ]
+
+
+def _collect_prefix_jobs(node: _PrefixTrieNode) -> list[JobSpec]:
+    """Collect all jobs under a prefix trie node."""
+    collected = list(node.jobs)
+    for child in node.children.values():
+        collected.extend(_collect_prefix_jobs(child))
+    return collected
+
+
+def _compress_prefix_node(node: _PrefixTrieNode) -> _PrefixTrieNode:
+    """Collapse single-child chains that have no direct jobs at the parent."""
+    current = node
+    while not current.jobs and len(current.children) == 1:
+        current = next(iter(current.children.values()))
+    current.children = {
+        k: _compress_prefix_node(v) for k, v in current.children.items()
+    }
+    return current
+
+
+def _render_prefix_trie_children(
+    run_id: str,
+    node: _PrefixTrieNode,
+    dependencies: dict[str, list[str]],
+    parent_group_str: str,
+    *,
+    is_root: bool,
+) -> list[dict[str, object]]:
+    """Render compressed prefix trie nodes into tree group and leaf job nodes."""
+    if is_root:
+        nodes: list[dict[str, object]] = []
+        singleton_jobs = list(node.jobs)
+        for child in node.children.values():
+            child_jobs = _collect_prefix_jobs(child)
+            if len(child_jobs) >= 2:
+                nodes.extend(
+                    _render_prefix_trie_children(
+                        run_id, child, dependencies, parent_group_str, is_root=False
+                    )
+                )
+            else:
+                singleton_jobs.extend(child_jobs)
+        nodes.extend(_build_bucket_job_subtrees(singleton_jobs, dependencies))
+        return nodes
+
+    subtree_jobs = _collect_prefix_jobs(node)
+    if len(subtree_jobs) < 2:
+        return _build_bucket_job_subtrees(subtree_jobs, dependencies)
+
+    group_children: list[dict[str, object]] = []
+    leaf_jobs = list(node.jobs)
+    for child in node.children.values():
+        child_jobs = _collect_prefix_jobs(child)
+        if len(child_jobs) >= 2:
+            group_children.extend(
+                _render_prefix_trie_children(
+                    run_id, child, dependencies, parent_group_str, is_root=False
+                )
+            )
+        else:
+            leaf_jobs.extend(child_jobs)
+
+    group_status = resolve_group_display_status(subtree_jobs)
+    completed_count = sum(
+        1
+        for job in subtree_jobs
+        if resolve_job_display_status(job) in {"COMPLETED", "SUCCEEDED"}
+    )
+    leaf_nodes = _build_bucket_job_subtrees(leaf_jobs, dependencies)
+    return [
+        {
+            "id": f"prefix:{run_id}:{parent_group_str}::{node.prefix}",
+            "label": f"{node.prefix} — {completed_count}/{len(subtree_jobs)} jobs",
+            "status": group_status,
+            "badge_bg": STATUS_BADGE_COLORS.get(group_status, "#374151"),
+            "kind": "group",
+            "auto_grouped": True,
+            "run_id": run_id,
+            "prefix_label": node.prefix,
+            "job_ids": [j.id for j in subtree_jobs],
+            "total_jobs": len(subtree_jobs),
+            "completed_jobs": completed_count,
+            "children": [*group_children, *leaf_nodes],
+        }
+    ]
+
+
+def _build_prefix_grouped_nodes(
+    run_id: str,
+    bucket_jobs: list[JobSpec],
+    dependencies: dict[str, list[str]],
+    *,
+    parent_group_str: str = "",
+    auto_group_prefixes: bool = True,
+) -> list[dict[str, object]]:
+    """Group sibling jobs by common ``-``/``_`` prefixes when >= 2 siblings match."""
+    if not auto_group_prefixes or len(bucket_jobs) < 2:
+        return _build_bucket_job_subtrees(bucket_jobs, dependencies)
+
+    root = _PrefixTrieNode(token="", prefix="")
+    for job in bucket_jobs:
+        tokens = _tokenize_delimiter_prefix(job.name)
+        if not tokens:
+            root.jobs.append(job)
+            continue
+        cursor = root
+        for token, cum_prefix in tokens:
+            if token not in cursor.children:
+                cursor.children[token] = _PrefixTrieNode(token=token, prefix=cum_prefix)
+            cursor = cursor.children[token]
+        cursor.jobs.append(job)
+
+    root.children = {k: _compress_prefix_node(v) for k, v in root.children.items()}
+    return _render_prefix_trie_children(
+        run_id, root, dependencies, parent_group_str, is_root=True
+    )
+
+
 def _build_group_tree_node(
     run_id: str,
     trie_node: _GroupTrieNode,
     dependencies: dict[str, list[str]],
+    *,
+    auto_group_prefixes: bool = True,
 ) -> dict[str, object]:
     """Convert a group trie node recursively into a NiceGUI ``ui.tree`` dictionary."""
     subtree_jobs = _collect_group_subtree_jobs(trie_node)
@@ -146,11 +287,16 @@ def _build_group_tree_node(
         if resolve_job_display_status(job) in {"COMPLETED", "SUCCEEDED"}
     )
     child_group_nodes = [
-        _build_group_tree_node(run_id, child_trie, dependencies)
+        _build_group_tree_node(
+            run_id,
+            child_trie,
+            dependencies,
+            auto_group_prefixes=auto_group_prefixes,
+        )
         for child_trie in trie_node.children.values()
     ]
-    direct_job_nodes = _build_bucket_job_subtrees(trie_node.direct_jobs, dependencies)
     group_path_str = "/".join(trie_node.prefix)
+    direct_job_nodes = _build_bucket_job_subtrees(trie_node.direct_jobs, dependencies)
     return {
         "id": f"group:{run_id}:{group_path_str}",
         "label": f"{trie_node.segment} — {completed_count}/{len(subtree_jobs)} jobs",
@@ -169,12 +315,17 @@ def _build_group_tree_node(
 def build_single_run_tree_node(
     run: RunStatusReport,
     run_jobs: list[JobSpec],
+    *,
+    auto_group_prefixes: bool = True,
 ) -> dict[str, object]:
     """Build a single Run tree node with hierarchical groups and nested DAG jobs.
 
     Args:
         run: Aggregated RunStatusReport.
         run_jobs: Jobs belonging to ``run``.
+        auto_group_prefixes: Whether to group ungrouped siblings by common ``-``/``_``
+            prefixes when ``>= 2`` jobs match. Explicit ``job.group_path`` always
+            takes priority.
 
     Returns:
         NiceGUI ``ui.tree`` root node dictionary.
@@ -200,10 +351,20 @@ def build_single_run_tree_node(
             current_node.direct_jobs.append(job)
 
     group_children = [
-        _build_group_tree_node(run.run_id, trie_node, run.dependencies)
+        _build_group_tree_node(
+            run.run_id,
+            trie_node,
+            run.dependencies,
+            auto_group_prefixes=auto_group_prefixes,
+        )
         for trie_node in top_groups.values()
     ]
-    root_job_children = _build_bucket_job_subtrees(root_jobs, run.dependencies)
+    root_job_children = _build_prefix_grouped_nodes(
+        run.run_id,
+        root_jobs,
+        run.dependencies,
+        auto_group_prefixes=auto_group_prefixes,
+    )
 
     run_label = f"{run.name or run.run_id} [{run.owner}] — {run.completed_jobs}/{run.total_jobs} jobs"
     return {
@@ -224,6 +385,7 @@ def build_run_tree_nodes(
     *,
     search_text: str = "",
     status_filter: str = "ALL",
+    auto_group_prefixes: bool = True,
 ) -> list[dict[str, object]]:
     """Build hierarchical ui.tree nodes for runs, groups, and nested hexaflow DAG jobs.
 
@@ -232,6 +394,8 @@ def build_run_tree_nodes(
         jobs: List of JobSpec instances across runs.
         search_text: Optional search substring matched against run ID, name, owner, or group paths.
         status_filter: Display status filter or ``ALL``.
+        auto_group_prefixes: Whether to group ungrouped siblings by common ``-``/``_``
+            prefixes when ``>= 2`` jobs match.
 
     Returns:
         List of NiceGUI ``ui.tree`` root node dictionaries.
@@ -257,8 +421,55 @@ def build_run_tree_nodes(
             not in f"{run.run_id} {run.name or ''} {run.owner} {group_haystack}".casefold()
         ):
             continue
-        tree_nodes.append(build_single_run_tree_node(run, run_jobs))
+        tree_nodes.append(
+            build_single_run_tree_node(
+                run,
+                run_jobs,
+                auto_group_prefixes=auto_group_prefixes,
+            )
+        )
     return tree_nodes
+
+
+async def _handle_prefix_node_selection(
+    node_key: str,
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    runs_by_id: dict[str, RunStatusReport],
+    jobs: list[JobSpec],
+    *,
+    on_mutated: Callable[[], Awaitable[None]] | None,
+    on_filter_run: Callable[[str], None] | None,
+    resolved_host: Any,
+    drawer_state: DrawerUIState | None,
+) -> None:
+    """Open group inspection drawer for an auto-grouped prefix node."""
+    target = node_key.split(":", 1)[1]
+    run_id, _, rest = target.partition(":")
+    parent_str, _, prefix_label = rest.partition("::")
+    run_report = runs_by_id.get(run_id)
+    parent_path = tuple(parent_str.split("/")) if parent_str else ()
+    if run_report is None or not prefix_label:
+        return
+    scoped_jobs = [
+        j
+        for j in jobs
+        if j.run_id == run_id
+        and j.group_path == parent_path
+        and j.name.startswith(prefix_label)
+    ]
+    await open_group_inspection_drawer(
+        pipeline,
+        identity,
+        run_report,
+        (*parent_path, prefix_label),
+        jobs,
+        group_jobs_override=scoped_jobs,
+        on_mutated=on_mutated,
+        on_filter_run=on_filter_run,
+        drawer_host=resolved_host,
+        drawer_state=drawer_state,
+    )
 
 
 def _build_tree_selection_handler(
@@ -308,6 +519,18 @@ def _build_tree_selection_handler(
                     drawer_host=resolved_host,
                     drawer_state=drawer_state,
                 )
+        elif node_key.startswith("prefix:"):
+            await _handle_prefix_node_selection(
+                node_key,
+                pipeline,
+                identity,
+                runs_by_id,
+                jobs,
+                on_mutated=on_mutated,
+                on_filter_run=on_filter_run,
+                resolved_host=resolved_host,
+                drawer_state=drawer_state,
+            )
         elif node_key.startswith("job:"):
             job = jobs_by_id.get(node_key.split(":", 1)[1])
             if job is not None:
@@ -377,6 +600,9 @@ def render_runs_section(
         jobs,
         search_text=active_filters.get("search", ""),
         status_filter=active_filters.get("status", "ALL"),
+        auto_group_prefixes=(
+            tree_state.auto_group_prefixes if tree_state is not None else True
+        ),
     )
     if not nodes:
         ui.label("No matching runs.").classes("text-slate-300 text-sm")

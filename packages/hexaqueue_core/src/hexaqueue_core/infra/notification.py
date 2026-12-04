@@ -11,8 +11,12 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
+from collections.abc import Callable
 from typing import Any
 
+from hexastack_core.ports.logging import LoggingPort
 from hexastack_core.ports.notification import (
     NotificationPort,
     NotificationPriority,
@@ -20,7 +24,9 @@ from hexastack_core.ports.notification import (
 
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
     NotificationPolicy,
+    NotificationRoutingConfig,
     NotificationTrigger,
 )
 from hexaqueue_core.domain.run import RunSpec
@@ -38,6 +44,9 @@ class NotificationDispatcher:
         self,
         notification_port: NotificationPort | None = None,
         default_policies: list[NotificationPolicy] | None = None,
+        routing: NotificationRoutingConfig | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        logger: LoggingPort | None = None,
     ) -> None:
         """Initialize notification dispatcher.
 
@@ -45,14 +54,122 @@ class NotificationDispatcher:
             notification_port: Underlying Hexastack NotificationPort adapter
                 (e.g. AppriseNotificationAdapter, StdoutNotificationAdapter).
             default_policies: Global fallback policies applied if entities define none.
+            routing: Category-routed Apprise configuration and deduplication cooldown.
+            clock: Monotonic clock callable for operational alert deduplication.
+            logger: Optional DI LoggingPort for delivery diagnostics.
         """
         self._port = notification_port
         self._default_policies = list(default_policies or [])
+        self._routing = routing or NotificationRoutingConfig()
+        self._clock = clock
+        self._logger = logger
+        self._dedup_lock = threading.Lock()
+        self._last_ops_alerts: dict[tuple[NotificationAlertCategory, str], float] = {}
 
     @property
     def is_enabled(self) -> bool:
         """Check whether notifications are actively configured."""
         return self._port is not None
+
+    @property
+    def notification_port(self) -> NotificationPort | None:
+        """Return the underlying NotificationPort instance, if configured."""
+        return self._port
+
+    @property
+    def routing(self) -> NotificationRoutingConfig:
+        """Return the active category-routed NotificationRoutingConfig."""
+        return self._routing
+
+    def update_routing(self, routing: NotificationRoutingConfig) -> None:
+        """Update active routing configuration and default run fallback policy at runtime."""
+        self._routing = routing
+        if routing.runs_default:
+            self._default_policies = [
+                NotificationPolicy(
+                    targets=list(routing.runs_default),
+                    triggers=NotificationTrigger.TERMINAL,
+                )
+            ]
+        else:
+            self._default_policies = []
+
+    def dispatch_ops_alert(
+        self,
+        category: NotificationAlertCategory,
+        dedup_key: str,
+        title: str,
+        body: str,
+        *,
+        priority: NotificationPriority = NotificationPriority.HIGH,
+        tags: list[str] | None = None,
+    ) -> bool:
+        """Dispatch a category-routed, cooldown-deduplicated operational alert.
+
+        Args:
+            category: Alert category enum (``OPS_CRITICAL``, ``OPS_INFO``, ``BUDGET``).
+            dedup_key: Deduplication key scoped within ``category``.
+            title: Alert headline.
+            body: Alert diagnostic content.
+            priority: Semantic urgency level.
+            tags: Optional provider tags.
+
+        Returns:
+            True if delivered to at least one target, False if suppressed, unconfigured, or failed.
+        """
+        if self._port is None:
+            return False
+        targets = self._routing.targets_for_category(category)
+        if not targets:
+            return False
+
+        cooldown = self._routing.cooldown_seconds
+        if cooldown > 0.0:
+            now = self._clock()
+            key = (category, dedup_key)
+            with self._dedup_lock:
+                last_ts = self._last_ops_alerts.get(key)
+                if last_ts is not None and (now - last_ts) < cooldown:
+                    return False
+                self._last_ops_alerts[key] = now
+
+        try:
+            return bool(
+                self._port.notify(
+                    title=title,
+                    body=body,
+                    priority=priority,
+                    tags=list(tags or [category.value, "hexaqueue"]),
+                    targets=targets,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            if self._logger is not None:
+                self._logger.debug(
+                    f"Operational alert delivery failed ({category}): {exc}"
+                )
+            return False
+
+    async def async_dispatch_ops_alert(
+        self,
+        category: NotificationAlertCategory,
+        dedup_key: str,
+        title: str,
+        body: str,
+        *,
+        priority: NotificationPriority = NotificationPriority.HIGH,
+        tags: list[str] | None = None,
+    ) -> bool:
+        """Non-blocking async wrapper for ``dispatch_ops_alert``."""
+        return await asyncio.to_thread(
+            self.dispatch_ops_alert,
+            category,
+            dedup_key,
+            title,
+            body,
+            priority=priority,
+            tags=tags,
+        )
 
     def dispatch_job_event(
         self,

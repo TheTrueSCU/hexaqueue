@@ -261,6 +261,8 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 │           over SSH.                                                          │
 │ pool      Inspect cloud compute worker pool scaling status and instance      │
 │           health.                                                            │
+│ intake    Pause, resume, or inspect cluster job intake state                 │
+│ notify    Inspect, configure, and test Apprise cluster notification routing  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -303,6 +305,24 @@ Usage: hq cluster discover [OPTIONS]
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
+#### `hq cluster intake`
+
+```text
+Usage: hq cluster intake [OPTIONS] COMMAND [ARGS]...
+
+ Pause, resume, or inspect cluster job intake state
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ status  Display current cluster job intake readiness and pause reason.       │
+│ pause   Pause cluster job intake (GET /health/ready returns 503 for          │
+│         local-runner fallback).                                              │
+│ resume  Resume cluster job intake so remote runners accept new jobs.         │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
 #### `hq cluster journal`
 
 ```text
@@ -335,6 +355,24 @@ Usage: hq cluster journal [OPTIONS]
 │            -f  --no-follow    <bool>  Continuously follow journal stream     │
 │                                       [default: f]                           │
 │ --help                        <bool>  Show this message and exit.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster notify`
+
+```text
+Usage: hq cluster notify [OPTIONS] COMMAND [ARGS]...
+
+ Inspect, configure, and test Apprise cluster notification routing
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ status  Display active Apprise notification routing settings (secrets        │
+│         masked).                                                             │
+│ set     Update and persist category-routed Apprise notification settings.    │
+│ test    Send a synthetic test alert to configured Apprise channels.          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

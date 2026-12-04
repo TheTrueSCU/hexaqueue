@@ -6,6 +6,7 @@ Notes/Architectural Intent:
 """
 
 import hashlib
+import os
 from typing import Annotated, Any
 
 from fastapi import (
@@ -22,6 +23,7 @@ from fastapi import (
 from hexastack_core.ports.container import ContainerPort
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_fastapi.adapters.dependencies import get_pipeline
+from pydantic import BaseModel, ConfigDict, Field
 
 from hexaqueue_collateral.domain.models import IngestionRequest
 from hexaqueue_core.domain.collateral import CollateralBundle
@@ -38,16 +40,24 @@ from hexaqueue_core.domain.cqrs import (
     GetCollateralDownloadUrlQuery,
     GetDeadLetterQueueQuery,
     GetFairShareTreeQuery,
+    GetNotificationSettingsQuery,
     GetQueueStatsQuery,
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
+    SendTestNotificationCommand,
+    SetClusterIntakeCommand,
     SettleBudgetCommand,
     UnpinCollateralCommand,
+    UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.domain.explainability import FairShareTreeReport
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationRoutingConfig,
+)
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.settings import (
     ResolvedNamespaceSettings,
@@ -57,6 +67,7 @@ from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_server.adapters.api.auth import get_auth_context
 from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_server.domain.autoscaler import CreditPacingPolicy
+from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
 
 
 def _resolve_settings_port(request: Request) -> ClusterSettingsPort:
@@ -70,12 +81,120 @@ def _resolve_settings_port(request: Request) -> ClusterSettingsPort:
     return di.resolve(ClusterSettingsPort)
 
 
+class ClusterIntakeUpdateRequest(BaseModel):
+    """Request payload for toggling cluster job intake state."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    accepting_jobs: bool = Field(
+        description="Whether the cluster should accept new jobs"
+    )
+    reason: str | None = Field(
+        default=None, description="Optional operator reason when pausing intake"
+    )
+
+
+class NotificationSettingsUpdateRequest(BaseModel):
+    """Request payload for updating category-routed Apprise notification settings."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ops_critical: list[str] = Field(
+        default_factory=list, description="Critical ops alert URLs"
+    )
+    ops_info: list[str] = Field(
+        default_factory=list, description="Informational ops alert URLs"
+    )
+    budget: list[str] = Field(default_factory=list, description="Budget alert URLs")
+    runs_default: list[str] = Field(
+        default_factory=list, description="Default run/job fallback URLs"
+    )
+    cooldown_seconds: float = Field(
+        default=300.0, ge=0.0, description="Deduplication cooldown in seconds"
+    )
+
+
+class NotificationTestRequest(BaseModel):
+    """Request payload for sending a synthetic test notification."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    category: NotificationAlertCategory = Field(
+        default=NotificationAlertCategory.OPS_CRITICAL,
+        description="Target routing category to test",
+    )
+    message: str | None = Field(
+        default=None, description="Optional custom test message body"
+    )
+
+
 def _env_defaults_for_namespace(namespace: str) -> dict[str, Any]:
     """Compute startup env defaults for well-known settings namespaces."""
     if namespace == SettingNamespace.BUDGET:
         env_policy = CreditPacingPolicy.from_env()
         return env_policy.model_dump(mode="json") if env_policy is not None else {}
+    if namespace == SettingNamespace.INTAKE:
+        raw_accept = os.environ.get("HEXAQUEUE_ACCEPTING_JOBS", "true").strip().lower()
+        accepting = raw_accept not in {"0", "false", "no", "off"}
+        raw_reason = os.environ.get("HEXAQUEUE_INTAKE_PAUSE_REASON", "").strip()
+        return {
+            "accepting_jobs": accepting,
+            "reason": None if accepting else (raw_reason or None),
+        }
+    if namespace == SettingNamespace.NOTIFICATIONS:
+        return NotificationRoutingConfig.from_env().model_dump(mode="json")
     return {}
+
+
+async def _persist_notification_settings(
+    request: Request,
+    body: NotificationSettingsUpdateRequest,
+    actor_id: str,
+) -> None:
+    """Persist notification routing settings under SettingNamespace.NOTIFICATIONS."""
+    di: ContainerPort | None = getattr(request.app.state, "container", None)
+    if di is None or ClusterSettingsPort not in di:
+        return
+    settings_port = di.resolve(ClusterSettingsPort)
+    await settings_port.save_namespace(
+        SettingNamespace.NOTIFICATIONS,
+        body.model_dump(mode="json"),
+        env_defaults=_env_defaults_for_namespace(SettingNamespace.NOTIFICATIONS),
+        updated_by=actor_id,
+    )
+
+
+async def _sync_and_persist_cluster_intake(
+    request: Request,
+    body: ClusterIntakeUpdateRequest,
+    snapshot: ClusterScalingSnapshot,
+    actor_id: str,
+) -> ClusterScalingSnapshot:
+    """Sync intake state to DI coordinator if unbound and persist to ClusterSettingsPort."""
+    di: ContainerPort | None = getattr(request.app.state, "container", None)
+    if di is None:
+        return snapshot
+    if SliceLeaseCoordinator in di:
+        coord = di.resolve(SliceLeaseCoordinator)
+        expected_reason = None if body.accepting_jobs else body.reason
+        if (
+            coord.accepting_jobs != body.accepting_jobs
+            or coord.intake_pause_reason != expected_reason
+        ):
+            coord.set_intake_state(body.accepting_jobs, reason=body.reason)
+            snapshot = await coord.get_scaling_snapshot()
+    if ClusterSettingsPort in di:
+        settings_port = di.resolve(ClusterSettingsPort)
+        await settings_port.save_namespace(
+            SettingNamespace.INTAKE,
+            {
+                "accepting_jobs": snapshot.accepting_jobs,
+                "reason": snapshot.intake_pause_reason,
+            },
+            env_defaults=_env_defaults_for_namespace(SettingNamespace.INTAKE),
+            updated_by=actor_id,
+        )
+    return snapshot
 
 
 def create_cluster_router() -> APIRouter:
@@ -430,6 +549,84 @@ def create_cluster_router() -> APIRouter:
         cmd = ReconcileCapacityCommand(user_id=user_id, elevate=is_elevated)
         return _dispatch(pipeline, cmd)
 
+    @router.post(
+        "/cluster/intake",
+        response_model=ClusterScalingSnapshot,
+        summary="Pause or resume cluster job intake for maintenance or local-runner fallback",
+    )
+    async def set_cluster_intake(
+        request: Request,
+        body: ClusterIntakeUpdateRequest,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> ClusterScalingSnapshot:
+        user_id, is_elevated = auth
+        cmd = SetClusterIntakeCommand(
+            user_id=user_id,
+            elevate=is_elevated,
+            accepting_jobs=body.accepting_jobs,
+            reason=body.reason,
+        )
+        snapshot: ClusterScalingSnapshot = _dispatch(pipeline, cmd)
+        return await _sync_and_persist_cluster_intake(request, body, snapshot, user_id)
+
+    @router.get(
+        "/cluster/notifications/settings",
+        response_model=NotificationRoutingConfig,
+        summary="Get active category-routed Apprise notification settings (secrets masked)",
+    )
+    def get_notification_settings(
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> NotificationRoutingConfig:
+        user_id, is_elevated = auth
+        qry = GetNotificationSettingsQuery(user_id=user_id, elevate=is_elevated)
+        return _dispatch(pipeline, qry)
+
+    @router.put(
+        "/cluster/notifications/settings",
+        response_model=NotificationRoutingConfig,
+        summary="Update and persist category-routed Apprise notification settings",
+    )
+    async def update_notification_settings(
+        request: Request,
+        body: NotificationSettingsUpdateRequest,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> NotificationRoutingConfig:
+        user_id, is_elevated = auth
+        cmd = UpdateNotificationSettingsCommand(
+            user_id=user_id,
+            elevate=is_elevated,
+            ops_critical=body.ops_critical,
+            ops_info=body.ops_info,
+            budget=body.budget,
+            runs_default=body.runs_default,
+            cooldown_seconds=body.cooldown_seconds,
+        )
+        result: NotificationRoutingConfig = _dispatch(pipeline, cmd)
+        await _persist_notification_settings(request, body, user_id)
+        return result
+
+    @router.post(
+        "/cluster/notifications/test",
+        response_model=dict[str, Any],
+        summary="Send a synthetic test alert to configured Apprise notification channels",
+    )
+    def send_test_notification(
+        body: NotificationTestRequest,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> dict[str, Any]:
+        user_id, is_elevated = auth
+        cmd = SendTestNotificationCommand(
+            user_id=user_id,
+            elevate=is_elevated,
+            category=body.category,
+            message=body.message,
+        )
+        return _dispatch(pipeline, cmd)
+
     @router.get(
         "/cluster/settings",
         response_model=list[ResolvedNamespaceSettings],
@@ -530,5 +727,8 @@ def create_cluster_router() -> APIRouter:
 
 
 __all__ = [
+    "ClusterIntakeUpdateRequest",
     "create_cluster_router",
+    "NotificationSettingsUpdateRequest",
+    "NotificationTestRequest",
 ]
