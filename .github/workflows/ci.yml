@@ -564,8 +564,18 @@ jobs:
         if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_MODE: ${{ needs.cluster-probe.outputs.ci_mode }}
+          CLUSTER_READY: ${{ needs.cluster-probe.outputs.cluster_ready }}
+          MUTATION_RESULT: ${{ needs.mutation-verification.result }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          uv run hexaqual gh ci-duration --workflow CI --branch main --summary --pr "${{ github.event.pull_request.number }}" || true
+          PR_ARGS=()
+          if [ "${CI_MODE}" != "async" ] || [ "${CLUSTER_READY}" != "true" ] || [ "${MUTATION_RESULT}" != "success" ]; then
+            if [ -n "${PR_NUMBER}" ]; then
+              PR_ARGS=(--pr "${PR_NUMBER}")
+            fi
+          fi
+          uv run hexaqual gh ci-duration --workflow CI --branch main --summary "${PR_ARGS[@]}" || true
 
       - name: Verify All Upstream Jobs Succeeded or Skipped
         env:
@@ -630,6 +640,12 @@ jobs:
 
           if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]; then
             echo "⏳ Async CI enabled with active cluster and dispatched mutation run: deferring ci-success Commit Status to ci-finalize.yml."
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "> [!NOTE]"
+                echo "> **Async Mutation Run In Progress** — \`ci-finalize.yml\` will post the final \`ci-success\` Commit Status and update the PR duration summary once the Hexaqueue cluster run completes."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
               -f state="success" \

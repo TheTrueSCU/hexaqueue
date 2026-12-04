@@ -14,7 +14,40 @@ jobs:
       actions: read
       statuses: write
       contents: read
+      pull-requests: write
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Finalize Async CI Status
         uses: ./.github/actions/finalize-async
+      - name: Install uv
+        if: always()
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - name: Set up Python
+        if: always()
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Update CI Duration Breakdown & Trend Chart
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_RUN_ID: ${{ github.event.client_payload.gh_run_id }}
+          PAYLOAD_PR: ${{ github.event.client_payload.pr_number }}
+        run: |
+          PR_NUMBER="${PAYLOAD_PR:-}"
+          if [ -z "$PR_NUMBER" ] && [ -n "$GH_RUN_ID" ]; then
+            PR_NUMBER=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}" --jq '.pull_requests[0].number // empty' 2>/dev/null || true)
+          fi
+          PR_ARGS=()
+          if [ -n "$PR_NUMBER" ]; then
+            PR_ARGS=(--pr "$PR_NUMBER")
+          fi
+          RUN_ARGS=()
+          if [ -n "$GH_RUN_ID" ]; then
+            RUN_ARGS=(--run-id "$GH_RUN_ID")
+          fi
+          uvx --from "hexaqual>=0.14.0" hexaqual gh ci-duration --workflow CI --branch main --summary "${RUN_ARGS[@]}" "${PR_ARGS[@]}" || true
