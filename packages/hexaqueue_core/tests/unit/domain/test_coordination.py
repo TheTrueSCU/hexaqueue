@@ -113,3 +113,35 @@ async def test_cross_loop_async_lock_and_condition() -> None:
             assert waited is True
         worker_done = fut.result()
         assert worker_done is True
+
+
+@pytest.mark.asyncio
+async def test_cross_loop_condition_wait_timeout_reacquires_contended_lock() -> None:
+    """Verify cond.wait() re-acquires the lock even when cancelled while contended."""
+    lock = CrossLoopAsyncLock()
+    cond = CrossLoopAsyncCondition(lock=lock)
+    waiter_started = asyncio.Event()
+
+    async def _waiter() -> bool:
+        async with cond:
+            waiter_started.set()
+            try:
+                await asyncio.wait_for(cond.wait(), timeout=0.02)
+            except TimeoutError:
+                assert lock.locked() is True
+                return True
+        return False
+
+    wait_task = asyncio.create_task(_waiter())
+    await waiter_started.wait()
+    # Hold the lock across the waiter's wait_for timeout so re-acquisition
+    # in finally: experiences CancelledError while contended.
+    await lock.acquire()
+    try:
+        await asyncio.sleep(0.04)
+    finally:
+        lock.release()
+
+    timed_out_cleanly = await wait_task
+    assert timed_out_cleanly is True
+    assert lock.locked() is False

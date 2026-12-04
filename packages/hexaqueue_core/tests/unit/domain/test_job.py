@@ -82,3 +82,13 @@ def test_job_spec_timeout_and_deadline_roundtrip() -> None:
             command="echo bad",
             timeout_seconds=0,
         )
+
+
+def test_job_spec_has_timeout() -> None:
+    """Verify JobSpec.has_timeout reflects timeout_seconds presence."""
+    no_timeout = JobSpec(id="j1", run_id="r1", name="n1", command="echo 1")
+    with_timeout = JobSpec(
+        id="j2", run_id="r1", name="n2", command="echo 2", timeout_seconds=30
+    )
+    assert no_timeout.has_timeout is False
+    assert with_timeout.has_timeout is True

@@ -158,3 +158,8 @@ class JobSpec(BaseModel):
         if self.user == "default" and self.owner != "default":
             object.__setattr__(self, "user", self.owner)
         return self
+
+    @property
+    def has_timeout(self) -> bool:
+        """Return True when an explicit execution timeout is configured."""
+        return self.timeout_seconds is not None

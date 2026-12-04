@@ -94,6 +94,7 @@ exit 0
     ("hq_status", "gh_failed_jobs", "expected_rc", "expected_state"),
     [
         ("COMPLETED", 0, 0, "success"),
+        ("SUCCEEDED", 0, 0, "success"),
         ("FAILED", 0, 1, "failure"),
         ("CANCELLED", 0, 1, "failure"),
         ("COMPLETED", 2, 1, "failure"),

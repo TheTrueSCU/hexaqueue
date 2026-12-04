@@ -126,7 +126,18 @@ class CrossLoopAsyncCondition:
             while self._generation == gen:
                 await asyncio.sleep(0.002)
         finally:
-            await self._lock.acquire()
+            # Mirror asyncio.Condition.wait(): always re-acquire before exiting
+            # even under cancellation so `async with cond:` never releases an
+            # unlocked mutex.
+            cancelled = False
+            while True:
+                try:
+                    await self._lock.acquire()
+                    break
+                except asyncio.CancelledError:
+                    cancelled = True
+            if cancelled:
+                raise asyncio.CancelledError
         return True
 
     async def __aenter__(self) -> Self:
