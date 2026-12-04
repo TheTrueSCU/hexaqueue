@@ -133,8 +133,9 @@ def simulate_ci_blast_radius(
         for s in jobs["ci-success"]["steps"]
         if s.get("name") == "Verify All Upstream Jobs Succeeded or Skipped"
     )
-    assert 'if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ]' in str(
-        verify_step["run"]
+    assert (
+        'if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]'
+        in str(verify_step["run"])
     )
 
     active: set[str] = {
@@ -157,7 +158,13 @@ def simulate_ci_blast_radius(
     if is_pr and not has_skip_mut and scenario.mutation_has_affected:
         active.add("mutation-verification")
     effective_async = False if has_sync else (True if has_async else scenario.async_ci)
-    ci_success_deferred = effective_async and not has_local_only
+    ci_success_deferred = (
+        effective_async
+        and not has_local_only
+        and is_pr
+        and not has_skip_mut
+        and scenario.mutation_has_affected
+    )
     return active, has_local_only, ci_success_deferred
 
 

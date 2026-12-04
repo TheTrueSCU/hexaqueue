@@ -573,6 +573,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           CI_MODE: ${{ needs.cluster-probe.outputs.ci_mode }}
           CLUSTER_READY: ${{ needs.cluster-probe.outputs.cluster_ready }}
+          MUTATION_RESULT: ${{ needs.mutation-verification.result }}
         run: |
           echo "Evaluating CI pipeline status:"
           echo "  Changed CI Surfaces:          ${{ needs.changes.result }}"
@@ -627,8 +628,8 @@ jobs:
             fi
           done
 
-          if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ]; then
-            echo "⏳ Async CI enabled with active cluster: deferring ci-success Commit Status to ci-finalize.yml."
+          if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]; then
+            echo "⏳ Async CI enabled with active cluster and dispatched mutation run: deferring ci-success Commit Status to ci-finalize.yml."
           else
             gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
               -f state="success" \
