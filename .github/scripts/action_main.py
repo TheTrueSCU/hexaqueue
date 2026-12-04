@@ -121,8 +121,10 @@ def _resolve_mode(raw_mode: str, async_ci: bool) -> tuple[str, str]:
                     return "sync", "PR label `ci:sync`"
                 if "ci:async" in labels:
                     return "async", "PR label `ci:async`"
-            except (OSError, json.JSONDecodeError):
-                pass
+            except (OSError, json.JSONDecodeError) as exc:
+                _log(
+                    f"Ignoring unreadable GITHUB_EVENT_PATH ({exc}); falling back to action mode."
+                )
 
     if normalized in ("sync", "async"):
         return normalized, f"action input `mode={normalized}`"
