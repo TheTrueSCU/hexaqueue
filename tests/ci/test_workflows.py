@@ -9,44 +9,19 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import shutil
-import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-
-
-@dataclass(frozen=True)
-class WorkflowTestCase:
-    """Declarative event & job-graph test case for a GitHub Actions workflow.
-
-    Args:
-        name: Human-readable test case identifier.
-        workflow_file: Workflow filename under ``.github/workflows/``.
-        event_name: GitHub Actions event name (e.g. ``pull_request``, ``push``).
-        event_payload: Synthetic GitHub webhook payload written to a temp JSON file.
-        expected_jobs: Job IDs expected in the ``act -l`` trigger graph.
-    """
-
-    name: str
-    workflow_file: str
-    event_name: str
-    event_payload: dict[str, Any]
-    expected_jobs: tuple[str, ...]
-
-
-def _find_tool(name: str) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    mise_shim = Path.home() / ".local" / "share" / "mise" / "shims" / name
-    return str(mise_shim) if mise_shim.is_file() else None
+from hexaqual.adapters.runners.workflows_runner import (
+    evaluate_workflow_cases,
+    extract_path_filter_regexes,
+    find_workflow_tool,
+    run_actionlint,
+    run_wrkflw_validate,
+)
+from hexaqual.domain.workflows import BlastRadiusScenario, WorkflowTestCase
 
 
 def _repo_root(request: pytest.FixtureRequest) -> Path:
@@ -58,57 +33,28 @@ def _load_ci_yaml(repo_root: Path) -> dict[str, Any]:
     return yaml.safe_load(ci_path.read_text(encoding="utf-8"))
 
 
-def _extract_path_regexes(ci_data: dict[str, Any]) -> dict[str, re.Pattern[str]]:
-    changes_steps = ci_data["jobs"]["changes"]["steps"]
-    filter_step = next(s for s in changes_steps if s.get("id") == "filter")
-    script = str(filter_step["run"])
-    matches = re.findall(r"grep -qE '([^']+)'\s*;\s*then\s*\n\s*(\w+)=\"true\"", script)
-    return {name: re.compile(pattern) for pattern, name in matches}
-
-
 def test_actionlint_passes_all_workflows(request: pytest.FixtureRequest) -> None:
     """Verify ``actionlint`` passes with zero errors on all workflows."""
-    actionlint_bin = _find_tool("actionlint")
-    if actionlint_bin is None:
+    if find_workflow_tool("actionlint") is None:
         pytest.skip("actionlint is not installed")
-    res = subprocess.run(
-        [actionlint_bin],
-        cwd=_repo_root(request),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    res = run_actionlint(_repo_root(request))
     assert res.returncode == 0, f"actionlint failed:\n{res.stdout}\n{res.stderr}"
 
 
 def test_wrkflw_validates_all_workflows(request: pytest.FixtureRequest) -> None:
     """Verify ``wrkflw validate`` accepts every workflow in ``.github/workflows/``."""
-    wrkflw_bin = _find_tool("wrkflw")
-    if wrkflw_bin is None:
+    if find_workflow_tool("wrkflw") is None:
         pytest.skip("wrkflw is not installed")
-    res = subprocess.run(
-        [wrkflw_bin, "validate"],
-        cwd=_repo_root(request),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    res = run_wrkflw_validate(_repo_root(request))
     assert res.returncode == 0, f"wrkflw validate failed:\n{res.stdout}\n{res.stderr}"
 
 
-WORKFLOW_CASES: list[WorkflowTestCase] = [
+WORKFLOW_CASES: tuple[WorkflowTestCase, ...] = (
     WorkflowTestCase(
         name="pr-ci-graph",
         workflow_file="ci.yml",
         event_name="pull_request",
-        event_payload={
-            "pull_request": {
-                "number": 257,
-                "head": {"sha": "a" * 40, "ref": "feat/ci-tests"},
-                "labels": [],
-            }
-        },
-        expected_jobs=(
+        expected_jobs_run=(
             "changes",
             "quality-gate",
             "iac-gate",
@@ -126,8 +72,7 @@ WORKFLOW_CASES: list[WorkflowTestCase] = [
         name="push-ci-graph",
         workflow_file="ci.yml",
         event_name="push",
-        event_payload={"ref": "refs/heads/main", "after": "c" * 40},
-        expected_jobs=("changes", "quality-gate", "test-suite", "ci-success"),
+        expected_jobs_run=("changes", "quality-gate", "test-suite", "ci-success"),
     ),
     WorkflowTestCase(
         name="repository-dispatch-triggers-ci-finalize",
@@ -142,79 +87,17 @@ WORKFLOW_CASES: list[WorkflowTestCase] = [
                 "status": "COMPLETED",
             },
         },
-        expected_jobs=("ci-success",),
+        expected_jobs_run=("ci-success",),
     ),
-]
+)
 
 
-@pytest.mark.parametrize("case", WORKFLOW_CASES, ids=lambda c: c.name)
-def test_act_dry_run_job_graph(
-    case: WorkflowTestCase, tmp_path: Path, request: pytest.FixtureRequest
-) -> None:
+def test_act_dry_run_job_graph(tmp_path: Path, request: pytest.FixtureRequest) -> None:
     """Verify ``act -l`` schedules expected jobs for each WorkflowTestCase."""
-    act_bin = _find_tool("act")
-    if act_bin is None:
+    if find_workflow_tool("act") is None:
         pytest.skip("act is not installed")
-
-    repo_root = _repo_root(request)
-    event_file = tmp_path / f"{case.name}.json"
-    event_file.write_text(json.dumps(case.event_payload), encoding="utf-8")
-
-    res = subprocess.run(
-        [
-            act_bin,
-            "-l",
-            "-W",
-            f".github/workflows/{case.workflow_file}",
-            "-e",
-            str(event_file),
-            case.event_name,
-        ],
-        cwd=repo_root,
-        env={**os.environ, "DOCKER_HOST": ""},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, f"act -l failed:\n{res.stdout}\n{res.stderr}"
-
-    scheduled_jobs: set[str] = set()
-    for line in res.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0].isdigit():
-            scheduled_jobs.add(parts[1])
-
-    for job_id in case.expected_jobs:
-        assert job_id in scheduled_jobs, (
-            f"Expected job {job_id!r} in {scheduled_jobs} for {case.name}"
-        )
-
-
-@dataclass(frozen=True)
-class BlastRadiusScenario:
-    """Declarative Tier-1 blast-radius scenario for ``ci.yml``.
-
-    Args:
-        name: Human-readable path type / scenario label.
-        files_changed: Representative modified file paths.
-        event_name: Triggering GitHub event (``pull_request`` or ``push``).
-        labels: Active PR labels (e.g. ``ci:local-only``, ``ci:skip-mutation``).
-        mutation_has_affected: Whether ``mutation-plan`` finds affected packages.
-        async_ci: Whether ``vars.HEXAQUEUE_ASYNC_CI == 'true'``.
-        expected_jobs: Exact set of ``ci.yml`` job IDs expected to run.
-        expected_local_only: Whether ``cluster-probe`` forces ``local-only=true``.
-        expected_ci_success_deferred: Whether ``ci-success`` defers status to ``ci-finalize.yml``.
-    """
-
-    name: str
-    files_changed: tuple[str, ...]
-    event_name: str = "pull_request"
-    labels: tuple[str, ...] = ()
-    mutation_has_affected: bool = False
-    async_ci: bool = False
-    expected_jobs: frozenset[str] = frozenset()
-    expected_local_only: bool = False
-    expected_ci_success_deferred: bool = False
+    failures = evaluate_workflow_cases(_repo_root(request), WORKFLOW_CASES, tmp_path)
+    assert failures == [], "\n".join(failures)
 
 
 def simulate_ci_blast_radius(
@@ -222,7 +105,7 @@ def simulate_ci_blast_radius(
     scenario: BlastRadiusScenario,
 ) -> tuple[set[str], bool, bool]:
     """Simulate ``ci.yml`` path filters, job ``if:`` conditions, and async deferral."""
-    regexes = _extract_path_regexes(ci_data)
+    regexes = extract_path_filter_regexes(ci_data)
     iac = any(regexes["iac"].search(p) for p in scenario.files_changed)
     e2e = any(regexes["e2e"].search(p) for p in scenario.files_changed)
     diagrams = any(regexes["diagrams"].search(p) for p in scenario.files_changed)
@@ -575,3 +458,53 @@ def test_ci_blast_radius_scenarios(
     assert jobs == set(scenario.expected_jobs)
     assert local_only is scenario.expected_local_only
     assert ci_success_deferred is scenario.expected_ci_success_deferred
+
+
+def test_negative_blast_radius_scenarios(request: pytest.FixtureRequest) -> None:
+    """Verify negative BlastRadiusScenario expectations catch misconfigured gating."""
+    ci_data = _load_ci_yaml(_repo_root(request))
+
+    docs_only = BlastRadiusScenario(
+        name="negative-docs-only",
+        files_changed=("README.md",),
+        mutation_has_affected=False,
+    )
+    docs_jobs, docs_local, docs_deferred = simulate_ci_blast_radius(ci_data, docs_only)
+    assert docs_local is False
+    assert docs_deferred is False
+    for forbidden in (
+        "iac-gate",
+        "e2e-a11y",
+        "architecture-diagrams",
+        "ci-workflow-tests",
+    ):
+        assert forbidden not in docs_jobs
+
+    skip_mut = BlastRadiusScenario(
+        name="negative-skip-mutation",
+        files_changed=("packages/hexaqueue_core/src/hexaqueue_core/domain/job.py",),
+        labels=("ci:skip-mutation",),
+        mutation_has_affected=True,
+    )
+    skip_jobs, _, _ = simulate_ci_blast_radius(ci_data, skip_mut)
+    assert "mutation-verification" not in skip_jobs
+
+    push_main = BlastRadiusScenario(
+        name="negative-push-main",
+        files_changed=("packages/hexaqueue_core/src/hexaqueue_core/domain/job.py",),
+        event_name="push",
+        mutation_has_affected=True,
+    )
+    push_jobs, _, _ = simulate_ci_blast_radius(ci_data, push_main)
+    assert "mutation-verification" not in push_jobs
+    assert "architecture-diagrams" not in push_jobs
+
+    async_local = BlastRadiusScenario(
+        name="negative-async-local-only",
+        files_changed=("packages/hexaqueue_core/src/hexaqueue_core/domain/job.py",),
+        labels=("ci:local-only",),
+        async_ci=True,
+    )
+    _, async_local_flag, async_deferred = simulate_ci_blast_radius(ci_data, async_local)
+    assert async_local_flag is True
+    assert async_deferred is False
