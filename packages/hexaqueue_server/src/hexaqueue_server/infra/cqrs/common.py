@@ -9,7 +9,7 @@ Notes/Architectural Intent:
 import asyncio
 import concurrent.futures
 from collections.abc import Coroutine
-from typing import Any, cast
+from typing import Any
 
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.domain.exceptions import PermissionDeniedError
@@ -44,7 +44,7 @@ def run_coro_sync[T](coro: Coroutine[Any, Any, T]) -> T:
         return loop.run_until_complete(coro)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return cast("T", pool.submit(asyncio.run, coro).result())
+        return pool.submit(asyncio.run, coro).result()
 
 
 def _extract_job_owner(job: JobSpec) -> str:
