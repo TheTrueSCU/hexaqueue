@@ -542,6 +542,9 @@ class ClusterCqrsMixin(BaseCqrsService):
         if not qry.elevate:
             msg = "Permission denied: Reading notification settings requires operator or admin elevation."
             raise PermissionDeniedError(msg)
+        remote_get = getattr(self.controller, "get_notification_settings", None)
+        if callable(remote_get):
+            return await remote_get()
         dispatcher = getattr(self.controller, "_dispatcher", None)
         if dispatcher is not None and hasattr(dispatcher, "routing"):
             return dispatcher.routing.masked()
@@ -561,6 +564,9 @@ class ClusterCqrsMixin(BaseCqrsService):
             runs_default=list(cmd.runs_default),
             cooldown_seconds=cmd.cooldown_seconds,
         )
+        remote_update = getattr(self.controller, "update_notification_settings", None)
+        if callable(remote_update):
+            return await remote_update(new_routing)
         dispatcher = getattr(self.controller, "_dispatcher", None)
         if dispatcher is not None and hasattr(dispatcher, "update_routing"):
             dispatcher.update_routing(new_routing)
@@ -573,6 +579,9 @@ class ClusterCqrsMixin(BaseCqrsService):
         if not cmd.elevate:
             msg = "Permission denied: Sending test notifications requires operator or admin elevation."
             raise PermissionDeniedError(msg)
+        remote_test = getattr(self.controller, "send_test_notification", None)
+        if callable(remote_test):
+            return await remote_test(cmd.category, cmd.message)
         dispatcher = getattr(self.controller, "_dispatcher", None)
         if dispatcher is None or not hasattr(dispatcher, "notification_port"):
             return {

@@ -29,6 +29,10 @@ from hexaqueue_core.domain.explainability import (
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.node import ComputeNodeProfile
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationRoutingConfig,
+)
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.retry import DeadLetterRecord
 from hexaqueue_core.domain.suite import SuiteSpec
@@ -727,6 +731,70 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
             json_body={"target_job_ids": list(target_job_ids)},
         )
         return DagRewindReport.model_validate(data)
+
+    async def get_notification_settings(self) -> NotificationRoutingConfig:
+        """Fetch active category-routed Apprise notification settings from remote controller.
+
+        Returns:
+            Masked ``NotificationRoutingConfig`` from ``GET /v1/cluster/notifications/settings``.
+
+        Raises:
+            HexaqueueError: If the controller request fails or denies access.
+        """
+        data = await self._request("GET", "/v1/cluster/notifications/settings")
+        return NotificationRoutingConfig.model_validate(data)
+
+    async def update_notification_settings(
+        self,
+        config: NotificationRoutingConfig,
+    ) -> NotificationRoutingConfig:
+        """Persist updated Apprise notification settings on the remote controller.
+
+        Args:
+            config: Updated category-routed notification configuration.
+
+        Returns:
+            Persisted and masked ``NotificationRoutingConfig`` from ``PUT /v1/cluster/notifications/settings``.
+
+        Raises:
+            HexaqueueError: If the controller request fails or denies access.
+        """
+        data = await self._request(
+            "PUT",
+            "/v1/cluster/notifications/settings",
+            json_body=config.model_dump(mode="json"),
+        )
+        return NotificationRoutingConfig.model_validate(data)
+
+    async def send_test_notification(
+        self,
+        category: NotificationAlertCategory,
+        message: str | None = None,
+    ) -> dict[str, object]:
+        """Trigger a synthetic test alert on the remote controller.
+
+        Args:
+            category: Target notification routing category to test.
+            message: Optional custom test message body.
+
+        Returns:
+            Delivery summary dict from ``POST /v1/cluster/notifications/test``.
+
+        Raises:
+            HexaqueueError: If the controller request fails or denies access.
+        """
+        data = await self._request(
+            "POST",
+            "/v1/cluster/notifications/test",
+            json_body={"category": category.value, "message": message},
+        )
+        if isinstance(data, dict):
+            return dict(data)
+        return {
+            "delivered": False,
+            "category": category.value,
+            "target_count": 0,
+        }
 
 
 __all__ = [
