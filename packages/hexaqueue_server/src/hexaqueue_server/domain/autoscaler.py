@@ -10,16 +10,18 @@ Notes/Architectural Intent:
 import contextlib
 import os
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
 from hexastack_core.adapters.circuit_breaker.in_memory import InMemoryCircuitBreaker
 from hexastack_core.ports.circuit_breaker import CircuitBreakerPort, CircuitState
+from hexastack_core.ports.notification import NotificationPriority
 from pydantic import BaseModel, ConfigDict, Field
 
 from hexaqueue_core.domain.exceptions import HexaqueueError
+from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.pool import (
     AutoscalerDecision,
     InstancePoolState,
@@ -287,6 +289,7 @@ class BudgetAwareInstancePoolAutoscaler:
         circuit_cooldown_seconds: float = 300.0,
         circuit_breaker: CircuitBreakerPort | None = None,
         credit_pacing: CreditPacingPolicy | None = None,
+        alert_callback: Callable[..., Any] | None = None,
     ) -> None:
         """Initialize autoscaler engine.
 
@@ -303,6 +306,7 @@ class BudgetAwareInstancePoolAutoscaler:
                 recovery_timeout_seconds=circuit_cooldown_seconds)``).
             credit_pacing: Optional ``CreditPacingPolicy`` metering promotional credits
                 over their remaining lifetime and locking burst pools to 0 upon expiry.
+            alert_callback: Optional callback invoked for circuit/budget operational alerts.
         """
         self._governors = governors or {}
         self._budget_port = budget_port
@@ -325,6 +329,36 @@ class BudgetAwareInstancePoolAutoscaler:
         self._circuit_tripped_until: dict[str, float] = {}
         self._circuit_reasons: dict[str, str] = {}
         self._circuit_trip_counts: dict[str, int] = {}
+        self._alert_callback = alert_callback
+
+    def set_alert_callback(self, callback: Callable[..., Any] | None) -> None:
+        """Attach an operational alert callback (e.g. NotificationDispatcher.dispatch_ops_alert)."""
+        self._alert_callback = callback
+
+    def _emit_alert(
+        self,
+        category: NotificationAlertCategory,
+        dedup_key: str,
+        title: str,
+        body: str,
+        *,
+        priority: NotificationPriority = NotificationPriority.HIGH,
+        tags: list[str] | None = None,
+    ) -> None:
+        """Invoke alert callback safely without propagating notification errors."""
+        if self._alert_callback is None:
+            return
+        try:
+            self._alert_callback(
+                category,
+                dedup_key,
+                title,
+                body,
+                priority=priority,
+                tags=tags,
+            )
+        except Exception:  # noqa: BLE001
+            return
 
     @property
     def credit_pacing(self) -> CreditPacingPolicy | None:
@@ -394,15 +428,35 @@ class BudgetAwareInstancePoolAutoscaler:
         self._circuit_tripped_until[pool_id] = ts + backoff
         self._circuit_reasons[pool_id] = reason
         self._scale_up_started_at.pop(pool_id, None)
+        self._emit_alert(
+            NotificationAlertCategory.OPS_CRITICAL,
+            f"circuit-open:{pool_id}",
+            f"[Hexaqueue] Burst Pool Circuit OPEN ({pool_id})",
+            f"Pool {pool_id} tripped circuit breaker (trips={trips}, cooldown={backoff:.0f}s): {reason}",
+            priority=NotificationPriority.HIGH,
+            tags=["circuit", "ops_critical", "hexaqueue"],
+        )
 
     def reset_circuit(self, pool_id: str) -> None:
         """Reset circuit breaker state via CircuitBreakerPort once pool recovers."""
+        was_tripped = (
+            pool_id in self._circuit_tripped_until or pool_id in self._circuit_reasons
+        )
         self._circuit_breaker.record_success(pool_id)
         self._circuit_breaker.reset(pool_id)
         self._circuit_tripped_until.pop(pool_id, None)
         self._circuit_reasons.pop(pool_id, None)
         self._circuit_trip_counts.pop(pool_id, None)
         self._scale_up_started_at.pop(pool_id, None)
+        if was_tripped:
+            self._emit_alert(
+                NotificationAlertCategory.OPS_INFO,
+                f"circuit-closed:{pool_id}",
+                f"[Hexaqueue] Burst Pool Circuit CLOSED ({pool_id})",
+                f"Pool {pool_id} circuit breaker recovered and reset to CLOSED.",
+                priority=NotificationPriority.NORMAL,
+                tags=["circuit", "recovery", "hexaqueue"],
+            )
 
     def register_governor(
         self, pool_id: str, governor: InstancePoolGovernorPort
@@ -454,16 +508,25 @@ class BudgetAwareInstancePoolAutoscaler:
                                 "scaling burst pool to 0"
                             ),
                         )
+                    budget_reason = (
+                        f"Scale-up throttled by budget strategy {strategy_label}: "
+                        "burst ceiling is 0"
+                    )
+                    self._emit_alert(
+                        NotificationAlertCategory.BUDGET,
+                        f"budget-throttle:{pool.pool_id}",
+                        f"[Hexaqueue] Budget Throttled ({pool.pool_id})",
+                        budget_reason,
+                        priority=NotificationPriority.HIGH,
+                        tags=["budget", "throttle", "hexaqueue"],
+                    )
                     return AutoscalerDecision(
                         pool_id=pool.pool_id,
                         action="THROTTLED_BUDGET",
                         current_nodes=pool.current_nodes,
                         target_nodes=0,
                         pending_jobs=pending_jobs,
-                        reason=(
-                            f"Scale-up throttled by budget strategy {strategy_label}: "
-                            "burst ceiling is 0"
-                        ),
+                        reason=budget_reason,
                     )
                 effective_max = min(effective_max, paced_max)
 
@@ -490,16 +553,25 @@ class BudgetAwareInstancePoolAutoscaler:
                 available_budget is not None
                 and available_budget < self._min_budget_reserve
             ):
+                reserve_reason = (
+                    f"Scale-up throttled: available budget {available_budget:.2f} "
+                    f"below required reserve {self._min_budget_reserve:.2f}"
+                )
+                self._emit_alert(
+                    NotificationAlertCategory.BUDGET,
+                    f"budget-reserve:{pool.pool_id}",
+                    f"[Hexaqueue] Budget Reserve Reached ({pool.pool_id})",
+                    reserve_reason,
+                    priority=NotificationPriority.HIGH,
+                    tags=["budget", "throttle", "hexaqueue"],
+                )
                 return AutoscalerDecision(
                     pool_id=pool.pool_id,
                     action="THROTTLED_BUDGET",
                     current_nodes=pool.current_nodes,
                     target_nodes=pool.current_nodes,
                     pending_jobs=pending_jobs,
-                    reason=(
-                        f"Scale-up throttled: available budget {available_budget:.2f} "
-                        f"below required reserve {self._min_budget_reserve:.2f}"
-                    ),
+                    reason=reserve_reason,
                 )
 
             target = min(

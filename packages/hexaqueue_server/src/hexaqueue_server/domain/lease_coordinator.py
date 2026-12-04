@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from hexastack_core.ports.logging import LoggingPort
+from hexastack_core.ports.notification import NotificationPriority
 
 from hexaqueue_core.domain.coordination import (
     CrossLoopAsyncCondition,
@@ -35,6 +36,7 @@ from hexaqueue_core.domain.lease import (
     WorkerRegistration,
 )
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
+from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.pool import (
     AutoscalerDecision,
     ClusterScalingSnapshot,
@@ -112,6 +114,7 @@ class SliceLeaseCoordinator:
         pool_ids: Sequence[str] | None = None,
         accepting_jobs: bool | None = None,
         intake_pause_reason: str | None = None,
+        alert_callback: Any | None = None,
     ) -> None:
         self._storage_port = storage_port
         self._collateral_service = collateral_service
@@ -157,6 +160,7 @@ class SliceLeaseCoordinator:
             self._intake_pause_reason = intake_pause_reason.strip() or None
         if self._accepting_jobs:
             self._intake_pause_reason = None
+        self._alert_callback = alert_callback
 
         # Queue tracking
         self._pending_tasks: deque[SliceTaskDescriptor] = deque()
@@ -168,6 +172,33 @@ class SliceLeaseCoordinator:
         self._session_reports: dict[str, list[SliceOutcomeResponse]] = {}
         self._session_events: dict[str, asyncio.Event] = {}
         self._session_leased_events: dict[str, asyncio.Event] = {}
+
+    def set_alert_callback(self, callback: Any | None) -> None:
+        """Attach an operational alert callback (e.g. NotificationDispatcher.dispatch_ops_alert)."""
+        self._alert_callback = callback
+
+    def _emit_alert(
+        self,
+        category: NotificationAlertCategory,
+        dedup_key: str,
+        title: str,
+        body: str,
+        *,
+        priority: NotificationPriority = NotificationPriority.HIGH,
+        tags: list[str] | None = None,
+    ) -> None:
+        """Invoke alert callback safely without propagating notification errors."""
+        if self._alert_callback is None:
+            return
+        with contextlib.suppress(Exception):
+            self._alert_callback(
+                category,
+                dedup_key,
+                title,
+                body,
+                priority=priority,
+                tags=tags,
+            )
 
     def set_controller(self, controller: Any) -> None:
         """Attach scheduler controller to coordinator for job lifecycle synchronizations.
@@ -1371,6 +1402,16 @@ class SliceLeaseCoordinator:
                         job_id=job_id,
                         reason="Lease expired; reclaimed for re-execution",
                     )
+
+        if reclaimed:
+            self._emit_alert(
+                NotificationAlertCategory.OPS_CRITICAL,
+                "leases-reclaimed",
+                f"[Hexaqueue] {len(reclaimed)} Expired Lease(s) Reclaimed",
+                f"Reclaimed expired leases: {', '.join(reclaimed)}",
+                priority=NotificationPriority.HIGH,
+                tags=["leases", "workers", "hexaqueue"],
+            )
 
         return reclaimed
 

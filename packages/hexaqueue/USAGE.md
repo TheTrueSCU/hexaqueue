@@ -262,6 +262,7 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 │ pool      Inspect cloud compute worker pool scaling status and instance      │
 │           health.                                                            │
 │ intake    Pause, resume, or inspect cluster job intake state                 │
+│ notify    Inspect, configure, and test Apprise cluster notification routing  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -354,6 +355,24 @@ Usage: hq cluster journal [OPTIONS]
 │            -f  --no-follow    <bool>  Continuously follow journal stream     │
 │                                       [default: f]                           │
 │ --help                        <bool>  Show this message and exit.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster notify`
+
+```text
+Usage: hq cluster notify [OPTIONS] COMMAND [ARGS]...
+
+ Inspect, configure, and test Apprise cluster notification routing
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ status  Display active Apprise notification routing settings (secrets        │
+│         masked).                                                             │
+│ set     Update and persist category-routed Apprise notification settings.    │
+│ test    Send a synthetic test alert to configured Apprise channels.          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

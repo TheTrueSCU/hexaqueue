@@ -40,17 +40,24 @@ from hexaqueue_core.domain.cqrs import (
     GetCollateralDownloadUrlQuery,
     GetDeadLetterQueueQuery,
     GetFairShareTreeQuery,
+    GetNotificationSettingsQuery,
     GetQueueStatsQuery,
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
+    SendTestNotificationCommand,
     SetClusterIntakeCommand,
     SettleBudgetCommand,
     UnpinCollateralCommand,
+    UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.domain.explainability import FairShareTreeReport
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationRoutingConfig,
+)
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.settings import (
     ResolvedNamespaceSettings,
@@ -87,6 +94,40 @@ class ClusterIntakeUpdateRequest(BaseModel):
     )
 
 
+class NotificationSettingsUpdateRequest(BaseModel):
+    """Request payload for updating category-routed Apprise notification settings."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ops_critical: list[str] = Field(
+        default_factory=list, description="Critical ops alert URLs"
+    )
+    ops_info: list[str] = Field(
+        default_factory=list, description="Informational ops alert URLs"
+    )
+    budget: list[str] = Field(default_factory=list, description="Budget alert URLs")
+    runs_default: list[str] = Field(
+        default_factory=list, description="Default run/job fallback URLs"
+    )
+    cooldown_seconds: float = Field(
+        default=300.0, ge=0.0, description="Deduplication cooldown in seconds"
+    )
+
+
+class NotificationTestRequest(BaseModel):
+    """Request payload for sending a synthetic test notification."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    category: NotificationAlertCategory = Field(
+        default=NotificationAlertCategory.OPS_CRITICAL,
+        description="Target routing category to test",
+    )
+    message: str | None = Field(
+        default=None, description="Optional custom test message body"
+    )
+
+
 def _env_defaults_for_namespace(namespace: str) -> dict[str, Any]:
     """Compute startup env defaults for well-known settings namespaces."""
     if namespace == SettingNamespace.BUDGET:
@@ -100,7 +141,27 @@ def _env_defaults_for_namespace(namespace: str) -> dict[str, Any]:
             "accepting_jobs": accepting,
             "reason": None if accepting else (raw_reason or None),
         }
+    if namespace == SettingNamespace.NOTIFICATIONS:
+        return NotificationRoutingConfig.from_env().model_dump(mode="json")
     return {}
+
+
+async def _persist_notification_settings(
+    request: Request,
+    body: NotificationSettingsUpdateRequest,
+    actor_id: str,
+) -> None:
+    """Persist notification routing settings under SettingNamespace.NOTIFICATIONS."""
+    di: ContainerPort | None = getattr(request.app.state, "container", None)
+    if di is None or ClusterSettingsPort not in di:
+        return
+    settings_port = di.resolve(ClusterSettingsPort)
+    await settings_port.save_namespace(
+        SettingNamespace.NOTIFICATIONS,
+        body.model_dump(mode="json"),
+        env_defaults=_env_defaults_for_namespace(SettingNamespace.NOTIFICATIONS),
+        updated_by=actor_id,
+    )
 
 
 async def _sync_and_persist_cluster_intake(
@@ -510,6 +571,63 @@ def create_cluster_router() -> APIRouter:
         return await _sync_and_persist_cluster_intake(request, body, snapshot, user_id)
 
     @router.get(
+        "/cluster/notifications/settings",
+        response_model=NotificationRoutingConfig,
+        summary="Get active category-routed Apprise notification settings (secrets masked)",
+    )
+    def get_notification_settings(
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> NotificationRoutingConfig:
+        user_id, is_elevated = auth
+        qry = GetNotificationSettingsQuery(user_id=user_id, elevate=is_elevated)
+        return _dispatch(pipeline, qry)
+
+    @router.put(
+        "/cluster/notifications/settings",
+        response_model=NotificationRoutingConfig,
+        summary="Update and persist category-routed Apprise notification settings",
+    )
+    async def update_notification_settings(
+        request: Request,
+        body: NotificationSettingsUpdateRequest,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> NotificationRoutingConfig:
+        user_id, is_elevated = auth
+        cmd = UpdateNotificationSettingsCommand(
+            user_id=user_id,
+            elevate=is_elevated,
+            ops_critical=body.ops_critical,
+            ops_info=body.ops_info,
+            budget=body.budget,
+            runs_default=body.runs_default,
+            cooldown_seconds=body.cooldown_seconds,
+        )
+        result: NotificationRoutingConfig = _dispatch(pipeline, cmd)
+        await _persist_notification_settings(request, body, user_id)
+        return result
+
+    @router.post(
+        "/cluster/notifications/test",
+        response_model=dict[str, Any],
+        summary="Send a synthetic test alert to configured Apprise notification channels",
+    )
+    def send_test_notification(
+        body: NotificationTestRequest,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> dict[str, Any]:
+        user_id, is_elevated = auth
+        cmd = SendTestNotificationCommand(
+            user_id=user_id,
+            elevate=is_elevated,
+            category=body.category,
+            message=body.message,
+        )
+        return _dispatch(pipeline, cmd)
+
+    @router.get(
         "/cluster/settings",
         response_model=list[ResolvedNamespaceSettings],
         dependencies=[Depends(get_auth_context)],
@@ -611,4 +729,6 @@ def create_cluster_router() -> APIRouter:
 __all__ = [
     "ClusterIntakeUpdateRequest",
     "create_cluster_router",
+    "NotificationSettingsUpdateRequest",
+    "NotificationTestRequest",
 ]

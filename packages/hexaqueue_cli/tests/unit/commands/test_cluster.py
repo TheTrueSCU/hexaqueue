@@ -1046,6 +1046,64 @@ def test_cluster_intake_status_pause_resume_commands() -> None:
         assert mock_resume.call_args.kwargs["payload"] == {"accepting_jobs": True}
 
 
+def test_cluster_notify_status_set_test_commands() -> None:
+    """Verify 'hq cluster notify status|set|test' call server API and format output."""
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={
+            "ops_critical": ["ntfy://********/ops"],
+            "ops_info": [],
+            "budget": [],
+            "runs_default": [],
+            "cooldown_seconds": 120.0,
+        },
+    ) as mock_req:
+        status_res = runner.invoke(
+            app, ["cluster", "notify", "status", "--format", "json"]
+        )
+        assert status_res.exit_code == 0
+        assert "ops_critical" in status_res.output
+
+        set_res = runner.invoke(
+            app,
+            [
+                "cluster",
+                "notify",
+                "set",
+                "--ops-critical",
+                "ntfy://tok@ntfy.sh/ops",
+                "--cooldown",
+                "120",
+                "--token",
+                "tok",
+            ],
+        )
+        assert set_res.exit_code == 0
+        assert "updated" in set_res.output
+        assert mock_req.call_args.kwargs["payload"]["ops_critical"] == [
+            "ntfy://tok@ntfy.sh/ops"
+        ]
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={"delivered": True, "category": "ops_critical", "target_count": 1},
+    ):
+        test_res = runner.invoke(
+            app,
+            [
+                "cluster",
+                "notify",
+                "test",
+                "--category",
+                "ops_critical",
+                "--token",
+                "tok",
+            ],
+        )
+        assert test_res.exit_code == 0
+        assert "delivered" in test_res.output
+
+
 def test_cluster_pool_cmd_remote_failure() -> None:
     """Verify 'hq cluster pool' propagates exit code when remote SSH command fails."""
     with (

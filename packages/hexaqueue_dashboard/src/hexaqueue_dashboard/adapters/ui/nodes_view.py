@@ -24,15 +24,19 @@ from diagrams.oci.database import Autonomous
 from diagrams.oci.storage import ObjectStorage
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_command
+from hexastack_ui.adapters.nicegui import dispatch_command, dispatch_query
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import (
     CreateBastionSessionCommand,
+    GetNotificationSettingsQuery,
     ReconcileCapacityCommand,
+    SendTestNotificationCommand,
     SetClusterIntakeCommand,
+    UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
@@ -880,6 +884,111 @@ def _render_intake_badge(scaling: ClusterScalingSnapshot) -> None:
     )
 
 
+def _split_csv_urls(raw: str) -> list[str]:
+    """Split comma-separated Apprise URLs into a stripped list."""
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _render_notifications_button(
+    pipeline: ExecutionPipeline | None,
+    identity: Identity | None,
+) -> None:
+    """Render operator/admin role-gated Notifications settings drawer trigger."""
+    if pipeline is None or identity is None:
+        return
+    if not any(r in identity.roles for r in ("admin", "operator")):
+        return
+
+    async def _open_notifications_dialog() -> None:
+        current = await dispatch_query(
+            pipeline,
+            GetNotificationSettingsQuery(user_id=identity.user_id, elevate=True),
+        )
+        with (
+            ui.dialog() as dialog,
+            ui.card().classes(
+                "w-[520px] max-w-full p-5 bg-slate-900 border border-slate-700"
+            ),
+        ):
+            ui.label("Cluster Notification Settings (Apprise)").classes(
+                "text-base font-semibold text-slate-100"
+            )
+            ops_crit_in = ui.input(
+                "ops_critical URLs (comma-separated)",
+                value=", ".join(current.ops_critical),
+            ).classes("w-full")
+            ops_info_in = ui.input(
+                "ops_info URLs (comma-separated)",
+                value=", ".join(current.ops_info),
+            ).classes("w-full")
+            budget_in = ui.input(
+                "budget URLs (comma-separated)",
+                value=", ".join(current.budget),
+            ).classes("w-full")
+            runs_in = ui.input(
+                "runs_default URLs (comma-separated)",
+                value=", ".join(current.runs_default),
+            ).classes("w-full")
+            cooldown_in = ui.number(
+                "Alert Cooldown (seconds)",
+                value=current.cooldown_seconds,
+                min=0.0,
+            ).classes("w-full")
+
+            async def _save() -> None:
+                await dispatch_command(
+                    pipeline,
+                    UpdateNotificationSettingsCommand(
+                        user_id=identity.user_id,
+                        elevate=True,
+                        ops_critical=_split_csv_urls(str(ops_crit_in.value or "")),
+                        ops_info=_split_csv_urls(str(ops_info_in.value or "")),
+                        budget=_split_csv_urls(str(budget_in.value or "")),
+                        runs_default=_split_csv_urls(str(runs_in.value or "")),
+                        cooldown_seconds=float(cooldown_in.value or 0.0),
+                    ),
+                )
+                ui.notify("Notification settings updated", type="positive")
+                dialog.close()
+
+            async def _test_alert() -> None:
+                res = await dispatch_command(
+                    pipeline,
+                    SendTestNotificationCommand(
+                        user_id=identity.user_id,
+                        elevate=True,
+                        category=NotificationAlertCategory.OPS_CRITICAL,
+                    ),
+                )
+                ok = bool(isinstance(res, dict) and res.get("delivered"))
+                ui.notify(
+                    "Test alert delivered"
+                    if ok
+                    else "No targets configured or delivery failed",
+                    type="positive" if ok else "warning",
+                )
+
+            with ui.row().classes("w-full justify-end gap-2 mt-3"):
+                ui.button(
+                    "Send Test Alert", icon="notifications_active", on_click=_test_alert
+                ).props(
+                    'dense outline size="sm" color="secondary" aria-label="Send test notification"'
+                )
+                ui.button("Save", icon="save", on_click=_save).props(
+                    'dense size="sm" color="primary" aria-label="Save notification settings"'
+                )
+                ui.button("Close", on_click=dialog.close).props('dense flat size="sm"')
+        dialog.open()
+
+    ui.button(
+        "Notifications",
+        icon="notifications",
+        on_click=_open_notifications_dialog,
+    ).props(
+        'dense outline size="sm" color="secondary" aria-label="Configure cluster notifications"'
+    )
+
+
 def render_burst_pool_status_bar(
     scaling: ClusterScalingSnapshot | None,
     *,
@@ -948,6 +1057,7 @@ def render_burst_pool_status_bar(
                 _render_intake_badge(scaling)
 
             with ui.row().classes("items-center gap-2"):
+                _render_notifications_button(pipeline, identity)
                 _render_intake_toggle_button(pipeline, identity, scaling, on_reconciled)
                 _render_reconcile_button(pipeline, identity, on_reconciled)
 

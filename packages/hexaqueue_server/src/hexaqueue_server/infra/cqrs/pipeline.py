@@ -37,6 +37,7 @@ from hexaqueue_core.domain.cqrs import (
     GetJobQuery,
     GetLogsQuery,
     GetNodesQuery,
+    GetNotificationSettingsQuery,
     GetQueueStatsQuery,
     GetRunStatusQuery,
     GetTenantBalanceQuery,
@@ -57,6 +58,7 @@ from hexaqueue_core.domain.cqrs import (
     RequestLogUploadUrlCommand,
     ReserveBudgetCommand,
     RewindRunCommand,
+    SendTestNotificationCommand,
     SetClusterIntakeCommand,
     SettleBudgetCommand,
     SettleSegmentCommand,
@@ -64,6 +66,7 @@ from hexaqueue_core.domain.cqrs import (
     SubmitRunCommand,
     SubmitSuiteCommand,
     UnpinCollateralCommand,
+    UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.ports.budget import BudgetAccountingPort
 from hexaqueue_core.ports.logging import LogChunk
@@ -272,6 +275,18 @@ def create_hexaqueue_execution_pipeline(
         lambda cmd: run_coro_sync(service.handle_set_cluster_intake(cmd)),
     )
 
+    command_reg.register(UpdateNotificationSettingsCommand)
+    handler_reg.register(
+        UpdateNotificationSettingsCommand,
+        lambda cmd: run_coro_sync(service.handle_update_notification_settings(cmd)),
+    )
+
+    command_reg.register(SendTestNotificationCommand)
+    handler_reg.register(
+        SendTestNotificationCommand,
+        lambda cmd: run_coro_sync(service.handle_send_test_notification(cmd)),
+    )
+
     # Queries
     query_reg.register(GetRunStatusQuery)
     handler_reg.register(
@@ -403,6 +418,12 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         GetClusterScalingQuery,
         lambda qry: run_coro_sync(service.handle_get_cluster_scaling(qry)),
+    )
+
+    query_reg.register(GetNotificationSettingsQuery)
+    handler_reg.register(
+        GetNotificationSettingsQuery,
+        lambda qry: run_coro_sync(service.handle_get_notification_settings(qry)),
     )
 
     pipeline = ExecutionPipeline(
