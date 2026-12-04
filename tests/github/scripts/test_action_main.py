@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import base64
+import json
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -95,3 +96,27 @@ def test_hydrate_cluster_env_uses_runner_temp_and_masks_secrets(
     assert "HEXAQUEUE_CLUSTER_HOST=10.0.0.1" in env_text
     assert f"HEXAQUEUE_SSH_KEY={ssh_key}" in env_text
     assert "HEXAQUEUE_SSH_KEY_B64" not in env_text
+
+
+def test_resolve_head_sha_prefers_pull_request_head_sha(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    load_gh_script: Callable[[str], ModuleType],
+) -> None:
+    """Verify _resolve_head_sha uses pull_request.head.sha instead of merge commit GITHUB_SHA."""
+    action_main = load_gh_script("action_main")
+    event_file = tmp_path / "event.json"
+    event_file.write_text(
+        json.dumps({"pull_request": {"head": {"sha": "abc123prhead"}}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_SHA", "merge999sha")
+    resolved_pr = action_main._resolve_head_sha()
+    assert resolved_pr == "abc123prhead"
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    resolved_push = action_main._resolve_head_sha()
+    assert resolved_push == "merge999sha"
