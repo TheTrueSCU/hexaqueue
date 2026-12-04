@@ -611,9 +611,12 @@ async def _wait_for_completion_or_disconnect(
             return True, False
         return False, False
 
+    stop_watch = asyncio.Event()
+
     async def _watch_disconnect() -> None:
-        while not await request.is_disconnected():
-            await asyncio.sleep(poll_interval)
+        while not stop_watch.is_set() and not await request.is_disconnected():
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stop_watch.wait(), timeout=poll_interval)
 
     wait_task = asyncio.create_task(completion_ev.wait())
     disconnect_task = asyncio.create_task(_watch_disconnect())
@@ -623,6 +626,7 @@ async def _wait_for_completion_or_disconnect(
             timeout=timeout,
             return_when=asyncio.FIRST_COMPLETED,
         )
+        stop_watch.set()
         for pending_task in pending:
             pending_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -636,6 +640,7 @@ async def _wait_for_completion_or_disconnect(
             return False, True
         return True, False
     finally:
+        stop_watch.set()
         for task in (wait_task, disconnect_task):
             if not task.done():
                 task.cancel()
