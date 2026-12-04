@@ -646,6 +646,10 @@ jobs:
           done
 
           if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]; then
+            gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
+              -f state="pending" \
+              -f context="ci-success" \
+              -f description="Async Hexaqueue mutation run in progress" || true
             echo "⏳ Async CI enabled with active cluster and dispatched mutation run: deferring ci-success Commit Status to ci-finalize.yml."
             if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
               {
