@@ -59,10 +59,11 @@ class JobsTableUIState:
 
 @dataclass
 class RunsTreeUIState:
-    """Expanded node and windowed history limit state for the Runs & DAG tree."""
+    """Expanded node, prefix-grouping toggle, and windowed history limit state."""
 
     expanded_nodes: set[str] = field(default_factory=set)
     history_limit: int = 50
+    auto_group_prefixes: bool = True
 
 
 @dataclass

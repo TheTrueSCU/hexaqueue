@@ -272,3 +272,129 @@ async def test_runs_tree_hierarchical_groups_and_selection(
     await select_cbs[0](SimpleNamespace(value="group:r-hier:packages/core"))
     has_group_header = any("Group: packages/core" in lbl for lbl in labels)
     assert has_group_header is True
+
+
+@pytest.mark.asyncio
+async def test_runs_tree_common_prefix_grouping_respects_explicit_group_path(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+) -> None:
+    """Verify common-prefix grouping nests ungrouped CI jobs without overriding explicit group_path."""
+    labels: list[str] = []
+    select_cbs: list[Any] = []
+
+    def _cap_label(text: str = "", *_a: object, **_k: Any) -> Any:
+        labels.append(str(text))
+        return fake_el()
+
+    def _cap_tree(*_a: object, **kwargs: Any) -> Any:
+        if "on_select" in kwargs:
+            select_cbs.append(kwargs["on_select"])
+        return fake_el()
+
+    fake_ui = SimpleNamespace(
+        label=_cap_label,
+        tree=_cap_tree,
+        dialog=lambda *_a, **_k: fake_el(),
+        card=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        column=lambda *_a, **_k: fake_el(),
+        button=lambda *_a, **_k: fake_el(),
+        html=lambda *_a, **_k: fake_el(),
+        notify=lambda *_a, **_k: None,
+        navigate=SimpleNamespace(reload=lambda: None, to=lambda *_a, **_k: None),
+        switch=lambda *_a, **_k: fake_el(),
+        timer=lambda *_a, **_k: fake_el(),
+    )
+    monkeypatch.setattr(runs_mod, "ui", fake_ui)
+    monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(logs_mod, "ui", fake_ui)
+
+    explicit_job = JobSpec(
+        id="j-exp-1",
+        run_id="r-prefix",
+        name="mutation-hexaqueue_server-custom",
+        command="echo custom",
+        group_path=("dsl-stage", "custom"),
+        status=JobStatus(state=JobState.PENDING),
+    )
+    ungrouped_names = [
+        "mutation-hexaqueue_server-batch-0-op0",
+        "mutation-hexaqueue_server-batch-0-op1",
+        "mutation-hexaqueue_server-batch-1",
+        "mutation-hexaqueue_server-batch-2",
+        "standalone-lint",
+    ]
+    ungrouped_jobs = [
+        JobSpec(
+            id=f"j-u-{i}",
+            run_id="r-prefix",
+            name=name,
+            command="echo ok",
+            status=JobStatus(state=JobState.PENDING),
+        )
+        for i, name in enumerate(ungrouped_names)
+    ]
+
+    all_jobs = [explicit_job, *ungrouped_jobs]
+    run_report = RunStatusReport(
+        run_id="r-prefix",
+        name="CI Run [github-action-42]",
+        state=RunState.RUNNING,
+        total_jobs=len(all_jobs),
+        completed_jobs=0,
+        failed_jobs=0,
+        pending_jobs=len(all_jobs),
+        running_jobs=0,
+        owner="ci",
+        created_at=datetime(2026, 12, 4, 10, 0, tzinfo=UTC),
+    )
+
+    # 1. Explicit group_path stays top-level; ungrouped batch jobs nest by common prefix
+    nodes = runs_mod.build_run_tree_nodes([run_report], all_jobs)
+    children = nodes[0]["children"]
+    assert isinstance(children, list)
+    child_ids = [c["id"] for c in children]
+    assert "group:r-prefix:dsl-stage" in child_ids
+    assert "prefix:r-prefix:::mutation-hexaqueue_server-batch" in child_ids
+    assert "job:j-u-4" in child_ids
+
+    batch_node = next(
+        c
+        for c in children
+        if c["id"] == "prefix:r-prefix:::mutation-hexaqueue_server-batch"
+    )
+    assert batch_node["total_jobs"] == 4
+    batch_children = batch_node["children"]
+    assert isinstance(batch_children, list)
+    assert any(
+        c["id"] == "prefix:r-prefix:::mutation-hexaqueue_server-batch-0"
+        for c in batch_children
+    )
+
+    # 2. auto_group_prefixes=False disables prefix grouping completely
+    flat_nodes = runs_mod.build_run_tree_nodes(
+        [run_report], all_jobs, auto_group_prefixes=False
+    )
+    flat_children = flat_nodes[0]["children"]
+    assert isinstance(flat_children, list)
+    flat_ids = [c["id"] for c in flat_children]
+    assert "group:r-prefix:dsl-stage" in flat_ids
+    assert all(not str(cid).startswith("prefix:") for cid in flat_ids)
+
+    # 3. Selecting auto-grouped prefix node opens group inspection drawer with matching jobs
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    await controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id="r-prefix", name="CI Run [github-action-42]"),
+            jobs=all_jobs,
+        )
+    )
+    pipeline = create_hexaqueue_execution_pipeline(controller=controller)
+    ident = Identity(user_id="rjdw", roles=frozenset({"admin"}))
+    runs_mod.render_runs_section(pipeline, ident, [run_report], all_jobs)
+    await select_cbs[0](
+        SimpleNamespace(value="prefix:r-prefix:::mutation-hexaqueue_server-batch-0")
+    )
+    assert any("mutation-hexaqueue_server-batch-0" in lbl for lbl in labels)

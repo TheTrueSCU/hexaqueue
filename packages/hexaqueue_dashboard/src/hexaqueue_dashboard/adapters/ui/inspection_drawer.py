@@ -1127,6 +1127,7 @@ async def open_group_inspection_drawer(
     group_path: Sequence[str],
     all_jobs: list[JobSpec],
     *,
+    group_jobs_override: list[JobSpec] | None = None,
     on_mutated: Callable[[], Awaitable[None]] | None = None,
     on_filter_run: Callable[[str], None] | None = None,
     drawer_host: Any = None,
@@ -1140,17 +1141,23 @@ async def open_group_inspection_drawer(
         run_report: Parent RunStatusReport instance.
         group_path: Hierarchical group path prefix segments to inspect.
         all_jobs: All jobs in the current snapshot.
+        group_jobs_override: Optional explicit job list for auto-grouped prefix nodes.
         on_mutated: Optional async callback invoked after lifecycle mutations.
         on_filter_run: Optional callback to filter the jobs table to this group.
         drawer_host: Optional persistent NiceGUI container outside refreshable blocks.
         drawer_state: Optional DrawerUIState for live in-place updates.
     """
     prefix = tuple(group_path)
-    group_jobs = [
-        job
-        for job in all_jobs
-        if job.run_id == run_report.run_id and job.group_path[: len(prefix)] == prefix
-    ]
+    group_jobs = (
+        list(group_jobs_override)
+        if group_jobs_override is not None
+        else [
+            job
+            for job in all_jobs
+            if job.run_id == run_report.run_id
+            and job.group_path[: len(prefix)] == prefix
+        ]
+    )
 
     resolved_host = drawer_state.host if drawer_state is not None else drawer_host
     host_ctx: Any = nullcontext()
