@@ -1810,7 +1810,7 @@ requires-dist = [
     { name = "hexastack-core", specifier = ">=0.11.0" },
     { name = "hexastack-cqrs", specifier = ">=0.11.0" },
     { name = "hexastack-db", specifier = ">=0.11.0" },
-    { name = "hexastack-events", extras = ["apprise"], specifier = ">=0.11.0" },
+    { name = "hexastack-events", extras = ["apprise"], specifier = ">=0.13.2" },
     { name = "hexastack-fastapi", specifier = ">=0.13.1" },
     { name = "hexastack-grpc", specifier = ">=0.11.0" },
     { name = "hexastack-logging", specifier = ">=0.11.0" },
@@ -2027,7 +2027,7 @@ wheels = [
 
 [[package]]
 name = "hexastack-events"
-version = "0.13.0"
+version = "0.13.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cloudevents" },
@@ -2036,9 +2036,9 @@ dependencies = [
     { name = "msgspec" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9a/4b/a299eabb832c80410ad8cbc704852d36409f781af206f775dea3c9978be7/hexastack_events-0.13.0.tar.gz", hash = "sha256:e483cd9a4efe6047afe83bea0b1fdaaced5a923b8749810b0c1e7f7dcde20d78", size = 42663, upload-time = "2026-11-28T15:07:50.33Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a2/13/e9fcc4d82526f5717923842de1cddf9c4b449f06af4f6246f086dffad742/hexastack_events-0.13.2.tar.gz", hash = "sha256:d3f6f9e059e2ab8bc297c8c3d53d8ffa42baa970f38a83425e23425854028c3e", size = 42700, upload-time = "2026-12-05T03:54:00.882Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/36/fc2043890e77480b05665f87f844ace625dfaee75881e6a16d71d0098618/hexastack_events-0.13.0-py3-none-any.whl", hash = "sha256:63fabd5e7da88ba2eb865943f1adfbc5570ce679bf7c54ff1ac0b5fa77121567", size = 60637, upload-time = "2026-11-28T15:07:37.214Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/ee/32f3dac1e8c7b2eda8b16d7d53d1e68ef5cb612b6394de5ec9c828ceaa77/hexastack_events-0.13.2-py3-none-any.whl", hash = "sha256:2ffb0cd39ad7797ea90da1aa2376b5ff5e15b4542e1f440c304d5f9d359d892e", size = 60677, upload-time = "2026-12-05T03:53:45.409Z" },
 ]
 
 [package.optional-dependencies]
