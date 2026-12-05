@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -42,8 +43,40 @@ def _run_finalize_async(
     jobs_idx_file = tmp_path / "jobs_idx"
     jobs_idx_file.write_text("0", encoding="utf-8")
     responses = jobs_responses or [f"0 {gh_failed_jobs}"]
+    json_responses: list[str] = []
+    for resp in responses:
+        in_prog_str, failed_str = resp.split()
+        in_prog = int(in_prog_str)
+        failed = int(failed_str)
+        jobs: list[dict[str, object]] = [
+            {
+                "name": "CI Success (All Required Checks)",
+                "status": "in_progress",
+                "conclusion": None,
+            },
+            {"name": "ci-success", "status": "queued", "conclusion": None},
+            {"name": "ok-job", "status": "completed", "conclusion": "success"},
+            {"name": "skip-job", "status": "completed", "conclusion": "skipped"},
+        ]
+        for idx in range(in_prog):
+            jobs.append(
+                {
+                    "name": f"running-{idx}",
+                    "status": "in_progress",
+                    "conclusion": None,
+                }
+            )
+        for idx in range(max(0, failed - in_prog)):
+            jobs.append(
+                {
+                    "name": f"failed-{idx}",
+                    "status": "completed",
+                    "conclusion": "failure",
+                }
+            )
+        json_responses.append(json.dumps([{"jobs": jobs}]))
     responses_file = tmp_path / "jobs_responses.txt"
-    responses_file.write_text("\n".join(responses) + "\n", encoding="utf-8")
+    responses_file.write_text("\n".join(json_responses) + "\n", encoding="utf-8")
 
     fake_gh = bin_dir / "gh"
     fake_gh.write_text(
