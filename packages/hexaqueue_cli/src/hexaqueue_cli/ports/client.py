@@ -447,6 +447,8 @@ class ClientPort(ABC):
     async def purge_unused_collateral(
         self,
         dry_run: bool = False,
+        all_owners: bool = False,
+        target_user_id: str | None = None,
         user_id: str = "default",
         elevate: bool = False,
     ) -> PurgeUnusedCollateralResult:
@@ -454,6 +456,9 @@ class ClientPort(ABC):
 
         Args:
             dry_run: Preview eligible bundles without deleting.
+            all_owners: Purge across all owners (requires ``elevate=True``).
+            target_user_id: Optional target owner to purge (requires ``elevate=True``
+                when ``target_user_id != user_id``).
             user_id: Requesting user identity.
             elevate: Administrative privilege elevation flag.
 

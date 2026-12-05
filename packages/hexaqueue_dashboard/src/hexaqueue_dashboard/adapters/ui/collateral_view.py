@@ -626,6 +626,7 @@ def _open_purge_unused_dialog(
                         PurgeUnusedCollateralCommand(
                             user_id=identity.user_id,
                             elevate=is_admin,
+                            all_owners=is_admin,
                             dry_run=False,
                         ),
                     )

@@ -271,11 +271,40 @@ class ClusterCqrsMixin(BaseCqrsService):
         """Handle PurgeUnusedCollateralCommand with strict RBAC and active-usage guards.
 
         Args:
-            cmd: Command payload specifying caller identity, elevation, and dry-run mode.
+            cmd: Command payload specifying caller identity, scope, elevation, and dry-run mode.
 
         Returns:
             ``PurgeUnusedCollateralResult`` summarizing purged/eligible bundles and bytes.
+
+        Raises:
+            PermissionDeniedError: If ``all_owners=True`` or ``target_user_id != user_id``
+                is requested without explicit administrative elevation.
         """
+        if cmd.all_owners and not cmd.elevate:
+            msg = (
+                "Purging unused collateral across all owners requires explicit "
+                "administrative elevation (--admin / elevate=true)."
+            )
+            raise PermissionDeniedError(msg)
+        if (
+            cmd.target_user_id is not None
+            and cmd.target_user_id != cmd.user_id
+            and not cmd.elevate
+        ):
+            msg = (
+                f"Purging unused collateral for user '{cmd.target_user_id}' requires "
+                "explicit administrative elevation (--admin / elevate=true)."
+            )
+            raise PermissionDeniedError(msg)
+
+        target_owner: str | None
+        if cmd.all_owners:
+            target_owner = None
+        elif cmd.target_user_id is not None:
+            target_owner = cmd.target_user_id
+        else:
+            target_owner = cmd.user_id
+
         bundles = await self.collateral_service.list_bundles()
         jobs = await self.controller.list_jobs()
         active_collateral_ids = {
@@ -290,7 +319,7 @@ class ClusterCqrsMixin(BaseCqrsService):
         skipped_in_use_count = 0
 
         for bundle in bundles:
-            if not cmd.elevate and bundle.owner != cmd.user_id:
+            if target_owner is not None and bundle.owner != target_owner:
                 continue
             if bundle.tier == CollateralTier.PERMANENT:
                 continue

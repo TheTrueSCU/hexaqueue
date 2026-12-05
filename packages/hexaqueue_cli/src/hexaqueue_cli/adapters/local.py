@@ -726,12 +726,18 @@ class LocalClientAdapter(ClientPort):
     async def purge_unused_collateral(
         self,
         dry_run: bool = False,
+        all_owners: bool = False,
+        target_user_id: str | None = None,
         user_id: str = "default",
         elevate: bool = False,
     ) -> PurgeUnusedCollateralResult:
         """Purge unused TEMPORARY collateral bundles without waiting for TTL expiry."""
         cmd = PurgeUnusedCollateralCommand(
-            dry_run=dry_run, user_id=user_id, elevate=elevate
+            dry_run=dry_run,
+            all_owners=all_owners,
+            target_user_id=target_user_id,
+            user_id=user_id,
+            elevate=elevate,
         )
         res: PurgeUnusedCollateralResult = await self._execute_async(
             cmd, user_id=user_id, elevate=elevate

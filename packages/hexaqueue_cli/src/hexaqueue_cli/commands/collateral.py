@@ -473,10 +473,21 @@ def purge_unused_collateral_cmd(
     all_owners: bool = typer.Option(
         False,
         "--all",
-        help="Purge unused temporary bundles across all owners (requires admin elevation)",
+        help="Purge unused temporary bundles across all owners (admin only)",
+    ),
+    target_user: str | None = typer.Option(
+        None,
+        "--target-user",
+        "--owner",
+        help="Purge unused temporary bundles for a specific user (admin only if not self)",
     ),
     user: str = typer.Option(
         "default", "--user", "-u", help="Requesting user identity"
+    ),
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Assert explicit administrative elevation",
     ),
     format_type: str = format_option(),
     url: str | None = url_option(),
@@ -485,8 +496,10 @@ def purge_unused_collateral_cmd(
 
     Args:
         dry_run: Preview eligible bundles and reclaimable bytes without deleting.
-        all_owners: Elevate to purge across all owners.
+        all_owners: Purge across all owners (requires ``--admin``).
+        target_user: Target owner whose unused temporary bundles to purge.
         user: Requesting user identity.
+        admin: Explicit administrative elevation flag.
         format_type: Output presentation format.
         url: Optional remote controller base URL.
     """
@@ -497,8 +510,10 @@ def purge_unused_collateral_cmd(
         try:
             res = await client.purge_unused_collateral(
                 dry_run=dry_run,
+                all_owners=all_owners,
+                target_user_id=target_user,
                 user_id=user,
-                elevate=all_owners,
+                elevate=admin,
             )
             if resolved_fmt == "json":
                 console.print(

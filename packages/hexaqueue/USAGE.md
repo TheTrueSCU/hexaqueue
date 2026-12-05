@@ -803,8 +803,10 @@ Usage: hq collateral purge-unused [OPTIONS]
 
  Args:
  dry_run: Preview eligible bundles and reclaimable bytes without deleting.
- all_owners: Elevate to purge across all owners.
+ all_owners: Purge across all owners (requires ``--admin``).
+ target_user: Target owner whose unused temporary bundles to purge.
  user: Requesting user identity.
+ admin: Explicit administrative elevation flag.
  format_type: Output presentation format.
  url: Optional remote controller base URL.
 
@@ -812,10 +814,14 @@ Usage: hq collateral purge-unused [OPTIONS]
 │ --dry-run                       <bool>  Preview eligible unused temporary    │
 │                                         bundles without deleting             │
 │ --all                           <bool>  Purge unused temporary bundles       │
-│                                         across all owners (requires admin    │
-│                                         elevation)                           │
+│                                         across all owners (admin only)       │
+│ --target-user,--owner           <str>   Purge unused temporary bundles for a │
+│                                         specific user (admin only if not     │
+│                                         self)                                │
 │ --user                  -u      <str>   Requesting user identity             │
 │                                         [default: default]                   │
+│ --admin                         <bool>  Assert explicit administrative       │
+│                                         elevation                            │
 │ --format                -f      <str>   Output presentation format (table,   │
 │                                         json, markdown, rich, plain, auto).  │
 │                                         [default: table]                     │

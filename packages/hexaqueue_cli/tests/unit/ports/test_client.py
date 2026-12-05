@@ -368,6 +368,8 @@ class DummyClient(ClientPort):
     async def purge_unused_collateral(
         self,
         dry_run: bool = False,
+        all_owners: bool = False,
+        target_user_id: str | None = None,
         user_id: str = "default",
         elevate: bool = False,
     ) -> PurgeUnusedCollateralResult:

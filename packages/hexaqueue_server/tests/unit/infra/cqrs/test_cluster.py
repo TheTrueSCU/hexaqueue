@@ -235,21 +235,56 @@ def test_purge_unused_collateral_respects_rbac_pins_and_active_jobs(
     assert dry_res.reclaimed_bytes == 100
     assert dry_res.skipped_in_use_count == 2
 
-    # Actual purge as alice deletes only alice's unused temporary bundle
+    # Non-admin purge --all or target_user != self is denied
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            PurgeUnusedCollateralCommand(
+                user_id="alice", elevate=False, all_owners=True
+            )
+        )
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            PurgeUnusedCollateralCommand(
+                user_id="alice", elevate=False, target_user_id="bob"
+            )
+        )
+
+    # Purge self via target_user_id == user_id works without admin
     alice_res = pipeline.execute(
-        PurgeUnusedCollateralCommand(user_id="alice", elevate=False, dry_run=False)
+        PurgeUnusedCollateralCommand(
+            user_id="alice", elevate=False, target_user_id="alice", dry_run=False
+        )
     )
     assert alice_res.deleted_ids == [unused_alice.id]
     assert alice_res.deleted_count == 1
     assert alice_res.reclaimed_bytes == 100
 
-    # Elevated purge deletes bob's unused temporary bundle, still keeps pinned/active/perm
-    admin_res = pipeline.execute(
-        PurgeUnusedCollateralCommand(user_id="admin", elevate=True, dry_run=False)
+    # Elevated purge for specific user targets only that user; elevated --all purges remaining
+    unused_carol = pipeline.execute(
+        RegisterCollateralCommand(
+            name="carol-unused.tar.gz",
+            checksum_sha256="6" * 64,
+            size_bytes=600,
+            tier=CollateralTier.TEMPORARY,
+            user_id="carol",
+        )
     )
-    assert admin_res.deleted_ids == [unused_bob.id]
-    assert admin_res.reclaimed_bytes == 500
-    assert admin_res.skipped_in_use_count == 2
+    bob_res = pipeline.execute(
+        PurgeUnusedCollateralCommand(
+            user_id="admin", elevate=True, target_user_id="bob", dry_run=False
+        )
+    )
+    assert bob_res.deleted_ids == [unused_bob.id]
+    assert bob_res.reclaimed_bytes == 500
+
+    admin_all_res = pipeline.execute(
+        PurgeUnusedCollateralCommand(
+            user_id="admin", elevate=True, all_owners=True, dry_run=False
+        )
+    )
+    assert admin_all_res.deleted_ids == [unused_carol.id]
+    assert admin_all_res.reclaimed_bytes == 600
+    assert admin_all_res.skipped_in_use_count == 2
 
     remaining_ids = {
         b.id

@@ -528,22 +528,34 @@ class PurgeUnusedCollateralCommand(Command):
 
     Args:
         user_id: Submitting user identity.
-        elevate: Explicit administrative privilege elevation flag (``--all``).
+        elevate: Explicit administrative privilege elevation flag.
+        all_owners: When True, purge across all owners (requires ``elevate=True``).
+        target_user_id: Optional specific owner to purge (requires ``elevate=True``
+            when ``target_user_id != user_id``).
         dry_run: When True, compute eligible bundles and bytes without deleting.
 
     Notes/Architectural Intent:
-        Never deletes ``CollateralTier.PERMANENT`` bundles, pinned bundles
-        (``active_pin_count > 0``), or bundles referenced by any non-terminal job.
-        Non-admin callers only purge their own unused TEMPORARY bundles.
+        Supports three scopes: mine (default), specific user (``target_user_id``),
+        and all owners (``all_owners=True``). Never deletes ``CollateralTier.PERMANENT``
+        bundles, pinned bundles (``active_pin_count > 0``), or bundles referenced by
+        any non-terminal job.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    all_owners: bool = Field(
+        default=False,
+        description="Purge unused temporary bundles across all owners (admin only)",
+    )
     dry_run: bool = Field(
         default=False, description="Preview eligible bundles without deleting"
     )
     elevate: bool = Field(
         default=False, description="Explicit administrative elevation flag"
+    )
+    target_user_id: str | None = Field(
+        default=None,
+        description="Optional target owner whose unused temporary bundles to purge",
     )
     user_id: str = Field(default="default", description="Submitting user identity")
 

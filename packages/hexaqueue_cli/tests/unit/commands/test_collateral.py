@@ -138,7 +138,7 @@ def test_cli_collateral_full_lifecycle(tmp_path: Path) -> None:
     assert del_ok.exit_code == 0
     assert col_id in del_ok.stdout
 
-    # Purge-unused dry-run & live invocation
+    # Purge-unused dry-run & RBAC checks (mine, user, all)
     purge_res = runner.invoke(
         app,
         ["collateral", "purge-unused", "--dry-run", "--user", "alice", "-f", "json"],
@@ -147,3 +147,30 @@ def test_cli_collateral_full_lifecycle(tmp_path: Path) -> None:
     purge_payload = json.loads(purge_res.stdout)
     assert purge_payload["dry_run"] is True
     assert "reclaimed_bytes" in purge_payload
+
+    purge_all_denied = runner.invoke(
+        app,
+        ["collateral", "purge-unused", "--all", "--user", "alice"],
+    )
+    assert purge_all_denied.exit_code == 1
+
+    purge_other_denied = runner.invoke(
+        app,
+        ["collateral", "purge-unused", "--target-user", "bob", "--user", "alice"],
+    )
+    assert purge_other_denied.exit_code == 1
+
+    purge_all_ok = runner.invoke(
+        app,
+        [
+            "collateral",
+            "purge-unused",
+            "--all",
+            "--admin",
+            "--user",
+            "alice",
+            "-f",
+            "json",
+        ],
+    )
+    assert purge_all_ok.exit_code == 0
