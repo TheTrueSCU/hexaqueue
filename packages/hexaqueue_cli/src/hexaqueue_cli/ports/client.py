@@ -9,6 +9,7 @@ from hexaqueue_core.domain.collateral import (
     CollateralKind,
     CollateralTier,
 )
+from hexaqueue_core.domain.cqrs import PurgeUnusedCollateralResult
 from hexaqueue_core.domain.explainability import (
     FairShareTreeReport,
     SchedulingDecisionReport,
@@ -440,6 +441,24 @@ class ClientPort(ABC):
 
         Returns:
             List of evicted collateral bundle identifiers.
+        """
+
+    @abstractmethod
+    async def purge_unused_collateral(
+        self,
+        dry_run: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> PurgeUnusedCollateralResult:
+        """Purge unused TEMPORARY collateral bundles without waiting for TTL expiry.
+
+        Args:
+            dry_run: Preview eligible bundles without deleting.
+            user_id: Requesting user identity.
+            elevate: Administrative privilege elevation flag.
+
+        Returns:
+            ``PurgeUnusedCollateralResult`` summarizing purged/eligible bundles and bytes.
         """
 
     @abstractmethod

@@ -45,6 +45,8 @@ from hexaqueue_core.domain.cqrs import (
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
+    PurgeUnusedCollateralCommand,
+    PurgeUnusedCollateralResult,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
     SendTestNotificationCommand,
@@ -195,6 +197,15 @@ async def _sync_and_persist_cluster_intake(
             updated_by=actor_id,
         )
     return snapshot
+
+
+class PurgeUnusedCollateralRequest(BaseModel):
+    """Request body for ``POST /v1/collateral/purge-unused``."""
+
+    dry_run: bool = Field(
+        default=False,
+        description="When true, return eligible bundles and bytes without deleting",
+    )
 
 
 def create_cluster_router() -> APIRouter:
@@ -451,6 +462,24 @@ def create_cluster_router() -> APIRouter:
             high_watermark_bytes=cmd.high_watermark_bytes,
             user_id=user_id,
             elevate=is_elevated,
+        )
+        return _dispatch(pipeline, effective_cmd)
+
+    @router.post(
+        "/collateral/purge-unused",
+        response_model=PurgeUnusedCollateralResult,
+        summary="Purge unused temporary collateral bundles from CAS storage",
+    )
+    def purge_unused_collateral(
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        req: PurgeUnusedCollateralRequest | None = None,
+    ) -> PurgeUnusedCollateralResult:
+        user_id, is_elevated = auth
+        effective_cmd = PurgeUnusedCollateralCommand(
+            user_id=user_id,
+            elevate=is_elevated,
+            dry_run=req.dry_run if req is not None else False,
         )
         return _dispatch(pipeline, effective_cmd)
 

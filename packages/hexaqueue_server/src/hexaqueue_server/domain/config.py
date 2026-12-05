@@ -459,6 +459,90 @@ class ServerSecurityConfig(BaseModel):
     )
 
 
+def _parse_optional_positive_int(raw: str | None, default: int | None) -> int | None:
+    """Parse an optional positive integer environment override (0/'none' disables)."""
+    if raw is None:
+        return default
+    cleaned = raw.strip().lower()
+    if cleaned in ("", "none", "null", "off", "0"):
+        return None
+    if cleaned.isdigit():
+        val = int(cleaned)
+        if val >= 1:
+            return val
+    return default
+
+
+class CollateralGcConfig(BaseModel):
+    """Configuration for periodic CAS collateral garbage collection.
+
+    Args:
+        enabled: Whether to run ``CollateralGcRunner`` in the server lifespan.
+        interval_seconds: Seconds between periodic GC eviction sweeps.
+        max_age_seconds: Default TTL in seconds for temporary bundles without per-bundle TTL
+            (``None`` disables age-based eviction for bundles without explicit TTL).
+        high_watermark_bytes: Optional temporary storage ceiling triggering LRU eviction.
+
+    Notes/Architectural Intent:
+        Allows operators to tune or disable background CAS garbage collection via
+        ``[server.collateral_gc]`` in TOML or ``HEXAQUEUE_COLLATERAL_GC_*`` env vars.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    enabled: bool = Field(
+        default=True,
+        description="Enable background CollateralGcRunner daemon",
+    )
+    high_watermark_bytes: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional temporary storage high-watermark ceiling in bytes",
+    )
+    interval_seconds: float = Field(
+        default=300.0,
+        gt=0.0,
+        description="Interval in seconds between background collateral GC sweeps",
+    )
+    max_age_seconds: int | None = Field(
+        default=86400,
+        ge=1,
+        description="Default TTL in seconds for temporary collateral bundles",
+    )
+
+    @classmethod
+    def from_env(cls) -> Self:
+        """Build ``CollateralGcConfig`` applying ``HEXAQUEUE_COLLATERAL_GC_*`` overrides.
+
+        Returns:
+            Validated ``CollateralGcConfig`` instance.
+        """
+        enabled = _parse_flag_bool(os.environ.get("HEXAQUEUE_COLLATERAL_GC_ENABLED"))
+        raw_interval = os.environ.get("HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS")
+        interval = 300.0
+        if raw_interval is not None:
+            try:
+                parsed = float(raw_interval)
+                if parsed > 0.0:
+                    interval = parsed
+            except ValueError:
+                pass
+        max_age = _parse_optional_positive_int(
+            os.environ.get("HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS"),
+            86400,
+        )
+        high_watermark = _parse_optional_positive_int(
+            os.environ.get("HEXAQUEUE_COLLATERAL_GC_HIGH_WATERMARK_BYTES"),
+            None,
+        )
+        return cls(
+            enabled=True if enabled is None else enabled,
+            interval_seconds=interval,
+            max_age_seconds=max_age,
+            high_watermark_bytes=high_watermark,
+        )
+
+
 class ServerConfig(BaseModel):
     """Server lifecycle and networking configuration model.
 
@@ -477,6 +561,10 @@ class ServerConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    collateral_gc: CollateralGcConfig = Field(
+        default_factory=CollateralGcConfig.from_env,
+        description="Periodic CAS collateral garbage collection settings",
+    )
     engine: str = Field(
         default="uvicorn",
         description="HTTP/ASGI server engine ('uvicorn' or 'granian')",
@@ -579,6 +667,7 @@ class ServerConfig(BaseModel):
 
 
 __all__ = [
+    "CollateralGcConfig",
     "McpConfig",
     "McpToolConfig",
     "ServerConfig",

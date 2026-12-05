@@ -137,3 +137,13 @@ def test_cli_collateral_full_lifecycle(tmp_path: Path) -> None:
     )
     assert del_ok.exit_code == 0
     assert col_id in del_ok.stdout
+
+    # Purge-unused dry-run & live invocation
+    purge_res = runner.invoke(
+        app,
+        ["collateral", "purge-unused", "--dry-run", "--user", "alice", "-f", "json"],
+    )
+    assert purge_res.exit_code == 0
+    purge_payload = json.loads(purge_res.stdout)
+    assert purge_payload["dry_run"] is True
+    assert "reclaimed_bytes" in purge_payload

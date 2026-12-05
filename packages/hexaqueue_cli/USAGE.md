@@ -574,16 +574,24 @@ Usage: hq collateral [OPTIONS] COMMAND [ARGS]...
 │ --help        <bool>  Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ push     Stage and register a collateral artifact for compute execution.     │
-│ stage    Stage and register a collateral artifact for compute execution.     │
-│ list     List collateral bundles visible to the requesting identity.         │
-│ inspect  Inspect detailed metadata and URIs for a single collateral bundle.  │
-│ promote  Promote a TEMPORARY collateral bundle to PERMANENT retention tier.  │
-│ pin      Pin a collateral bundle to prevent eviction during active usage.    │
-│ unpin    Unpin a collateral bundle to allow garbage collection reclamation.  │
-│ delete   Delete an unused collateral bundle from CAS storage.                │
-│ evict    Trigger garbage collection eviction for expired temporary           │
-│          collateral.                                                         │
+│ push          Stage and register a collateral artifact for compute           │
+│               execution.                                                     │
+│ stage         Stage and register a collateral artifact for compute           │
+│               execution.                                                     │
+│ list          List collateral bundles visible to the requesting identity.    │
+│ inspect       Inspect detailed metadata and URIs for a single collateral     │
+│               bundle.                                                        │
+│ promote       Promote a TEMPORARY collateral bundle to PERMANENT retention   │
+│               tier.                                                          │
+│ pin           Pin a collateral bundle to prevent eviction during active      │
+│               usage.                                                         │
+│ unpin         Unpin a collateral bundle to allow garbage collection          │
+│               reclamation.                                                   │
+│ delete        Delete an unused collateral bundle from CAS storage.           │
+│ evict         Trigger garbage collection eviction for expired temporary      │
+│               collateral.                                                    │
+│ purge-unused  Purge all unused TEMPORARY collateral bundles immediately      │
+│               without waiting for TTL.                                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -785,6 +793,39 @@ Usage: hq collateral promote [OPTIONS] {collateral_id}
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
+#### `hq collateral purge-unused`
+
+```text
+Usage: hq collateral purge-unused [OPTIONS]
+
+ Purge all unused TEMPORARY collateral bundles immediately without waiting for
+ TTL.
+
+ Args:
+ dry_run: Preview eligible bundles and reclaimable bytes without deleting.
+ all_owners: Elevate to purge across all owners.
+ user: Requesting user identity.
+ format_type: Output presentation format.
+ url: Optional remote controller base URL.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --dry-run                       <bool>  Preview eligible unused temporary    │
+│                                         bundles without deleting             │
+│ --all                           <bool>  Purge unused temporary bundles       │
+│                                         across all owners (requires admin    │
+│                                         elevation)                           │
+│ --user                  -u      <str>   Requesting user identity             │
+│                                         [default: default]                   │
+│ --format                -f      <str>   Output presentation format (table,   │
+│                                         json, markdown, rich, plain, auto).  │
+│                                         [default: table]                     │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
 #### `hq collateral push`
 
 ```text
@@ -924,6 +965,16 @@ Usage: hq collateral unpin [OPTIONS] {collateral_id}
 │                                         set HEXAQUEUE_CONTROLLER_URL /       │
 │                                         HEXAQUEUE_URL).                      │
 │ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq collateral without`
+
+```text
+Usage: hq collateral [OPTIONS] COMMAND [ARGS]...
+Try 'hq collateral --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'without'.                                                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

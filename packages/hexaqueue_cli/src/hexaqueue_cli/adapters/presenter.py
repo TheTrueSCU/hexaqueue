@@ -22,7 +22,7 @@ from rich.tree import Tree
 from hexaqueue_cli.domain.models import ClusterStatsReport
 from hexaqueue_cli.domain.options import OutputFormat
 from hexaqueue_core.domain.bastion import BastionSession
-from hexaqueue_core.domain.collateral import CollateralBundle
+from hexaqueue_core.domain.collateral import CollateralBundle, CollateralTier
 from hexaqueue_core.domain.explainability import (
     FairShareNodeReport,
     FairShareTreeReport,
@@ -938,22 +938,25 @@ class CliPresenter:
 
         if fmt == OutputFormat.MARKDOWN.value:
             lines = [
-                "| Collateral ID | Filename | Owner | Tier | Kind | State | Size (B) | Pins |",
-                "|---|---|---|---|---|---|---|---|",
+                "| Collateral ID | Filename | Owner | Tier | Kind | State | Size (B) | Pins | TTL |",
+                "|---|---|---|---|---|---|---|---|---|",
             ]
             for b in bundles:
+                ttl_str = self._format_collateral_ttl(b)
                 lines.append(
                     f"| `{b.id}` | {b.filename} | {b.owner} | {b.tier.value} "
-                    f"| {b.kind.value} | {b.state.value} | {b.size_bytes} | {b.active_pin_count} |"
+                    f"| {b.kind.value} | {b.state.value} | {b.size_bytes} | {b.active_pin_count} | {ttl_str} |"
                 )
             self._console.print("\n".join(lines), soft_wrap=True)
             return
 
         if fmt == OutputFormat.PLAIN.value:
             for b in bundles:
+                ttl_str = self._format_collateral_ttl(b)
                 self._console.print(
                     f"COLLATERAL={b.id} NAME={b.filename} OWNER={b.owner} "
-                    f"TIER={b.tier.value} STATE={b.state.value} SIZE={b.size_bytes} PINS={b.active_pin_count}",
+                    f"TIER={b.tier.value} STATE={b.state.value} SIZE={b.size_bytes} "
+                    f"PINS={b.active_pin_count} TTL={ttl_str}",
                     soft_wrap=True,
                 )
             return
@@ -967,6 +970,7 @@ class CliPresenter:
         table.add_column("State", style="green")
         table.add_column("Size", justify="right")
         table.add_column("Pins", justify="right")
+        table.add_column("TTL", justify="right")
         for b in bundles:
             table.add_row(
                 b.id,
@@ -977,8 +981,33 @@ class CliPresenter:
                 b.state.value,
                 str(b.size_bytes),
                 str(b.active_pin_count),
+                self._format_collateral_ttl(b),
             )
         self._console.print(table)
+
+    @staticmethod
+    def _format_collateral_ttl(bundle: CollateralBundle) -> str:
+        """Format remaining TTL label for CLI collateral listings."""
+        if bundle.tier == CollateralTier.PERMANENT:
+            return "Permanent"
+        if bundle.ttl_seconds is None:
+            return "Default"
+        from datetime import UTC, datetime, timedelta
+
+        expires_at = bundle.last_accessed_at + timedelta(seconds=bundle.ttl_seconds)
+        remaining = (expires_at - datetime.now(UTC)).total_seconds()
+        if remaining <= 0:
+            return "Expired"
+        total_mins = int(remaining // 60)
+        if total_mins >= 1440:
+            days, rem_mins = divmod(total_mins, 1440)
+            return f"{days}d {rem_mins // 60}h"
+        if total_mins >= 60:
+            hours, mins = divmod(total_mins, 60)
+            return f"{hours}h {mins}m"
+        if total_mins >= 1:
+            return f"{total_mins}m"
+        return f"{int(remaining)}s"
 
     def render_collateral_detail(
         self,

@@ -53,6 +53,8 @@ from hexaqueue_core.domain.cqrs import (
     PinCollateralCommand,
     PresignedDownloadUrl,
     PromoteCollateralCommand,
+    PurgeUnusedCollateralCommand,
+    PurgeUnusedCollateralResult,
     RegisterCollateralCommand,
     ReleaseJobCommand,
     SubmitRunCommand,
@@ -717,6 +719,21 @@ class LocalClientAdapter(ClientPort):
             elevate=elevate,
         )
         res: list[str] = await self._execute_async(
+            cmd, user_id=user_id, elevate=elevate
+        )
+        return res
+
+    async def purge_unused_collateral(
+        self,
+        dry_run: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> PurgeUnusedCollateralResult:
+        """Purge unused TEMPORARY collateral bundles without waiting for TTL expiry."""
+        cmd = PurgeUnusedCollateralCommand(
+            dry_run=dry_run, user_id=user_id, elevate=elevate
+        )
+        res: PurgeUnusedCollateralResult = await self._execute_async(
             cmd, user_id=user_id, elevate=elevate
         )
         return res
