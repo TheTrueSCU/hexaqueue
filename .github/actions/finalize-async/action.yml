@@ -126,10 +126,10 @@ runs:
           elapsed=0
 
           while true; do
-            counts=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}/jobs?per_page=100" \
+            counts=$(gh api --paginate --slurp "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}/jobs?per_page=100" \
               --jq '[
-                ([.jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .status != "completed")] | length),
-                ([.jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .conclusion != "success" and .conclusion != "skipped")] | length)
+                ([.[].jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .status != "completed")] | length),
+                ([.[].jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .conclusion != "success" and .conclusion != "skipped")] | length)
               ] | "\(.[0]) \(.[1])"')
             read -r in_progress_jobs failed_jobs <<< "$counts"
             if [ "${in_progress_jobs:-0}" -eq 0 ]; then
