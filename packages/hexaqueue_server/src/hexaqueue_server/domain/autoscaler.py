@@ -329,6 +329,7 @@ class BudgetAwareInstancePoolAutoscaler:
         self._circuit_tripped_until: dict[str, float] = {}
         self._circuit_reasons: dict[str, str] = {}
         self._circuit_trip_counts: dict[str, int] = {}
+        self._budget_alert_states: dict[str, str] = {}
         self._alert_callback = alert_callback
 
     def set_alert_callback(self, callback: Callable[..., Any] | None) -> None:
@@ -359,6 +360,46 @@ class BudgetAwareInstancePoolAutoscaler:
             )
         except Exception:  # noqa: BLE001
             return
+
+    def _emit_budget_alert_if_changed(
+        self,
+        pool_id: str,
+        state_key: str,
+        dedup_key: str,
+        title: str,
+        body: str,
+    ) -> None:
+        """Emit a budget alert only when the pool's budget-throttle state changes."""
+        if self._budget_alert_states.get(pool_id) == state_key:
+            return
+        self._budget_alert_states[pool_id] = state_key
+        self._emit_alert(
+            NotificationAlertCategory.BUDGET,
+            dedup_key,
+            title,
+            body,
+            priority=NotificationPriority.HIGH,
+            tags=["budget", "throttle", "hexaqueue"],
+        )
+
+    def _clear_budget_alert_if_recovered(
+        self,
+        pool: InstancePoolState,
+        available_budget: float | None,
+    ) -> None:
+        """Clear latched budget-alert state once pacing and reserve allow scaling."""
+        if pool.pool_id not in self._budget_alert_states:
+            return
+        paced_ok = (
+            self._credit_pacing is None
+            or self._credit_pacing.recommended_max_nodes(hard_ceiling=pool.max_nodes)
+            > 0
+        )
+        reserve_ok = (
+            available_budget is None or available_budget >= self._min_budget_reserve
+        )
+        if paced_ok and reserve_ok:
+            self._budget_alert_states.pop(pool.pool_id, None)
 
     @property
     def credit_pacing(self) -> CreditPacingPolicy | None:
@@ -512,13 +553,12 @@ class BudgetAwareInstancePoolAutoscaler:
                         f"Scale-up throttled by budget strategy {strategy_label}: "
                         "burst ceiling is 0"
                     )
-                    self._emit_alert(
-                        NotificationAlertCategory.BUDGET,
+                    self._emit_budget_alert_if_changed(
+                        pool.pool_id,
+                        f"throttle:{strategy_label}",
                         f"budget-throttle:{pool.pool_id}",
                         f"[Hexaqueue] Budget Throttled ({pool.pool_id})",
                         budget_reason,
-                        priority=NotificationPriority.HIGH,
-                        tags=["budget", "throttle", "hexaqueue"],
                     )
                     return AutoscalerDecision(
                         pool_id=pool.pool_id,
@@ -557,13 +597,12 @@ class BudgetAwareInstancePoolAutoscaler:
                     f"Scale-up throttled: available budget {available_budget:.2f} "
                     f"below required reserve {self._min_budget_reserve:.2f}"
                 )
-                self._emit_alert(
-                    NotificationAlertCategory.BUDGET,
+                self._emit_budget_alert_if_changed(
+                    pool.pool_id,
+                    "reserve",
                     f"budget-reserve:{pool.pool_id}",
                     f"[Hexaqueue] Budget Reserve Reached ({pool.pool_id})",
                     reserve_reason,
-                    priority=NotificationPriority.HIGH,
-                    tags=["budget", "throttle", "hexaqueue"],
                 )
                 return AutoscalerDecision(
                     pool_id=pool.pool_id,
@@ -574,6 +613,7 @@ class BudgetAwareInstancePoolAutoscaler:
                     reason=reserve_reason,
                 )
 
+            self._clear_budget_alert_if_recovered(pool, available_budget)
             target = min(
                 effective_max, max(pool.min_nodes, pool.current_nodes + pending_jobs)
             )
@@ -586,6 +626,7 @@ class BudgetAwareInstancePoolAutoscaler:
                 reason=f"Scale-up requested for {pending_jobs} queued jobs",
             )
 
+        self._clear_budget_alert_if_recovered(pool, available_budget)
         if running_jobs == 0 and pool.current_nodes > pool.min_nodes:
             return AutoscalerDecision(
                 pool_id=pool.pool_id,
