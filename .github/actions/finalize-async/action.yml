@@ -51,10 +51,18 @@ inputs:
     description: "Base branch passed to 'hexaqual gh ci-duration'"
     required: false
     default: "main"
+  poll-interval-seconds:
+    description: "Seconds to wait between GitHub Actions job status polls when sibling jobs are in progress"
+    required: false
+    default: "15"
+  poll-timeout-seconds:
+    description: "Maximum seconds to wait for in-progress sibling jobs before evaluating final status"
+    required: false
+    default: "300"
 
 outputs:
   final-state:
-    description: "Resolved Commit Status state ('success' or 'failure')"
+    description: "Resolved Commit Status state ('success', 'failure', or 'skipped')"
     value: ${{ steps.finalize.outputs.final_state }}
   failed-jobs:
     description: "Number of failed/cancelled jobs in the originating workflow run"
@@ -74,10 +82,31 @@ runs:
         HQ_STATUS: ${{ inputs.hexaqueue-status }}
         STATUS_CONTEXT: ${{ inputs.status-context }}
         VERIFY_PART1: ${{ inputs.verify-part1-jobs }}
+        POLL_INTERVAL_SECONDS: ${{ inputs.poll-interval-seconds }}
+        POLL_TIMEOUT_SECONDS: ${{ inputs.poll-timeout-seconds }}
       run: |
         if [ -z "$HEAD_SHA" ]; then
           echo "::error::Missing head-sha for Commit Status reporting."
           exit 1
+        fi
+
+        skip_cancelled() {
+          local reason="$1"
+          echo "⏭️ ${reason}; skipping ${STATUS_CONTEXT} status update and PR comment."
+          echo "final_state=skipped" >> "$GITHUB_OUTPUT"
+          echo "failed_jobs=0" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Async CI Finalization (ADR-009)"
+            echo ""
+            echo "- **CI Run**: \`${GH_RUN_ID:-n/a}\`"
+            echo "- **Hexaqueue Run**: \`${HQ_RUN_ID:-n/a}\` (\`${HQ_STATUS}\`)"
+            echo "- **Status Context**: \`${STATUS_CONTEXT}\` → \`skipped\` (${reason})"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        }
+
+        if [ "$HQ_STATUS" = "CANCELLED" ]; then
+          skip_cancelled "Hexaqueue run was cancelled"
         fi
 
         failed_jobs=0
@@ -86,8 +115,41 @@ runs:
             echo "::error::Missing gh-run-id while verify-part1-jobs=true."
             exit 1
           fi
-          failed_jobs=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}/jobs" \
-            --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length')
+
+          run_conclusion=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}" --jq '.conclusion // ""')
+          if [ "$run_conclusion" = "cancelled" ]; then
+            skip_cancelled "Originating GitHub Actions run ${GH_RUN_ID} was cancelled/superseded"
+          fi
+
+          poll_interval="${POLL_INTERVAL_SECONDS:-15}"
+          poll_timeout="${POLL_TIMEOUT_SECONDS:-300}"
+          elapsed=0
+
+          while true; do
+            counts=$(gh api --paginate --slurp "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}/jobs?per_page=100" \
+              --jq '[
+                ([.[].jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .status != "completed")] | length),
+                ([.[].jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .conclusion != "success" and .conclusion != "skipped")] | length)
+              ] | "\(.[0]) \(.[1])"')
+            read -r in_progress_jobs failed_jobs <<< "$counts"
+            if [ "${in_progress_jobs:-0}" -eq 0 ]; then
+              break
+            fi
+            if [ "$elapsed" -ge "$poll_timeout" ]; then
+              echo "::warning::Timed out after ${elapsed}s waiting for ${in_progress_jobs} sibling job(s) in run ${GH_RUN_ID}."
+              break
+            fi
+            echo "⏳ Waiting ${poll_interval}s for ${in_progress_jobs} in-progress sibling job(s) in run ${GH_RUN_ID}..."
+            sleep "$poll_interval"
+            elapsed=$((elapsed + poll_interval))
+          done
+
+          if [ "${failed_jobs:-0}" -gt 0 ]; then
+            run_conclusion=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}" --jq '.conclusion // ""')
+            if [ "$run_conclusion" = "cancelled" ]; then
+              skip_cancelled "Originating GitHub Actions run ${GH_RUN_ID} was cancelled/superseded"
+            fi
+          fi
         fi
 
         final_state="success"
@@ -116,19 +178,19 @@ runs:
         fi
 
     - name: Install uv for CI Duration Summary
-      if: always() && inputs.update-pr-duration == 'true'
+      if: always() && inputs.update-pr-duration == 'true' && steps.finalize.outputs.final_state != 'skipped'
       uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
         enable-cache: true
 
     - name: Set up Python for CI Duration Summary
-      if: always() && inputs.update-pr-duration == 'true'
+      if: always() && inputs.update-pr-duration == 'true' && steps.finalize.outputs.final_state != 'skipped'
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: "3.13"
 
     - name: Update CI Duration Breakdown & Trend Chart
-      if: always() && inputs.update-pr-duration == 'true'
+      if: always() && inputs.update-pr-duration == 'true' && steps.finalize.outputs.final_state != 'skipped'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
