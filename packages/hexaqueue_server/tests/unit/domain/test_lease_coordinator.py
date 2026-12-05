@@ -1041,3 +1041,36 @@ def test_autoscaler_emits_circuit_and_budget_alerts() -> None:
         NotificationAlertCategory.OPS_INFO,
         NotificationAlertCategory.BUDGET,
     ]
+
+    # Repeated evaluations while still throttled (even after queue drains and refills)
+    # must not re-emit the same budget alert.
+    pool = InstancePoolState(
+        pool_id="pool-a1",
+        provider=CspProvider.OCI,
+        min_nodes=0,
+        max_nodes=2,
+        current_nodes=0,
+    )
+    autoscaler.evaluate_scaling(pool, pending_jobs=3)
+    autoscaler.evaluate_scaling(pool, pending_jobs=0)
+    autoscaler.evaluate_scaling(pool, pending_jobs=2)
+    assert len(alerts) == 3
+
+    # Once budget recovers and then throttles again, emit on the new transition.
+    autoscaler.set_credit_pacing(
+        CreditPacingPolicy(
+            strategy=BudgetStrategyMode.FIXED_DAILY_CAP,
+            daily_cap_usd=10.0,
+        )
+    )
+    up_decision = autoscaler.evaluate_scaling(pool, pending_jobs=1)
+    assert up_decision.action == "SCALE_UP"
+    autoscaler.set_credit_pacing(
+        CreditPacingPolicy(
+            strategy=BudgetStrategyMode.FIXED_DAILY_CAP,
+            daily_cap_usd=0.0,
+        )
+    )
+    autoscaler.evaluate_scaling(pool, pending_jobs=1)
+    assert len(alerts) == 4
+    assert alerts[-1][0] == NotificationAlertCategory.BUDGET
