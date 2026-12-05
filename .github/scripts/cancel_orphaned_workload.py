@@ -153,8 +153,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Workload type represented in --id-file.",
     )
     parser.add_argument(
+        "--id",
+        dest="workload_id",
+        default="",
+        help="Direct workload ID to cancel (alternative to --id-file).",
+    )
+    parser.add_argument(
         "--id-file",
-        required=True,
+        default="",
         help="Path to the temporary file containing the active workload ID.",
     )
     parser.add_argument(
@@ -171,12 +177,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        cancel_from_file(
-            kind=args.kind,
-            id_file=Path(args.id_file),
-            controller_url=args.controller_url,
-            timeout=args.timeout,
-        )
+        if args.workload_id:
+            req = _build_cancel_request(
+                args.kind, args.workload_id.strip(), args.controller_url
+            )
+            with urllib.request.urlopen(req, timeout=args.timeout) as resp:  # noqa: S310
+                sys.stdout.write(
+                    f"Cancelled orphaned {args.kind} '{args.workload_id}' "
+                    f"(HTTP {resp.status}).\n"
+                )
+        elif args.id_file:
+            cancel_from_file(
+                kind=args.kind,
+                id_file=Path(args.id_file),
+                controller_url=args.controller_url,
+                timeout=args.timeout,
+            )
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"Warning: orphan cleanup skipped due to error: {exc}\n")
     return 0

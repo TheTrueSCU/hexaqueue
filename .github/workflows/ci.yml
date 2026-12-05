@@ -666,3 +666,20 @@ jobs:
               -f description="All required CI checks passed (sync/local)" || true
             echo "🎉 All required CI jobs completed successfully (or were cleanly skipped)."
           fi
+
+      - name: Cancel Dispatched Async Mutation Run on Part 1 Failure
+        if: failure() && needs.cluster-probe.outputs.ci_mode == 'async' && needs.cluster-probe.outputs.cluster_ready == 'true' && needs.mutation-verification.result == 'success'
+        env:
+          HEXAQUEUE_ENV: ${{ secrets.HEXAQUEUE_ENV }}
+        run: |
+          if [ -n "${HEXAQUEUE_ENV:-}" ]; then
+            while IFS= read -r line || [ -n "$line" ]; do
+              case "$line" in
+                ""|\#*) continue ;;
+                *=*) export "${line?}" ;;
+              esac
+            done <<< "$HEXAQUEUE_ENV"
+          fi
+          uv run hq cluster tunnel --start || true
+          python3 .github/scripts/cancel_orphaned_workload.py --kind run --id "github-action-${{ github.run_id }}"
+          uv run hq cluster tunnel --stop || true
