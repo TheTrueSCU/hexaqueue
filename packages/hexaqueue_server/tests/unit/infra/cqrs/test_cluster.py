@@ -1,6 +1,6 @@
 """Unit tests for cluster statistics, fair-share, DLQ, and collateral CQRS handlers."""
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -9,16 +9,24 @@ from hexaqueue_core.domain.cqrs import (
     DeleteCollateralCommand,
     GetDeadLetterQueueQuery,
     GetFairShareTreeQuery,
+    GetNotificationSettingsQuery,
     GetQueueStatsQuery,
     ListCollateralQuery,
     PromoteCollateralCommand,
     RegisterCollateralCommand,
+    SendTestNotificationCommand,
     SettleBudgetCommand,
     SubmitRunCommand,
+    UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.domain.exceptions import HexaqueueError, PermissionDeniedError
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationRoutingConfig,
+)
 from hexaqueue_core.domain.run import RunSpec
+from hexaqueue_server.infra.cqrs.cluster import ClusterCqrsMixin
 
 
 def test_collateral_and_budget_commands(
@@ -251,3 +259,67 @@ def test_list_promote_and_delete_collateral_rbac_and_guards(
         DeleteCollateralCommand(collateral_id=b_alice.id, user_id="admin", elevate=True)
     )
     assert deleted == b_alice.id
+
+
+@pytest.mark.asyncio
+async def test_notification_handlers_delegate_to_remote_controller() -> None:
+    """Verify ClusterCQRSService forwards notification operations to remote controller."""
+    cfg = NotificationRoutingConfig(ops_critical=["ntfy://remote-ops"])
+
+    class _RemoteStub:
+        def __init__(self) -> None:
+            self.updated: NotificationRoutingConfig | None = None
+
+        async def get_notification_settings(self) -> NotificationRoutingConfig:
+            return cfg
+
+        async def update_notification_settings(
+            self, config: NotificationRoutingConfig
+        ) -> NotificationRoutingConfig:
+            self.updated = config
+            return config
+
+        async def send_test_notification(
+            self, category: NotificationAlertCategory, message: str | None = None
+        ) -> dict[str, object]:
+            return {
+                "delivered": True,
+                "category": category.value,
+                "message": message,
+                "target_count": 1,
+            }
+
+    stub = _RemoteStub()
+    svc = ClusterCqrsMixin()
+    svc.controller = cast("Any", stub)
+
+    with pytest.raises(PermissionDeniedError):
+        await svc.handle_get_notification_settings(
+            GetNotificationSettingsQuery(user_id="viewer", elevate=False)
+        )
+
+    got = await svc.handle_get_notification_settings(
+        GetNotificationSettingsQuery(user_id="admin", elevate=True)
+    )
+    assert got.ops_critical == ["ntfy://remote-ops"]
+
+    updated = await svc.handle_update_notification_settings(
+        UpdateNotificationSettingsCommand(
+            user_id="admin",
+            elevate=True,
+            ops_critical=["ntfy://new-ops"],
+            cooldown_seconds=60.0,
+        )
+    )
+    assert stub.updated is not None
+    assert updated.ops_critical == ["ntfy://new-ops"]
+
+    test_res = await svc.handle_send_test_notification(
+        SendTestNotificationCommand(
+            user_id="admin",
+            elevate=True,
+            category=NotificationAlertCategory.OPS_CRITICAL,
+            message="ping",
+        )
+    )
+    assert test_res["delivered"] is True

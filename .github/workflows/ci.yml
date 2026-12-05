@@ -576,13 +576,15 @@ jobs:
           MUTATION_RESULT: ${{ needs.mutation-verification.result }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          PR_ARGS=()
-          if [ "${CI_MODE}" != "async" ] || [ "${CLUSTER_READY}" != "true" ] || [ "${MUTATION_RESULT}" != "success" ]; then
+          if [ "${CI_MODE}" = "async" ] && [ "${CLUSTER_READY}" = "true" ] && [ "${MUTATION_RESULT}" = "success" ]; then
+            echo "⏳ Deferring CI duration breakdown & PR summary to ci-finalize.yml."
+          else
+            PR_ARGS=()
             if [ -n "${PR_NUMBER}" ]; then
               PR_ARGS=(--pr "${PR_NUMBER}")
             fi
+            uv run hexaqual gh ci-duration --workflow CI --branch main --summary "${PR_ARGS[@]}" || true
           fi
-          uv run hexaqual gh ci-duration --workflow CI --branch main --summary "${PR_ARGS[@]}" || true
 
       - name: Verify All Upstream Jobs Succeeded or Skipped
         env:
@@ -646,6 +648,10 @@ jobs:
           done
 
           if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]; then
+            gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
+              -f state="pending" \
+              -f context="ci-success" \
+              -f description="Async Hexaqueue mutation run in progress" || true
             echo "⏳ Async CI enabled with active cluster and dispatched mutation run: deferring ci-success Commit Status to ci-finalize.yml."
             if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
               {
