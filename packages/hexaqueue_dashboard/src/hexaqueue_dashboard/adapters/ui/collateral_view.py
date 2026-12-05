@@ -716,9 +716,9 @@ async def render_collateral_section(
     with ui.row().classes("w-full items-center justify-between mt-2"):
         ui.label(f"{len(rows)} bundle(s) registered").classes("text-xs text-slate-300")
         purge_props = (
-            'dense outline aria-label="Purge unused temporary collateral"'
+            'dense text-color="white" aria-label="Purge unused temporary collateral"'
             if eligible_count > 0
-            else 'dense outline disable aria-label="Purge unused temporary collateral"'
+            else 'dense disable text-color="white" aria-label="Purge unused temporary collateral"'
         )
         ui.button(
             purge_label,
