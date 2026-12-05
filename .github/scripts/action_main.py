@@ -99,6 +99,33 @@ def _is_sensitive_key(key: str) -> bool:
     return bool(SENSITIVE_KEY_RE.search(key))
 
 
+def _load_event_payload() -> dict[str, object] | None:
+    """Read and parse the GitHub Actions event JSON payload if present."""
+    event_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
+    if not event_path or not Path(event_path).is_file():
+        return None
+    try:
+        loaded = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        _log(
+            f"Ignoring unreadable GITHUB_EVENT_PATH ({exc}); falling back to action mode."
+        )
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def _resolve_head_sha() -> str:
+    """Resolve the PR branch head SHA when running on pull_request, else GITHUB_SHA."""
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        payload = _load_event_payload()
+        pr = payload.get("pull_request") if payload is not None else None
+        head = pr.get("head") if isinstance(pr, dict) else None
+        pr_sha = head.get("sha") if isinstance(head, dict) else None
+        if isinstance(pr_sha, str) and pr_sha.strip():
+            return pr_sha.strip()
+    return os.environ.get("GITHUB_SHA", "").strip()
+
+
 def _resolve_mode(raw_mode: str, async_ci: bool) -> tuple[str, str]:
     """Resolve effective execution mode (``sync`` or ``async``) and its source."""
     normalized = raw_mode.lower().strip()
@@ -107,24 +134,19 @@ def _resolve_mode(raw_mode: str, async_ci: bool) -> tuple[str, str]:
         raise ValueError(msg)
 
     if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-        event_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
-        if event_path and Path(event_path).is_file():
-            try:
-                payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
-                raw_labels = payload.get("pull_request", {}).get("labels", [])
-                labels = {
-                    str(item.get("name", ""))
-                    for item in raw_labels
-                    if isinstance(item, dict)
-                }
-                if "ci:sync" in labels:
-                    return "sync", "PR label `ci:sync`"
-                if "ci:async" in labels:
-                    return "async", "PR label `ci:async`"
-            except (OSError, json.JSONDecodeError) as exc:
-                _log(
-                    f"Ignoring unreadable GITHUB_EVENT_PATH ({exc}); falling back to action mode."
-                )
+        payload = _load_event_payload()
+        if payload is not None:
+            pr = payload.get("pull_request")
+            raw_labels = pr.get("labels", []) if isinstance(pr, dict) else []
+            labels = {
+                str(item.get("name", ""))
+                for item in raw_labels
+                if isinstance(item, dict)
+            }
+            if "ci:sync" in labels:
+                return "sync", "PR label `ci:sync`"
+            if "ci:async" in labels:
+                return "async", "PR label `ci:async`"
 
     if normalized in ("sync", "async"):
         return normalized, f"action input `mode={normalized}`"
@@ -315,7 +337,7 @@ def main() -> int:
     _set_env("HEXAQUEUE_ACTION_MODE", mode)
     if mode == "async":
         gh_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
-        gh_sha = os.environ.get("GITHUB_SHA", "").strip()
+        gh_sha = _resolve_head_sha()
         gh_run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
         gh_pr = _parse_pr_number(os.environ.get("GITHUB_REF", ""))
         if gh_repo:

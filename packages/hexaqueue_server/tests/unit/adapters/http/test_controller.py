@@ -17,6 +17,10 @@ from hexaqueue_core.domain.explainability import (
 )
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState, RunState
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationRoutingConfig,
+)
 from hexaqueue_core.domain.suite import SuiteSpec, TaskSpec
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_core.ports.logging import LogChunk
@@ -248,4 +252,56 @@ async def test_controller_cancel_group_and_cascade_cancel_job() -> None:
         ("POST", "/v1/runs/run-1/groups/pkg/core/cancel"),
         ("POST", "/v1/jobs/job-1/cancel?cascade=true"),
         ("POST", "/v1/jobs/job-1/cancel"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_controller_notification_settings_and_test_alert() -> None:
+    """Verify HttpSchedulerControllerAdapter notification settings and test alert calls."""
+    calls: list[tuple[str, str, dict[str, object] | None]] = []
+    masked_cfg = NotificationRoutingConfig(
+        ops_critical=["ntfy://ops-crit"],
+        ops_info=["ntfy://ops-info"],
+        budget=[],
+        runs_default=[],
+        cooldown_seconds=120.0,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else None
+        calls.append((request.method, request.url.path, body))
+        if request.url.path == "/v1/cluster/notifications/test":
+            return httpx.Response(
+                200,
+                json={"delivered": True, "category": "ops_critical", "target_count": 1},
+            )
+        return httpx.Response(200, json=masked_cfg.model_dump(mode="json"))
+
+    adapter = HttpSchedulerControllerAdapter(transport=httpx.MockTransport(handler))
+    with adapter.acting_as("admin", elevate=True):
+        fetched = await adapter.get_notification_settings()
+        updated = await adapter.update_notification_settings(masked_cfg)
+        test_res = await adapter.send_test_notification(
+            NotificationAlertCategory.OPS_CRITICAL, message="smoke"
+        )
+
+    assert fetched.ops_critical == ["ntfy://ops-crit"]
+    assert updated.cooldown_seconds == 120.0
+    assert test_res == {
+        "delivered": True,
+        "category": "ops_critical",
+        "target_count": 1,
+    }
+    assert calls == [
+        ("GET", "/v1/cluster/notifications/settings", None),
+        (
+            "PUT",
+            "/v1/cluster/notifications/settings",
+            masked_cfg.model_dump(mode="json"),
+        ),
+        (
+            "POST",
+            "/v1/cluster/notifications/test",
+            {"category": "ops_critical", "message": "smoke"},
+        ),
     ]
