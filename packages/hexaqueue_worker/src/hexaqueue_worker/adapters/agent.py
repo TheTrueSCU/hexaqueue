@@ -1031,6 +1031,7 @@ class WorkerAgent:
             error_msg = str(exc)
         finally:
             self._cancelled_leases.discard(lease.lease_id)
+            shutil.rmtree(workspace, ignore_errors=True)
 
         duration = max(0.001, round(time.monotonic() - start_time, 3))
         return SliceReportPayload(

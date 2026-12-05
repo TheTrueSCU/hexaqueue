@@ -837,3 +837,31 @@ def test_build_task_env_strips_worker_venv_and_adds_uv_dir(
     assert str(worker_venv_bin) not in path_entries
     assert "/usr/bin" in path_entries
     assert str(uv_dir) in path_entries
+
+
+@pytest.mark.asyncio
+async def test_execute_slice_cleans_up_workspace_in_finally(tmp_path: Path) -> None:
+    """Verify execute_slice removes its per-slice workspace directory on completion."""
+    scratch_root = tmp_path / "worker-scratch"
+    agent = WorkerAgent(
+        WorkerAgentConfig(worker_id="w-cleanup", scratch_dir=scratch_root)
+    )
+    now = datetime.now(UTC)
+    task = SliceTaskDescriptor(
+        slice_id="job-cleanup",
+        session_id="sess-cleanup",
+        command=sys.executable,
+        args=["-c", "print('ok')"],
+        task_type="job",
+    )
+    lease = SliceLease(
+        task=task,
+        worker_id="w-cleanup",
+        state=SliceLeaseState.LEASED,
+        leased_at=now,
+        expires_at=now + timedelta(seconds=60),
+    )
+
+    report = await agent.execute_slice(lease)
+    assert report.exit_code == 0
+    assert not (scratch_root / "sess-cleanup").exists()
