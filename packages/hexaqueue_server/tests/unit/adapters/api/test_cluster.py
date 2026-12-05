@@ -420,7 +420,8 @@ def test_cluster_notification_settings_endpoints_and_test_ping(
     monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
     app = create_server_app()
     fake_port = InMemoryNotificationAdapter()
-    app.state.container.add_instance(fake_port, declared_class=NotificationPort)
+    if NotificationPort not in app.state.container:
+        app.state.container.add_instance(fake_port, declared_class=NotificationPort)
     from hexaqueue_core.infra.notification import NotificationDispatcher
 
     dispatcher = app.state.container.resolve(NotificationDispatcher)
