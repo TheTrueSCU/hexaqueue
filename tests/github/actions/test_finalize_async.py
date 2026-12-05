@@ -22,9 +22,13 @@ def _run_finalize_async(
     tmp_path: Path,
     *,
     hq_status: str,
-    gh_failed_jobs: int,
+    gh_failed_jobs: int = 0,
+    jobs_responses: list[str] | None = None,
+    run_conclusion: str = "success",
     verify_part1: str = "true",
     status_context: str = "ci-success",
+    poll_interval: str = "0",
+    poll_timeout: str = "2",
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], str, list[str]]:
     repo_root = get_repo_root()
     action_yml = repo_root / ".github" / "actions" / "finalize-async" / "action.yml"
@@ -35,13 +39,30 @@ def _run_finalize_async(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     gh_calls_log = tmp_path / "gh_calls.log"
+    jobs_idx_file = tmp_path / "jobs_idx"
+    jobs_idx_file.write_text("0", encoding="utf-8")
+    responses = jobs_responses or [f"0 {gh_failed_jobs}"]
+    responses_file = tmp_path / "jobs_responses.txt"
+    responses_file.write_text("\n".join(responses) + "\n", encoding="utf-8")
+
     fake_gh = bin_dir / "gh"
     fake_gh.write_text(
         f"""#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >> "{gh_calls_log}"
 if [[ "$*" == *"/jobs"* ]]; then
-  echo "{gh_failed_jobs}"
+  idx=$(cat "{jobs_idx_file}")
+  next_idx=$((idx + 1))
+  echo "$next_idx" > "{jobs_idx_file}"
+  line=$(sed -n "$((idx + 1))p" "{responses_file}")
+  if [ -z "$line" ]; then
+    line=$(tail -n 1 "{responses_file}")
+  fi
+  echo "$line"
+  exit 0
+fi
+if [[ "$*" == *"actions/runs/123456 "* ]]; then
+  echo "{run_conclusion}"
   exit 0
 fi
 exit 0
@@ -65,6 +86,8 @@ exit 0
         "HQ_STATUS": hq_status,
         "STATUS_CONTEXT": status_context,
         "VERIFY_PART1": verify_part1,
+        "POLL_INTERVAL_SECONDS": poll_interval,
+        "POLL_TIMEOUT_SECONDS": poll_timeout,
         "GITHUB_OUTPUT": str(gh_output),
         "GITHUB_STEP_SUMMARY": str(gh_summary),
     }
@@ -96,7 +119,6 @@ exit 0
         ("COMPLETED", 0, 0, "success"),
         ("SUCCEEDED", 0, 0, "success"),
         ("FAILED", 0, 1, "failure"),
-        ("CANCELLED", 0, 1, "failure"),
         ("COMPLETED", 2, 1, "failure"),
     ],
 )
@@ -121,6 +143,66 @@ def test_finalize_async_verifies_part1_and_posts_commit_status(
     assert any(
         f"state={expected_state}" in c and "context=ci-success" in c for c in calls
     )
+
+
+def test_finalize_async_skips_cancelled_hexaqueue_run(tmp_path: Path) -> None:
+    """Verify HQ_STATUS=CANCELLED exits 0 without posting a commit status."""
+    res, outputs, summary, calls = _run_finalize_async(
+        tmp_path,
+        hq_status="CANCELLED",
+    )
+    assert res.returncode == 0
+    assert outputs["final_state"] == "skipped"
+    assert outputs["failed_jobs"] == "0"
+    assert "skipped" in summary
+    assert calls == []
+
+
+def test_finalize_async_skips_cancelled_github_run(tmp_path: Path) -> None:
+    """Verify a cancelled originating GitHub run exits 0 without posting status."""
+    res, outputs, summary, calls = _run_finalize_async(
+        tmp_path,
+        hq_status="COMPLETED",
+        run_conclusion="cancelled",
+    )
+    assert res.returncode == 0
+    assert outputs["final_state"] == "skipped"
+    assert outputs["failed_jobs"] == "0"
+    assert "cancelled/superseded" in summary
+    assert any("actions/runs/123456 " in c for c in calls)
+    assert not any("statuses/" in c for c in calls)
+
+
+def test_finalize_async_waits_for_in_progress_sibling_jobs(tmp_path: Path) -> None:
+    """Verify finalize-async polls until in-progress sibling jobs complete."""
+    res, outputs, _summary, calls = _run_finalize_async(
+        tmp_path,
+        hq_status="COMPLETED",
+        jobs_responses=["1 1", "1 1", "0 0"],
+        poll_interval="0",
+        poll_timeout="5",
+    )
+    assert res.returncode == 0
+    assert outputs["final_state"] == "success"
+    assert outputs["failed_jobs"] == "0"
+    job_calls = [c for c in calls if "/jobs" in c]
+    assert len(job_calls) == 3
+    assert any("statuses/" in c and "state=success" in c for c in calls)
+
+
+def test_finalize_async_times_out_on_stuck_sibling_jobs(tmp_path: Path) -> None:
+    """Verify polling timeout treats incomplete sibling jobs as failed."""
+    res, outputs, _summary, calls = _run_finalize_async(
+        tmp_path,
+        hq_status="COMPLETED",
+        jobs_responses=["1 1", "1 1"],
+        poll_interval="1",
+        poll_timeout="1",
+    )
+    assert res.returncode == 1
+    assert outputs["final_state"] == "failure"
+    assert outputs["failed_jobs"] == "1"
+    assert any("statuses/" in c and "state=failure" in c for c in calls)
 
 
 def test_finalize_async_skips_part1_query_when_disabled(tmp_path: Path) -> None:
