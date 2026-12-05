@@ -139,7 +139,10 @@ def test_finalize_async_verifies_part1_and_posts_commit_status(
     assert outputs["final_state"] == expected_state
     assert outputs["failed_jobs"] == str(gh_failed_jobs)
     assert "Async CI Finalization (ADR-009)" in summary
-    assert any("actions/runs/123456/jobs" in c for c in calls)
+    assert any(
+        "--paginate" in c and "--slurp" in c and "actions/runs/123456/jobs" in c
+        for c in calls
+    )
     assert any(
         f"state={expected_state}" in c and "context=ci-success" in c for c in calls
     )
