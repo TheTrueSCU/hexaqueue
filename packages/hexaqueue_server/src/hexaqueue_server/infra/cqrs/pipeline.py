@@ -31,6 +31,7 @@ from hexaqueue_core.domain.cqrs import (
     GetClusterScalingQuery,
     GetCollateralBundleQuery,
     GetCollateralDownloadUrlQuery,
+    GetCollateralGcConfigQuery,
     GetDeadLetterQueueQuery,
     GetFairShareTreeQuery,
     GetJobLogDownloadUrlQuery,
@@ -67,6 +68,7 @@ from hexaqueue_core.domain.cqrs import (
     SubmitRunCommand,
     SubmitSuiteCommand,
     UnpinCollateralCommand,
+    UpdateCollateralGcConfigCommand,
     UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.ports.budget import BudgetAccountingPort
@@ -288,6 +290,12 @@ def create_hexaqueue_execution_pipeline(
         lambda cmd: run_coro_sync(service.handle_update_notification_settings(cmd)),
     )
 
+    command_reg.register(UpdateCollateralGcConfigCommand)
+    handler_reg.register(
+        UpdateCollateralGcConfigCommand,
+        lambda cmd: run_coro_sync(service.handle_update_collateral_gc_config(cmd)),
+    )
+
     command_reg.register(SendTestNotificationCommand)
     handler_reg.register(
         SendTestNotificationCommand,
@@ -431,6 +439,12 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         GetNotificationSettingsQuery,
         lambda qry: run_coro_sync(service.handle_get_notification_settings(qry)),
+    )
+
+    query_reg.register(GetCollateralGcConfigQuery)
+    handler_reg.register(
+        GetCollateralGcConfigQuery,
+        lambda qry: run_coro_sync(service.handle_get_collateral_gc_config(qry)),
     )
 
     pipeline = ExecutionPipeline(

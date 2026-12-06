@@ -536,6 +536,126 @@ def purge_unused_collateral_cmd(
     asyncio.run(_purge())
 
 
+@app.command("gc-config")
+def collateral_gc_config_cmd(
+    enabled: bool | None = typer.Option(
+        None,
+        "--enabled/--disabled",
+        help="Enable or disable background CollateralGcRunner",
+    ),
+    interval_seconds: float | None = typer.Option(
+        None,
+        "--interval",
+        min=0.001,
+        help="Background GC sweep interval in seconds",
+    ),
+    max_age_seconds: int | None = typer.Option(
+        None,
+        "--max-age",
+        min=1,
+        help="Default TTL in seconds for TEMPORARY collateral bundles",
+    ),
+    clear_max_age: bool = typer.Option(
+        False,
+        "--clear-max-age",
+        help="Clear default max-age TTL (disable age-based eviction)",
+    ),
+    high_watermark_bytes: int | None = typer.Option(
+        None,
+        "--high-watermark",
+        min=1,
+        help="Temporary collateral storage high-watermark ceiling in bytes",
+    ),
+    clear_high_watermark: bool = typer.Option(
+        False,
+        "--clear-high-watermark",
+        help="Clear temporary collateral storage high-watermark ceiling",
+    ),
+    user: str = typer.Option(
+        "default", "--user", "-u", help="Requesting user identity"
+    ),
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Assert explicit administrative elevation (required for writes)",
+    ),
+    format_type: str = format_option(),
+    url: str | None = url_option(),
+) -> None:
+    """Read or update (admin-only) persistent CAS collateral GC configuration.
+
+    Args:
+        enabled: Optional toggle to enable or disable background GC sweeps.
+        interval_seconds: Optional sweep interval override in seconds.
+        max_age_seconds: Optional default temporary bundle TTL override in seconds.
+        clear_max_age: Clear default TTL to ``None``.
+        high_watermark_bytes: Optional temporary storage ceiling override in bytes.
+        clear_high_watermark: Clear storage ceiling to ``None``.
+        user: Requesting user identity.
+        admin: Explicit administrative elevation flag (required for mutations).
+        format_type: Output presentation format.
+        url: Optional remote controller base URL.
+    """
+    resolved_fmt = resolve_format(format_type)
+    is_write = any(
+        [
+            enabled is not None,
+            interval_seconds is not None,
+            max_age_seconds is not None,
+            clear_max_age,
+            high_watermark_bytes is not None,
+            clear_high_watermark,
+        ]
+    )
+
+    async def _run() -> None:
+        client = LocalClientAdapter(controller_url=url)
+        try:
+            if is_write:
+                status_obj = await client.update_collateral_gc_config(
+                    enabled=enabled,
+                    interval_seconds=interval_seconds,
+                    max_age_seconds=max_age_seconds,
+                    clear_max_age=clear_max_age,
+                    high_watermark_bytes=high_watermark_bytes,
+                    clear_high_watermark=clear_high_watermark,
+                    user_id=user,
+                    elevate=admin,
+                )
+            else:
+                status_obj = await client.get_collateral_gc_config(
+                    user_id=user, elevate=admin
+                )
+
+            if resolved_fmt == "json":
+                console.print(
+                    json.dumps(status_obj.model_dump(mode="json"), indent=2),
+                    soft_wrap=True,
+                    markup=False,
+                )
+            else:
+                prefix = "[bold green]✓[/] Updated " if is_write else ""
+                console.print(
+                    f"{prefix}[bold cyan]Collateral GC Config[/] "
+                    f"(source={status_obj.source.value}, precedence={status_obj.precedence.value}, "
+                    f"drift={status_obj.config_drift})"
+                )
+                console.print(f"  Enabled:         {status_obj.enabled}")
+                console.print(f"  Runner Active:   {status_obj.runner_active}")
+                console.print(f"  Interval (s):    {status_obj.interval_seconds}")
+                console.print(f"  Default TTL (s): {status_obj.max_age_seconds}")
+                console.print(f"  High Watermark:  {status_obj.high_watermark_bytes}")
+                if status_obj.updated_by:
+                    console.print(
+                        f"  Updated By:      {status_obj.updated_by} ({status_obj.updated_at})"
+                    )
+        except Exception as exc:
+            console.print(f"[bold red]Error managing collateral GC config:[/] {exc}")
+            raise typer.Exit(code=1) from exc
+
+    asyncio.run(_run())
+
+
 __all__ = [
     "app",
 ]

@@ -83,3 +83,41 @@ async def test_gc_runner_background_loop():
 
     call_count = mock_service.evict_expired.await_count
     assert call_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_gc_runner_reconfigure_live():
+    """Verify CollateralGcRunner.reconfigure starts, updates thresholds, and stops live."""
+    mock_service = AsyncMock(spec=CollateralServicePort)
+    runner = CollateralGcRunner(
+        service=mock_service,
+        interval_seconds=60.0,
+        max_age_seconds=86400,
+        high_watermark_bytes=None,
+    )
+    assert runner.is_running is False
+
+    # Reconfigure with enabled=True starts the loop and updates thresholds
+    await runner.reconfigure(
+        enabled=True,
+        interval_seconds=0.01,
+        max_age_seconds=3600,
+        high_watermark_bytes=4096,
+    )
+    assert runner.is_running is True
+    assert runner.interval_seconds == 0.01
+    assert runner.max_age_seconds == 3600
+    assert runner.high_watermark_bytes == 4096
+
+    await asyncio.sleep(0.03)
+    assert mock_service.evict_expired.await_count >= 1
+
+    # Reconfigure with enabled=False stops the loop cleanly
+    await runner.reconfigure(
+        enabled=False,
+        interval_seconds=120.0,
+        max_age_seconds=None,
+        high_watermark_bytes=None,
+    )
+    assert runner.is_running is False
+    assert runner.max_age_seconds is None

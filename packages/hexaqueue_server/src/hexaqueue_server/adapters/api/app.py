@@ -240,6 +240,8 @@ def create_server_app(
     if server_cfg.interfaces.mcp and server_cfg.mcp.enabled:
         mount_mcp_server(app, effective_pipeline, config=server_cfg.mcp)
     app.state.server_config = server_cfg
+    app.state.collateral_gc_config = server_cfg.collateral_gc
+    app.state.collateral_gc_runner = None
 
     # Initialize zero-trust security state
     if not hasattr(app.state, "audit_logger"):
@@ -331,18 +333,52 @@ async def _hydrate_notification_settings(di: ContainerPort) -> None:
         )
 
 
-async def _start_collateral_gc(
+async def _hydrate_collateral_gc_settings(
     fastapi_app: FastAPI,
-    collateral_svc: CollateralServicePort | None,
-) -> CollateralGcRunner | None:
-    """Start background CollateralGcRunner if enabled in server config."""
+    di: ContainerPort,
+) -> CollateralGcConfig:
+    """Resolve persisted collateral GC settings via ClusterSettingsPort on startup."""
     server_cfg: ServerConfig | None = getattr(fastapi_app.state, "server_config", None)
-    gc_cfg = (
+    base_cfg = (
         server_cfg.collateral_gc
         if server_cfg is not None
         else CollateralGcConfig.from_env()
     )
-    if not gc_cfg.enabled or collateral_svc is None:
+    settings_port = (
+        di.resolve(ClusterSettingsPort) if ClusterSettingsPort in di else None
+    )
+    if settings_port is None:
+        fastapi_app.state.collateral_gc_config = base_cfg
+        return base_cfg
+    resolved = await settings_port.resolve_namespace(
+        SettingNamespace.COLLATERAL_GC,
+        base_cfg.model_dump(mode="json"),
+    )
+    effective = (
+        CollateralGcConfig.model_validate(resolved.values)
+        if resolved.source == SettingSource.PERSISTED and resolved.values
+        else base_cfg
+    )
+    fastapi_app.state.collateral_gc_config = effective
+    return effective
+
+
+async def _start_collateral_gc(
+    fastapi_app: FastAPI,
+    collateral_svc: CollateralServicePort | None,
+    gc_cfg: CollateralGcConfig | None = None,
+) -> CollateralGcRunner | None:
+    """Attach CollateralGcRunner and start its background loop if enabled."""
+    if gc_cfg is None:
+        server_cfg: ServerConfig | None = getattr(
+            fastapi_app.state, "server_config", None
+        )
+        gc_cfg = getattr(fastapi_app.state, "collateral_gc_config", None) or (
+            server_cfg.collateral_gc
+            if server_cfg is not None
+            else CollateralGcConfig.from_env()
+        )
+    if collateral_svc is None:
         fastapi_app.state.collateral_gc_runner = None
         return None
     gc_runner = CollateralGcRunner(
@@ -351,7 +387,8 @@ async def _start_collateral_gc(
         max_age_seconds=gc_cfg.max_age_seconds,
         high_watermark_bytes=gc_cfg.high_watermark_bytes,
     )
-    await gc_runner.start()
+    if gc_cfg.enabled:
+        await gc_runner.start()
     fastapi_app.state.collateral_gc_runner = gc_runner
     return gc_runner
 
@@ -382,6 +419,7 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
             await _hydrate_budget_settings(di)
             await _hydrate_intake_settings(di)
             await _hydrate_notification_settings(di)
+            gc_cfg = await _hydrate_collateral_gc_settings(fastapi_app, di)
             coordinator = (
                 di.resolve(SliceLeaseCoordinator)
                 if SliceLeaseCoordinator in di
@@ -389,7 +427,7 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
             )
             if coordinator is not None and hasattr(coordinator, "start_reconciler"):
                 coordinator.start_reconciler()
-            gc_runner = await _start_collateral_gc(fastapi_app, collateral_svc)
+            gc_runner = await _start_collateral_gc(fastapi_app, collateral_svc, gc_cfg)
             try:
                 yield
             finally:

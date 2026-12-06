@@ -15,6 +15,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import SecretStr
 
+from hexaqueue_core.domain.collateral import CollateralGcSettingsStatus
 from hexaqueue_core.domain.cqrs import (
     ClusterStatsReport,
     DeadLetterQueueReport,
@@ -795,6 +796,19 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
             "category": category.value,
             "target_count": 0,
         }
+
+    async def get_collateral_gc_config(self) -> CollateralGcSettingsStatus:
+        """Fetch active CAS collateral GC config and drift metadata from remote controller."""
+        data = await self._request("GET", "/v1/collateral/gc")
+        return CollateralGcSettingsStatus.model_validate(data)
+
+    async def update_collateral_gc_config(
+        self,
+        payload: dict[str, Any],
+    ) -> CollateralGcSettingsStatus:
+        """Persist and hot-reconfigure CAS collateral GC settings on remote controller."""
+        data = await self._request("PUT", "/v1/collateral/gc", json_body=payload)
+        return CollateralGcSettingsStatus.model_validate(data)
 
 
 __all__ = [

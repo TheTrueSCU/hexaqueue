@@ -90,6 +90,7 @@ class SettingNamespace(StrEnum):
     """Well-known typed control-plane setting namespaces."""
 
     BUDGET = "budget"
+    COLLATERAL_GC = "collateral_gc"
     INTAKE = "intake"
     NOTIFICATIONS = "notifications"
 

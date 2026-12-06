@@ -12,6 +12,8 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from hexaqueue_core.domain.settings import SettingSource, SettingsPrecedenceMode
+
 
 class CollateralState(StrEnum):
     r"""Lifecycle states for uploaded job collateral bundles.
@@ -242,9 +244,78 @@ class CollateralBundle(BaseModel):
         )
 
 
+class CollateralGcSettingsStatus(BaseModel):
+    """Effective CAS collateral GC configuration and ClusterSettingsPort metadata.
+
+    Args:
+        enabled: Whether background ``CollateralGcRunner`` is enabled.
+        interval_seconds: Interval in seconds between periodic GC sweeps.
+        max_age_seconds: Default TTL in seconds for temporary bundles without explicit TTL.
+        high_watermark_bytes: Optional temporary storage ceiling triggering LRU eviction.
+        runner_active: Whether the background ``CollateralGcRunner`` loop is currently active.
+        source: Effective configuration origin (``env`` or ``persisted``).
+        precedence: Active ``SettingsPrecedenceMode``.
+        config_drift: True if startup env defaults differ from persisted ``base_config_hash``.
+        has_persisted_override: True if a persisted override record exists in storage.
+        updated_at: UTC timestamp of the last persisted override, if any.
+        updated_by: Actor identity of the last persisted override, if any.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    enabled: bool = Field(
+        default=True,
+        description="Whether background CollateralGcRunner is enabled",
+    )
+    interval_seconds: float = Field(
+        default=300.0,
+        gt=0.0,
+        description="Interval in seconds between periodic GC sweeps",
+    )
+    max_age_seconds: int | None = Field(
+        default=86400,
+        ge=1,
+        description="Default TTL in seconds for temporary collateral bundles",
+    )
+    high_watermark_bytes: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional temporary storage high-watermark ceiling in bytes",
+    )
+    runner_active: bool = Field(
+        default=False,
+        description="Whether the background CollateralGcRunner loop is currently active",
+    )
+    source: SettingSource = Field(
+        default=SettingSource.ENV,
+        description="Effective configuration origin",
+    )
+    precedence: SettingsPrecedenceMode = Field(
+        default=SettingsPrecedenceMode.PERSISTED_WINS,
+        description="Active cluster settings precedence policy",
+    )
+    config_drift: bool = Field(
+        default=False,
+        description="True if startup env defaults differ from persisted base_config_hash",
+    )
+    has_persisted_override: bool = Field(
+        default=False,
+        description="True if a persisted override exists in ClusterSettingsPort",
+    )
+    updated_at: datetime | None = Field(
+        default=None,
+        description="UTC timestamp of last persisted override",
+    )
+    updated_by: str | None = Field(
+        default=None,
+        description="Actor identity of last persisted override",
+    )
+
+
 __all__ = [
     "can_transition_collateral",
     "CollateralBundle",
+    "CollateralGcSettingsStatus",
     "CollateralKind",
     "CollateralState",
     "CollateralTier",

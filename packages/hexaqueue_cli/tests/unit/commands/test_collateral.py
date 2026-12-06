@@ -174,3 +174,57 @@ def test_cli_collateral_full_lifecycle(tmp_path: Path) -> None:
         ],
     )
     assert purge_all_ok.exit_code == 0
+
+    # GC config read (non-admin allowed) & admin write
+    gc_read = runner.invoke(app, ["collateral", "gc-config", "-f", "json"])
+    assert gc_read.exit_code == 0
+    gc_data = json.loads(gc_read.stdout)
+    assert gc_data["interval_seconds"] == 300.0
+
+    gc_denied = runner.invoke(
+        app, ["collateral", "gc-config", "--interval", "60", "--user", "alice"]
+    )
+    assert gc_denied.exit_code == 1
+
+    gc_write = runner.invoke(
+        app,
+        [
+            "collateral",
+            "gc-config",
+            "--interval",
+            "90",
+            "--max-age",
+            "1800",
+            "--high-watermark",
+            "2048",
+            "--admin",
+            "--user",
+            "alice",
+            "-f",
+            "json",
+        ],
+    )
+    assert gc_write.exit_code == 0
+    gc_updated = json.loads(gc_write.stdout)
+    assert gc_updated["interval_seconds"] == 90.0
+    assert gc_updated["max_age_seconds"] == 1800
+    assert gc_updated["high_watermark_bytes"] == 2048
+
+    gc_clear = runner.invoke(
+        app,
+        [
+            "collateral",
+            "gc-config",
+            "--disabled",
+            "--clear-max-age",
+            "--clear-high-watermark",
+            "--admin",
+            "-f",
+            "json",
+        ],
+    )
+    assert gc_clear.exit_code == 0
+    gc_cleared = json.loads(gc_clear.stdout)
+    assert gc_cleared["enabled"] is False
+    assert gc_cleared["max_age_seconds"] is None
+    assert gc_cleared["high_watermark_bytes"] is None

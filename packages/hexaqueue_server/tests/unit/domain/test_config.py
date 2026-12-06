@@ -300,3 +300,37 @@ def test_collateral_gc_config_from_env() -> None:
         ):
             fallback = CollateralGcConfig.from_env()
             assert fallback.interval_seconds == 300.0
+
+
+def test_server_config_toml_collateral_gc_env_layering(tmp_path: Path) -> None:
+    """Verify load_from_toml layers HEXAQUEUE_COLLATERAL_GC_* env overrides on TOML."""
+    toml_file = tmp_path / "gc_server.toml"
+    toml_file.write_text(
+        """
+[server]
+host = "127.0.0.1"
+
+[server.collateral_gc]
+enabled = true
+interval_seconds = 120.0
+max_age_seconds = 7200
+high_watermark_bytes = 2048
+""".strip()
+    )
+
+    with patch.dict(
+        os.environ,
+        {"HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS": "45"},
+        clear=False,
+    ):
+        os.environ.pop("HEXAQUEUE_COLLATERAL_GC_ENABLED", None)
+        os.environ.pop("HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS", None)
+        os.environ.pop("HEXAQUEUE_COLLATERAL_GC_HIGH_WATERMARK_BYTES", None)
+        layered = ServerConfig.load_from_toml(toml_file, apply_env=True)
+        assert layered.collateral_gc.enabled is True
+        assert layered.collateral_gc.interval_seconds == 45.0
+        assert layered.collateral_gc.max_age_seconds == 7200
+        assert layered.collateral_gc.high_watermark_bytes == 2048
+
+        pure_toml = ServerConfig.load_from_toml(toml_file, apply_env=False)
+        assert pure_toml.collateral_gc.interval_seconds == 120.0
