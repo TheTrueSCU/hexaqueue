@@ -1,0 +1,82 @@
+name: "Probe Hexaqueue Cloud Fleet"
+description: "Check ci:local-only override, set up uv/Python, and probe Hexaqueue cluster reachability and execution mode"
+author: "TheTrueSCU"
+
+branding:
+  icon: "activity"
+  color: "blue"
+
+inputs:
+  cluster-env:
+    description: "Multi-line environment secret containing cluster definitions and SSH keys (e.g. secrets.HEXAQUEUE_ENV)"
+    required: false
+    default: ""
+  version:
+    description: "Hexaqueue package version requirement to install on runner"
+    required: false
+    default: ">=0.13.0"
+  step-summary:
+    description: "Emit interactive discovery table and cluster status to GITHUB_STEP_SUMMARY"
+    required: false
+    default: "true"
+  mode:
+    description: "Execution mode: 'auto', 'sync', or 'async'"
+    required: false
+    default: "auto"
+  async-ci:
+    description: "Whether repository-level async CI is enabled (e.g. vars.HEXAQUEUE_ASYNC_CI == 'true')"
+    required: false
+    default: "false"
+  local-only:
+    description: "Bypass cluster discovery and force local runner fallback (cluster_ready=false)"
+    required: false
+    default: "false"
+
+outputs:
+  cluster_ready:
+    description: "Whether an active cloud node was discovered and successfully probed"
+    value: ${{ steps.local_override.outputs.cluster_ready || steps.probe.outputs.cluster_ready }}
+  cluster_host:
+    description: "Hostname or IP address of the connected cluster controller"
+    value: ${{ steps.probe.outputs.cluster_host }}
+  ci_mode:
+    description: "Resolved action execution mode ('sync' or 'async')"
+    value: ${{ steps.probe.outputs.mode || 'sync' }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Check PR Local-Only Override Label
+      id: local_override
+      if: inputs.local-only == 'true'
+      shell: bash
+      run: |
+        echo "cluster_ready=false" >> "$GITHUB_OUTPUT"
+        {
+          echo "### ⚠️ CI Override Active: \`ci:local-only\`"
+          echo ""
+          echo "Bypassing Hexaqueue cluster probe and forcing local GitHub-hosted runner execution (requested via PR label; actor: \`${{ github.actor }}\`)."
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Install uv
+      if: steps.local_override.outputs.cluster_ready != 'false'
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+    - name: Set up Python
+      if: steps.local_override.outputs.cluster_ready != 'false'
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.13"
+
+    - name: Probe Hexaqueue Cloud Fleet
+      id: probe
+      if: steps.local_override.outputs.cluster_ready != 'false'
+      uses: TheTrueSCU/hexaqueue@38da052d98eaf11d742fa7113b6ee42772cd46b5 # v0.13.0
+      with:
+        cluster-env: ${{ inputs.cluster-env }}
+        version: ${{ inputs.version }}
+        probe-only: "true"
+        step-summary: ${{ inputs.step-summary }}
+        mode: ${{ inputs.mode }}
+        async-ci: ${{ inputs.async-ci }}
+        local-only: ${{ inputs.local-only }}
