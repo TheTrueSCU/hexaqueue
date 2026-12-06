@@ -463,6 +463,79 @@ def evict_collateral_cmd(
     asyncio.run(_evict())
 
 
+@app.command("purge-unused")
+def purge_unused_collateral_cmd(
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Preview eligible unused temporary bundles without deleting",
+    ),
+    all_owners: bool = typer.Option(
+        False,
+        "--all",
+        help="Purge unused temporary bundles across all owners (admin only)",
+    ),
+    target_user: str | None = typer.Option(
+        None,
+        "--target-user",
+        "--owner",
+        help="Purge unused temporary bundles for a specific user (admin only if not self)",
+    ),
+    user: str = typer.Option(
+        "default", "--user", "-u", help="Requesting user identity"
+    ),
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Assert explicit administrative elevation",
+    ),
+    format_type: str = format_option(),
+    url: str | None = url_option(),
+) -> None:
+    """Purge all unused TEMPORARY collateral bundles immediately without waiting for TTL.
+
+    Args:
+        dry_run: Preview eligible bundles and reclaimable bytes without deleting.
+        all_owners: Purge across all owners (requires ``--admin``).
+        target_user: Target owner whose unused temporary bundles to purge.
+        user: Requesting user identity.
+        admin: Explicit administrative elevation flag.
+        format_type: Output presentation format.
+        url: Optional remote controller base URL.
+    """
+    resolved_fmt = resolve_format(format_type)
+
+    async def _purge() -> None:
+        client = LocalClientAdapter(controller_url=url)
+        try:
+            res = await client.purge_unused_collateral(
+                dry_run=dry_run,
+                all_owners=all_owners,
+                target_user_id=target_user,
+                user_id=user,
+                elevate=admin,
+            )
+            if resolved_fmt == "json":
+                console.print(
+                    json.dumps(res.model_dump(mode="json"), indent=2),
+                    soft_wrap=True,
+                    markup=False,
+                )
+            else:
+                verb = "Would purge" if res.dry_run else "Purged"
+                console.print(
+                    f"[bold green]✓[/] {verb} {res.deleted_count} unused temporary "
+                    f"bundle(s) ({res.reclaimed_bytes} bytes; skipped {res.skipped_in_use_count} in use)."
+                )
+                for cid in res.deleted_ids:
+                    console.print(f"  - {cid}")
+        except Exception as exc:
+            console.print(f"[bold red]Error purging unused collateral:[/] {exc}")
+            raise typer.Exit(code=1) from exc
+
+    asyncio.run(_purge())
+
+
 __all__ = [
     "app",
 ]

@@ -136,6 +136,163 @@ def test_collateral_lifecycle_cqrs_handlers(
     assert isinstance(evicted, list)
 
 
+def test_purge_unused_collateral_respects_rbac_pins_and_active_jobs(
+    hermetic_cqrs_pipeline: tuple[Any, Any],
+) -> None:
+    """Verify PurgeUnusedCollateralCommand skips permanent, pinned, and active-job bundles."""
+    from hexaqueue_core.domain.collateral import CollateralTier
+    from hexaqueue_core.domain.cqrs import (
+        ListCollateralQuery,
+        PinCollateralCommand,
+        PromoteCollateralCommand,
+        PurgeUnusedCollateralCommand,
+        RegisterCollateralCommand,
+        SubmitRunCommand,
+    )
+    from hexaqueue_core.domain.job import JobSpec
+    from hexaqueue_core.domain.run import RunSpec
+
+    _, pipeline = hermetic_cqrs_pipeline
+
+    unused_alice = pipeline.execute(
+        RegisterCollateralCommand(
+            name="alice-unused.tar.gz",
+            checksum_sha256="1" * 64,
+            size_bytes=100,
+            tier=CollateralTier.TEMPORARY,
+            user_id="alice",
+        )
+    )
+    pinned_alice = pipeline.execute(
+        RegisterCollateralCommand(
+            name="alice-pinned.tar.gz",
+            checksum_sha256="2" * 64,
+            size_bytes=200,
+            tier=CollateralTier.TEMPORARY,
+            user_id="alice",
+        )
+    )
+    pipeline.execute(PinCollateralCommand(collateral_id=pinned_alice.id))
+
+    active_alice = pipeline.execute(
+        RegisterCollateralCommand(
+            name="alice-active.tar.gz",
+            checksum_sha256="3" * 64,
+            size_bytes=300,
+            tier=CollateralTier.TEMPORARY,
+            user_id="alice",
+        )
+    )
+    pipeline.execute(
+        SubmitRunCommand(
+            run_spec=RunSpec(id="purge-run-1", name="purge-test", owner="alice"),
+            jobs=[
+                JobSpec(
+                    id="purge-job-1",
+                    run_id="purge-run-1",
+                    name="job",
+                    command="echo hi",
+                    owner="alice",
+                    user="alice",
+                    collateral_ids=[active_alice.id],
+                )
+            ],
+            user_id="alice",
+        )
+    )
+
+    perm_alice = pipeline.execute(
+        RegisterCollateralCommand(
+            name="alice-perm.tar.gz",
+            checksum_sha256="4" * 64,
+            size_bytes=400,
+            tier=CollateralTier.TEMPORARY,
+            user_id="alice",
+        )
+    )
+    pipeline.execute(
+        PromoteCollateralCommand(
+            collateral_id=perm_alice.id, user_id="admin", elevate=True
+        )
+    )
+
+    unused_bob = pipeline.execute(
+        RegisterCollateralCommand(
+            name="bob-unused.tar.gz",
+            checksum_sha256="5" * 64,
+            size_bytes=500,
+            tier=CollateralTier.TEMPORARY,
+            user_id="bob",
+        )
+    )
+
+    # Dry-run as alice only sees alice's unused temporary bundle
+    dry_res = pipeline.execute(
+        PurgeUnusedCollateralCommand(user_id="alice", elevate=False, dry_run=True)
+    )
+    assert dry_res.dry_run is True
+    assert dry_res.deleted_ids == [unused_alice.id]
+    assert dry_res.reclaimed_bytes == 100
+    assert dry_res.skipped_in_use_count == 2
+
+    # Non-admin purge --all or target_user != self is denied
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            PurgeUnusedCollateralCommand(
+                user_id="alice", elevate=False, all_owners=True
+            )
+        )
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            PurgeUnusedCollateralCommand(
+                user_id="alice", elevate=False, target_user_id="bob"
+            )
+        )
+
+    # Purge self via target_user_id == user_id works without admin
+    alice_res = pipeline.execute(
+        PurgeUnusedCollateralCommand(
+            user_id="alice", elevate=False, target_user_id="alice", dry_run=False
+        )
+    )
+    assert alice_res.deleted_ids == [unused_alice.id]
+    assert alice_res.deleted_count == 1
+    assert alice_res.reclaimed_bytes == 100
+
+    # Elevated purge for specific user targets only that user; elevated --all purges remaining
+    unused_carol = pipeline.execute(
+        RegisterCollateralCommand(
+            name="carol-unused.tar.gz",
+            checksum_sha256="6" * 64,
+            size_bytes=600,
+            tier=CollateralTier.TEMPORARY,
+            user_id="carol",
+        )
+    )
+    bob_res = pipeline.execute(
+        PurgeUnusedCollateralCommand(
+            user_id="admin", elevate=True, target_user_id="bob", dry_run=False
+        )
+    )
+    assert bob_res.deleted_ids == [unused_bob.id]
+    assert bob_res.reclaimed_bytes == 500
+
+    admin_all_res = pipeline.execute(
+        PurgeUnusedCollateralCommand(
+            user_id="admin", elevate=True, all_owners=True, dry_run=False
+        )
+    )
+    assert admin_all_res.deleted_ids == [unused_carol.id]
+    assert admin_all_res.reclaimed_bytes == 600
+    assert admin_all_res.skipped_in_use_count == 2
+
+    remaining_ids = {
+        b.id
+        for b in pipeline.execute(ListCollateralQuery(user_id="admin", elevate=True))
+    }
+    assert remaining_ids == {pinned_alice.id, active_alice.id, perm_alice.id}
+
+
 def test_fairshare_tree_includes_active_job_owners(
     hermetic_cqrs_pipeline: tuple[Any, Any],
 ) -> None:

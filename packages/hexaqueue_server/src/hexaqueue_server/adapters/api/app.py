@@ -23,6 +23,7 @@ from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_fastapi.domain.config import HealthConfig, HexastackFastApiConfig
 from hexastack_fastapi.infra import create_fastapi_app
 
+from hexaqueue_collateral.infra.gc import CollateralGcRunner
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.adapters.security.audit import InMemoryBoundaryAuditLoggerAdapter
 from hexaqueue_core.adapters.security.spiffe import PolicySpiffeAuthorizerAdapter
@@ -46,7 +47,11 @@ from hexaqueue_server.domain.autoscaler import (
     BudgetAwareInstancePoolAutoscaler,
     CreditPacingPolicy,
 )
-from hexaqueue_server.domain.config import ServerConfig, ServerInterfaceConfig
+from hexaqueue_server.domain.config import (
+    CollateralGcConfig,
+    ServerConfig,
+    ServerInterfaceConfig,
+)
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
 from hexaqueue_server.infra.bootstrap import (
     _resolve_cluster_settings,
@@ -326,6 +331,31 @@ async def _hydrate_notification_settings(di: ContainerPort) -> None:
         )
 
 
+async def _start_collateral_gc(
+    fastapi_app: FastAPI,
+    collateral_svc: CollateralServicePort | None,
+) -> CollateralGcRunner | None:
+    """Start background CollateralGcRunner if enabled in server config."""
+    server_cfg: ServerConfig | None = getattr(fastapi_app.state, "server_config", None)
+    gc_cfg = (
+        server_cfg.collateral_gc
+        if server_cfg is not None
+        else CollateralGcConfig.from_env()
+    )
+    if not gc_cfg.enabled or collateral_svc is None:
+        fastapi_app.state.collateral_gc_runner = None
+        return None
+    gc_runner = CollateralGcRunner(
+        service=collateral_svc,
+        interval_seconds=gc_cfg.interval_seconds,
+        max_age_seconds=gc_cfg.max_age_seconds,
+        high_watermark_bytes=gc_cfg.high_watermark_bytes,
+    )
+    await gc_runner.start()
+    fastapi_app.state.collateral_gc_runner = gc_runner
+    return gc_runner
+
+
 def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
     """Attach startup hydration and graceful shutdown storage flush to app."""
     original_lifespan = app.router.lifespan_context
@@ -359,9 +389,12 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
             )
             if coordinator is not None and hasattr(coordinator, "start_reconciler"):
                 coordinator.start_reconciler()
+            gc_runner = await _start_collateral_gc(fastapi_app, collateral_svc)
             try:
                 yield
             finally:
+                if gc_runner is not None:
+                    await gc_runner.stop()
                 if coordinator is not None:
                     shutdown_fn: Any = getattr(coordinator, "shutdown", None)
                     if callable(shutdown_fn):

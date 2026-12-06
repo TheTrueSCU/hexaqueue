@@ -26,6 +26,8 @@ def _run_finalize_async(
     gh_failed_jobs: int = 0,
     jobs_responses: list[str] | None = None,
     run_conclusion: str = "success",
+    pr_number: str = "",
+    pr_head_sha: str = "",
     verify_part1: str = "true",
     status_context: str = "ci-success",
     poll_interval: str = "0",
@@ -95,7 +97,11 @@ if [[ "$*" == *"/jobs"* ]]; then
   exit 0
 fi
 if [[ "$*" == *"actions/runs/123456 "* ]]; then
-  echo "{run_conclusion}"
+  echo "{run_conclusion} {pr_number}"
+  exit 0
+fi
+if [[ "$*" == *"/pulls/"* ]]; then
+  echo "{pr_head_sha}"
   exit 0
 fi
 exit 0
@@ -119,6 +125,7 @@ exit 0
         "HQ_STATUS": hq_status,
         "STATUS_CONTEXT": status_context,
         "VERIFY_PART1": verify_part1,
+        "INPUT_PR": pr_number,
         "POLL_INTERVAL_SECONDS": poll_interval,
         "POLL_TIMEOUT_SECONDS": poll_timeout,
         "GITHUB_OUTPUT": str(gh_output),
@@ -206,6 +213,22 @@ def test_finalize_async_skips_cancelled_github_run(tmp_path: Path) -> None:
     assert outputs["failed_jobs"] == "0"
     assert "cancelled/superseded" in summary
     assert any("actions/runs/123456 " in c for c in calls)
+    assert not any("statuses/" in c for c in calls)
+
+
+def test_finalize_async_skips_superseded_pr_head_sha(tmp_path: Path) -> None:
+    """Verify superseded PR commits exit 0 without posting a commit status."""
+    res, outputs, summary, calls = _run_finalize_async(
+        tmp_path,
+        hq_status="PARTIALLY_FAILED",
+        pr_number="277",
+        pr_head_sha="b" * 40,
+    )
+    assert res.returncode == 0
+    assert outputs["final_state"] == "skipped"
+    assert outputs["failed_jobs"] == "0"
+    assert "superseded" in summary
+    assert any("pulls/277" in c for c in calls)
     assert not any("statuses/" in c for c in calls)
 
 

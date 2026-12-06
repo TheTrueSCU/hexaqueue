@@ -14,6 +14,7 @@ from hexaqueue_core.domain.collateral import (
     CollateralState,
     CollateralTier,
 )
+from hexaqueue_core.domain.cqrs import PurgeUnusedCollateralResult
 from hexaqueue_core.domain.explainability import (
     FairShareNodeReport,
     FairShareTreeReport,
@@ -364,6 +365,16 @@ class DummyClient(ClientPort):
     ) -> list[str]:
         return []
 
+    async def purge_unused_collateral(
+        self,
+        dry_run: bool = False,
+        all_owners: bool = False,
+        target_user_id: str | None = None,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> PurgeUnusedCollateralResult:
+        return PurgeUnusedCollateralResult(dry_run=dry_run)
+
     async def create_bastion_session(
         self,
         node_id: str,
@@ -427,6 +438,7 @@ def test_client_port_abstract_methods() -> None:
         "list_runs",
         "pin_collateral",
         "promote_collateral",
+        "purge_unused_collateral",
         "register_collateral",
         "release_job",
         "stream_logs",

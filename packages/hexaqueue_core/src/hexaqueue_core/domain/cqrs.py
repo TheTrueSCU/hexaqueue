@@ -489,6 +489,77 @@ class DeleteCollateralCommand(Command):
     user_id: str = Field(default="default", description="Submitting user identity")
 
 
+class PurgeUnusedCollateralResult(BaseModel):
+    """Structured result returned by ``PurgeUnusedCollateralCommand``.
+
+    Args:
+        deleted_ids: Collateral bundle IDs purged (or eligible if ``dry_run=True``).
+        deleted_count: Number of purged (or eligible) bundles.
+        reclaimed_bytes: Total CAS payload bytes reclaimed (or reclaimable).
+        skipped_in_use_count: Count of temporary bundles skipped because they are pinned or referenced by non-terminal jobs.
+        dry_run: Whether the operation was executed as a non-destructive preview.
+
+    Notes/Architectural Intent:
+        Provides an auditable summary for both dry-run previews in the Dashboard/CLI
+        and actual CAS cleanup operations.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    deleted_count: int = Field(
+        default=0, ge=0, description="Number of purged or eligible bundles"
+    )
+    deleted_ids: list[str] = Field(
+        default_factory=list, description="Purged or eligible bundle identifiers"
+    )
+    dry_run: bool = Field(default=False, description="Dry-run preview flag")
+    reclaimed_bytes: int = Field(
+        default=0, ge=0, description="Total reclaimed or reclaimable bytes"
+    )
+    skipped_in_use_count: int = Field(
+        default=0,
+        ge=0,
+        description="Count of temporary bundles skipped due to pins or active jobs",
+    )
+
+
+class PurgeUnusedCollateralCommand(Command):
+    """Command to purge unused TEMPORARY collateral bundles without waiting for TTL expiry.
+
+    Args:
+        user_id: Submitting user identity.
+        elevate: Explicit administrative privilege elevation flag.
+        all_owners: When True, purge across all owners (requires ``elevate=True``).
+        target_user_id: Optional specific owner to purge (requires ``elevate=True``
+            when ``target_user_id != user_id``).
+        dry_run: When True, compute eligible bundles and bytes without deleting.
+
+    Notes/Architectural Intent:
+        Supports three scopes: mine (default), specific user (``target_user_id``),
+        and all owners (``all_owners=True``). Never deletes ``CollateralTier.PERMANENT``
+        bundles, pinned bundles (``active_pin_count > 0``), or bundles referenced by
+        any non-terminal job.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    all_owners: bool = Field(
+        default=False,
+        description="Purge unused temporary bundles across all owners (admin only)",
+    )
+    dry_run: bool = Field(
+        default=False, description="Preview eligible bundles without deleting"
+    )
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    target_user_id: str | None = Field(
+        default=None,
+        description="Optional target owner whose unused temporary bundles to purge",
+    )
+    user_id: str = Field(default="default", description="Submitting user identity")
+
+
 class FindCollateralByChecksumQuery(Query):
     """Query to look up an approved collateral bundle by SHA-256 CAS digest.
 
@@ -1452,6 +1523,8 @@ __all__ = [
     "PresignedDownloadUrl",
     "PresignedUploadToken",
     "PromoteCollateralCommand",
+    "PurgeUnusedCollateralCommand",
+    "PurgeUnusedCollateralResult",
     "ReconcileCapacityCommand",
     "RegisterCollateralCommand",
     "RegisterNodeCommand",

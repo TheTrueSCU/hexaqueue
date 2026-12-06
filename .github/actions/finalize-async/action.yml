@@ -82,6 +82,7 @@ runs:
         HQ_STATUS: ${{ inputs.hexaqueue-status }}
         STATUS_CONTEXT: ${{ inputs.status-context }}
         VERIFY_PART1: ${{ inputs.verify-part1-jobs }}
+        INPUT_PR: ${{ inputs.pr-number }}
         POLL_INTERVAL_SECONDS: ${{ inputs.poll-interval-seconds }}
         POLL_TIMEOUT_SECONDS: ${{ inputs.poll-timeout-seconds }}
       run: |
@@ -116,9 +117,18 @@ runs:
             exit 1
           fi
 
-          run_conclusion=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}" --jq '.conclusion // ""')
+          run_meta=$(gh api "repos/${{ github.repository }}/actions/runs/${GH_RUN_ID}" --jq '[(.conclusion // ""), (.pull_requests[0].number // "" | tostring)] | "\(.[0]) \(.[1])"')
+          read -r run_conclusion run_pr_num <<< "$run_meta"
           if [ "$run_conclusion" = "cancelled" ]; then
             skip_cancelled "Originating GitHub Actions run ${GH_RUN_ID} was cancelled/superseded"
+          fi
+
+          pr_num="${INPUT_PR:-${run_pr_num:-}}"
+          if [ -n "$pr_num" ]; then
+            current_pr_sha=$(gh api "repos/${{ github.repository }}/pulls/${pr_num}" --jq '.head.sha // ""' 2>/dev/null || true)
+            if [ -n "$current_pr_sha" ] && [ "$current_pr_sha" != "$HEAD_SHA" ]; then
+              skip_cancelled "Commit ${HEAD_SHA:0:7} was superseded by ${current_pr_sha:0:7} on PR #${pr_num}"
+            fi
           fi
 
           poll_interval="${POLL_INTERVAL_SECONDS:-15}"

@@ -34,6 +34,8 @@ from hexaqueue_core.domain.cqrs import (
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
+    PurgeUnusedCollateralCommand,
+    PurgeUnusedCollateralResult,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
     SendTestNotificationCommand,
@@ -262,6 +264,80 @@ class ClusterCqrsMixin(BaseCqrsService):
             raise HexaqueueError(msg)
 
         return await self.collateral_service.delete_bundle(cmd.collateral_id)
+
+    async def handle_purge_unused_collateral(
+        self, cmd: PurgeUnusedCollateralCommand
+    ) -> PurgeUnusedCollateralResult:
+        """Handle PurgeUnusedCollateralCommand with strict RBAC and active-usage guards.
+
+        Args:
+            cmd: Command payload specifying caller identity, scope, elevation, and dry-run mode.
+
+        Returns:
+            ``PurgeUnusedCollateralResult`` summarizing purged/eligible bundles and bytes.
+
+        Raises:
+            PermissionDeniedError: If ``all_owners=True`` or ``target_user_id != user_id``
+                is requested without explicit administrative elevation.
+        """
+        if cmd.all_owners and not cmd.elevate:
+            msg = (
+                "Purging unused collateral across all owners requires explicit "
+                "administrative elevation (--admin / elevate=true)."
+            )
+            raise PermissionDeniedError(msg)
+        if (
+            cmd.target_user_id is not None
+            and cmd.target_user_id != cmd.user_id
+            and not cmd.elevate
+        ):
+            msg = (
+                f"Purging unused collateral for user '{cmd.target_user_id}' requires "
+                "explicit administrative elevation (--admin / elevate=true)."
+            )
+            raise PermissionDeniedError(msg)
+
+        target_owner: str | None
+        if cmd.all_owners:
+            target_owner = None
+        elif cmd.target_user_id is not None:
+            target_owner = cmd.target_user_id
+        else:
+            target_owner = cmd.user_id
+
+        bundles = await self.collateral_service.list_bundles()
+        jobs = await self.controller.list_jobs()
+        active_collateral_ids = {
+            cid
+            for job in jobs
+            if job.status.state is not JobState.DONE
+            for cid in job.collateral_ids
+        }
+
+        deleted_ids: list[str] = []
+        reclaimed_bytes = 0
+        skipped_in_use_count = 0
+
+        for bundle in bundles:
+            if target_owner is not None and bundle.owner != target_owner:
+                continue
+            if bundle.tier == CollateralTier.PERMANENT:
+                continue
+            if bundle.active_pin_count > 0 or bundle.id in active_collateral_ids:
+                skipped_in_use_count += 1
+                continue
+            deleted_ids.append(bundle.id)
+            reclaimed_bytes += bundle.size_bytes
+            if not cmd.dry_run:
+                await self.collateral_service.delete_bundle(bundle.id)
+
+        return PurgeUnusedCollateralResult(
+            deleted_ids=deleted_ids,
+            deleted_count=len(deleted_ids),
+            reclaimed_bytes=reclaimed_bytes,
+            skipped_in_use_count=skipped_in_use_count,
+            dry_run=cmd.dry_run,
+        )
 
     async def handle_settle_budget(self, cmd: SettleBudgetCommand) -> dict[str, Any]:
         """Handle SettleBudgetCommand.

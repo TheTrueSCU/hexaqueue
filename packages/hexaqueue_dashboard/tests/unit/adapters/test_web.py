@@ -378,9 +378,12 @@ def test_dashboard_collateral_and_bastion_elevation(
     assert cancel_run_resp.status_code == 200
 
 
-def test_get_auth_context_unit() -> None:
+def test_get_auth_context_unit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify get_auth_context resolution of user and elevation states."""
     from hexaqueue_dashboard.adapters.web import get_auth_context
+
+    monkeypatch.delenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", raising=False)
+    monkeypatch.delenv("HEXAQUEUE_ADMIN_TOKEN", raising=False)
 
     # 1. Defaults
     assert get_auth_context() == ("default", False)
@@ -396,7 +399,6 @@ def test_get_auth_context_unit() -> None:
     assert exc_info.value.status_code == 403
 
     # Explicit anonymous elevation allowed
-    monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
     assert get_auth_context(x_hexaqueue_elevate=True, elevate=False) == (
         "default",
@@ -418,7 +420,6 @@ def test_get_auth_context_unit() -> None:
         "charlie",
         True,
     )
-    monkeypatch.undo()
 
     # Token-based elevation
     monkeypatch.setenv("HEXAQUEUE_ADMIN_TOKEN", "secret-test-token")

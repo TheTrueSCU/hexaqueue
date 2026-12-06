@@ -118,6 +118,19 @@ def test_collateral_row_helpers_and_rbac() -> None:
     assert user_rows[0]["worker_caches"] == "None"
     assert user_rows[1]["verdict"] == "QUARANTINED"
 
+    # TTL column and remaining countdown formatting
+    assert any(c["name"] == "ttl_remaining" for c in col_mod.COLLATERAL_TABLE_COLUMNS)
+    assert col_mod.compute_remaining_ttl_display(b_perm, now=t0) == "Permanent"
+    assert col_mod.compute_remaining_ttl_display(b_ttl, now=t0) == "1h 0m"
+    assert (
+        col_mod.compute_remaining_ttl_display(b_ttl, now=t0 + timedelta(seconds=3601))
+        == "Expired"
+    )
+    assert (
+        col_mod.compute_remaining_ttl_display(b_quar, now=t0, default_ttl_seconds=None)
+        == "Default"
+    )
+
 
 @pytest.mark.asyncio
 async def test_render_collateral_section_actions(
