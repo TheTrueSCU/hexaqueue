@@ -14,8 +14,27 @@ on:
 permissions: read-all
 
 jobs:
+  cluster-probe:
+    name: Cluster Reachability & Health Probe
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      cluster_ready: ${{ steps.probe.outputs.cluster_ready }}
+      ci_mode: ${{ steps.probe.outputs.ci_mode || 'sync' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Probe Hexaqueue Cloud Fleet
+        id: probe
+        uses: ./.github/actions/cluster-probe
+        with:
+          cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
+          async-ci: ${{ vars.HEXAQUEUE_ASYNC_CI == 'true' }}
+
   fuzz:
     name: Atheris & OWASP Security Fuzzing
+    needs: [cluster-probe]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -43,21 +62,14 @@ jobs:
           uv sync --all-packages --all-extras --all-groups
           uv pip install atheris
 
-      - name: Probe Hexaqueue Cloud Fleet
-        id: cluster-probe
-        uses: ./
-        with:
-          cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
-          probe-only: "true"
-          step-summary: "true"
-
       - name: Connect to Hexaqueue Cluster (Cloud Execution)
-        if: steps.cluster-probe.outputs.cluster_ready == 'true'
+        if: needs.cluster-probe.outputs.cluster_ready == 'true'
         uses: ./
         with:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
           auto-tunnel: "true"
           step-summary: "false"
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
       - name: Execute Coverage-Guided & OWASP Fuzzing
         run: |
@@ -65,9 +77,15 @@ jobs:
           uv run hexaqual test fuzz --target all --runs "$RUNS" --engine auto || true
 
       - name: Execute Full Property-Based State Machine Fuzzing
+        env:
+          HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}', github.run_id) || '' }}
         run: |
           CLUSTER_FLAGS=()
-          if [ "${{ steps.cluster-probe.outputs.cluster_ready }}" = "true" ]; then
+          if [ "${{ needs.cluster-probe.outputs.cluster_ready }}" = "true" ]; then
             CLUSTER_FLAGS=(-- --hexaqueue --hq-server http://127.0.0.1:8000)
           fi
           uv run hexaqual test run -P --no-cov --allow-empty "${CLUSTER_FLAGS[@]}"
+
+      - name: Disconnect Hexaqueue Cluster Tunnel
+        if: always() && needs.cluster-probe.outputs.cluster_ready == 'true'
+        run: uv run hq cluster tunnel --stop || true

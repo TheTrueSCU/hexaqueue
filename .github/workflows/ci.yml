@@ -164,43 +164,17 @@ jobs:
     name: Cluster Reachability & Health Probe
     runs-on: ubuntu-latest
     outputs:
-      cluster_ready: ${{ steps.local_override.outputs.cluster_ready || steps.probe.outputs.cluster_ready }}
+      cluster_ready: ${{ steps.probe.outputs.cluster_ready }}
       cluster_host: ${{ steps.probe.outputs.cluster_host }}
-      ci_mode: ${{ steps.probe.outputs.mode || 'sync' }}
+      ci_mode: ${{ steps.probe.outputs.ci_mode || 'sync' }}
     steps:
-      - name: Check PR Local-Only Override Label
-        id: local_override
-        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only')
-        run: |
-          echo "cluster_ready=false" >> "$GITHUB_OUTPUT"
-          {
-            echo "### ⚠️ CI Override Active: \`ci:local-only\`"
-            echo ""
-            echo "Bypassing Hexaqueue cluster probe and forcing local GitHub-hosted runner execution (requested via PR label; actor: \`${{ github.actor }}\`)."
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: steps.local_override.outputs.cluster_ready != 'false'
-
-      - name: Install uv
-        if: steps.local_override.outputs.cluster_ready != 'false'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-
-      - name: Set up Python
-        if: steps.local_override.outputs.cluster_ready != 'false'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
 
       - name: Probe Hexaqueue Cloud Fleet
         id: probe
-        if: steps.local_override.outputs.cluster_ready != 'false'
-        uses: ./
+        uses: ./.github/actions/cluster-probe
         with:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
-          probe-only: "true"
-          step-summary: "true"
-          mode: "auto"
           async-ci: ${{ vars.HEXAQUEUE_ASYNC_CI == 'true' }}
           local-only: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only') }}
 
