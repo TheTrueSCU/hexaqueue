@@ -140,10 +140,11 @@ class SliceLeaseCoordinator:
         self._worker_telemetry: dict[str, dict[str, Any]] = {}
         self._worker_idle_since: dict[str, datetime] = {}
 
-        # Scaling snapshot cache (#218)
+        # Scaling snapshot cache (#218, #289)
         self._cached_pool_states: dict[str, InstancePoolState] = {}
         self._last_autoscaler_decision: AutoscalerDecision | None = None
         self._last_autoscaler_decision_at: datetime | None = None
+        self._last_pool_decisions: dict[str, AutoscalerDecision] = {}
         self._scaling_snapshot_refreshed_at: float = 0.0
 
         # Cluster intake pause state (#251)
@@ -661,6 +662,7 @@ class SliceLeaseCoordinator:
         if isinstance(decision, AutoscalerDecision):
             self._last_autoscaler_decision = decision
             self._last_autoscaler_decision_at = datetime.now(UTC)
+            self._last_pool_decisions[decision.pool_id] = decision
 
     async def _refresh_cached_pool_states(self, pool_ids: Sequence[str]) -> None:
         """Refresh cached InstancePoolState snapshots from registered governors."""
@@ -680,6 +682,7 @@ class SliceLeaseCoordinator:
         self,
         pool_ids: Sequence[str],
         cached_state: InstancePoolState | None,
+        pool_states: dict[str, InstancePoolState] | None = None,
     ) -> tuple[float | None, float, int | None]:
         """Extract active scale-up start epoch, grace threshold, and budget node cap."""
         if self._autoscaler is None:
@@ -698,7 +701,10 @@ class SliceLeaseCoordinator:
         recommended_max: int | None = None
         pacing = getattr(self._autoscaler, "credit_pacing", None)
         if pacing is not None and hasattr(pacing, "recommended_max_nodes"):
-            hard_ceiling = cached_state.max_nodes if cached_state is not None else 10
+            hard_ceiling = max(
+                (s.max_nodes for s in (pool_states or {}).values()),
+                default=(cached_state.max_nodes if cached_state is not None else 10),
+            )
             recommended_max = int(pacing.recommended_max_nodes(hard_ceiling))
         return scale_up_started, grace_seconds, recommended_max
 
@@ -709,33 +715,51 @@ class SliceLeaseCoordinator:
         elapsed: float | None,
         grace_seconds: float,
         cached_state: InstancePoolState | None,
+        pool_states: dict[str, InstancePoolState] | None = None,
     ) -> tuple[str, str | None]:
         """Compute normalized ``(scaling_status, csp_lifecycle_state)`` labels."""
+        states = list((pool_states or {}).values())
+        if not states and cached_state is not None:
+            states = [cached_state]
+        has_state = bool(states)
+        total_desired = sum(s.desired_nodes for s in states)
+        total_ready = sum(s.ready_nodes for s in states)
+
         if circuit_state == "OPEN":
             scaling_status = "DEGRADED"
         elif scale_up_started is not None:
             scaling_status = (
                 "STALLED" if (elapsed or 0.0) >= grace_seconds else "SCALING_UP"
             )
-        elif (
-            cached_state is not None
-            and cached_state.desired_nodes > cached_state.ready_nodes
-        ):
+        elif has_state and total_desired > total_ready:
             scaling_status = "SCALING_UP"
-        elif cached_state is not None and cached_state.ready_nodes > 0:
+        elif has_state and total_ready > 0:
             scaling_status = "READY"
         else:
             scaling_status = "IDLE"
 
-        if cached_state is None:
+        if not has_state:
             return scaling_status, None
         if circuit_state == "OPEN":
             return scaling_status, "CIRCUIT_OPEN"
-        if cached_state.desired_nodes > cached_state.ready_nodes:
+        if total_desired > total_ready:
             return scaling_status, "SCALING"
-        if cached_state.ready_nodes > 0:
+        if total_ready > 0:
             return scaling_status, "ACTIVE"
         return scaling_status, "IDLE"
+
+    def _ordered_pool_states(
+        self, pool_ids: Sequence[str]
+    ) -> dict[str, InstancePoolState]:
+        """Return cached InstancePoolState entries ordered by ``pool_ids`` priority."""
+        ordered: dict[str, InstancePoolState] = {}
+        for pid in pool_ids:
+            if pid in self._cached_pool_states:
+                ordered[pid] = self._cached_pool_states[pid]
+        for pid, state in self._cached_pool_states.items():
+            if pid not in ordered:
+                ordered[pid] = state
+        return ordered
 
     async def get_scaling_snapshot(
         self, *, refresh_ttl_seconds: float = 20.0
@@ -757,22 +781,25 @@ class SliceLeaseCoordinator:
         readiness = self.get_capacity_readiness()
         pending = int(readiness["pending_slices"])
         primary_id = self._pool_id or (pool_ids[0] if pool_ids else None)
-        cached_state = self._cached_pool_states.get(primary_id) if primary_id else None
-        desired = cached_state.desired_nodes if cached_state is not None else 0
+        pool_states = self._ordered_pool_states(pool_ids)
+        cached_state = pool_states.get(primary_id) if primary_id else None
+        any_desired = any(s.desired_nodes > 0 for s in pool_states.values())
+        missing_pool_state = any(
+            pid not in self._cached_pool_states for pid in pool_ids
+        )
         now_ts = time.time()
         needs_refresh = (
             self.has_autoscaler
-            and (desired > 0 or pending > 0 or cached_state is None)
+            and (any_desired or pending > 0 or missing_pool_state)
             and (now_ts - self._scaling_snapshot_refreshed_at >= refresh_ttl_seconds)
         )
         if needs_refresh:
             await self._refresh_cached_pool_states(pool_ids)
-            cached_state = (
-                self._cached_pool_states.get(primary_id) if primary_id else None
-            )
+            pool_states = self._ordered_pool_states(pool_ids)
+            cached_state = pool_states.get(primary_id) if primary_id else None
 
         scale_up_started, grace_seconds, recommended_max = (
-            self._resolve_scale_up_and_cap(pool_ids, cached_state)
+            self._resolve_scale_up_and_cap(pool_ids, cached_state, pool_states)
         )
         elapsed = (
             round(max(0.0, now_ts - scale_up_started), 1)
@@ -782,7 +809,12 @@ class SliceLeaseCoordinator:
         pool_circuit = dict(readiness.get("pool_circuit") or {})
         circuit_state = str(pool_circuit.get("state", "CLOSED")).upper()
         scaling_status, csp_state = self._resolve_scaling_labels(
-            circuit_state, scale_up_started, elapsed, grace_seconds, cached_state
+            circuit_state,
+            scale_up_started,
+            elapsed,
+            grace_seconds,
+            cached_state,
+            pool_states,
         )
 
         return ClusterScalingSnapshot(
@@ -791,6 +823,8 @@ class SliceLeaseCoordinator:
             pool_id=primary_id,
             pool_ids=pool_ids,
             pool_state=cached_state,
+            pool_states=pool_states,
+            pool_decisions=dict(self._last_pool_decisions),
             csp_lifecycle_state=csp_state,
             scale_up_started_at=scale_up_started,
             scale_up_elapsed_seconds=elapsed,
@@ -825,6 +859,11 @@ class SliceLeaseCoordinator:
                 )
                 for decision in decisions:
                     self._log_autoscaler_decision(decision, pending, active)
+                    if isinstance(decision, AutoscalerDecision) and (
+                        decision.action != "NOOP"
+                        or decision.pool_id not in self._last_pool_decisions
+                    ):
+                        self._last_pool_decisions[decision.pool_id] = decision
                     if (
                         getattr(decision, "action", "NOOP") != "NOOP"
                         or self._last_autoscaler_decision is None

@@ -1003,6 +1003,56 @@ async def test_lease_coordinator_intake_pause_toggle_and_env(
     assert resumed_ready["capacity_state"] == "READY"
 
 
+@pytest.mark.asyncio
+async def test_lease_coordinator_multi_pool_scaling_snapshot() -> None:
+    """Verify ClusterScalingSnapshot exposes ordered pool_states and pool_decisions."""
+    from unittest.mock import AsyncMock
+
+    from hexaqueue_core.domain.config import CspProvider
+    from hexaqueue_core.domain.pool import AutoscalerDecision, InstancePoolState
+    from hexaqueue_server.domain.autoscaler import BudgetAwareInstancePoolAutoscaler
+
+    async def _get_state(pid: str) -> InstancePoolState:
+        desired = 1 if pid == "pool-a4" else 0
+        return InstancePoolState(
+            pool_id=pid,
+            provider=CspProvider.OCI,
+            desired_nodes=desired,
+            current_nodes=desired,
+            ready_nodes=0,
+            max_nodes=4,
+        )
+
+    gov = AsyncMock()
+    gov.get_pool_state = AsyncMock(side_effect=_get_state)
+    autoscaler = BudgetAwareInstancePoolAutoscaler(
+        governors={"pool-a1": gov, "pool-a4": gov, "pool-e5": gov},
+    )
+    coord = SliceLeaseCoordinator(
+        autoscaler=autoscaler,
+        pool_id="pool-a1",
+        pool_ids=["pool-a1", "pool-a4", "pool-e5"],
+    )
+    coord._record_last_decision(
+        AutoscalerDecision(
+            pool_id="pool-a4",
+            action="SCALE_UP",
+            current_nodes=0,
+            target_nodes=1,
+            pending_jobs=1,
+            reason="Fallback pool selected",
+        )
+    )
+
+    snap = await coord.get_scaling_snapshot(refresh_ttl_seconds=60.0)
+    assert list(snap.pool_states.keys()) == ["pool-a1", "pool-a4", "pool-e5"]
+    assert snap.pool_states["pool-a4"].desired_nodes == 1
+    assert snap.pool_state is not None
+    assert snap.pool_state.pool_id == "pool-a1"
+    assert snap.scaling_status == "SCALING_UP"
+    assert snap.pool_decisions["pool-a4"].action == "SCALE_UP"
+
+
 def test_autoscaler_emits_circuit_and_budget_alerts() -> None:
     """Verify BudgetAwareInstancePoolAutoscaler emits OPS_CRITICAL, OPS_INFO, and BUDGET alerts."""
     alerts: list[tuple[NotificationAlertCategory, str, str]] = []

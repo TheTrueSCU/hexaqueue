@@ -104,6 +104,195 @@ NODE_TABLE_COLUMNS: list[dict[str, object]] = [
 ]
 
 
+BURST_POOL_COLUMNS: list[dict[str, object]] = [
+    {
+        "name": "priority",
+        "label": "Priority",
+        "field": "priority",
+        "sortable": True,
+        "align": "center",
+    },
+    {
+        "name": "pool_label",
+        "label": "Pool ID / Label",
+        "field": "pool_label",
+        "sortable": True,
+        "align": "left",
+    },
+    {
+        "name": "desired",
+        "label": "Desired",
+        "field": "desired",
+        "sortable": True,
+        "align": "right",
+    },
+    {
+        "name": "current",
+        "label": "Current",
+        "field": "current",
+        "sortable": True,
+        "align": "right",
+    },
+    {
+        "name": "ready",
+        "label": "Ready",
+        "field": "ready",
+        "sortable": True,
+        "align": "right",
+    },
+    {
+        "name": "circuit_state",
+        "label": "Circuit State",
+        "field": "circuit_state",
+        "sortable": True,
+        "align": "left",
+    },
+    {
+        "name": "idle_ttl",
+        "label": "Idle TTL",
+        "field": "idle_ttl",
+        "sortable": True,
+        "align": "right",
+    },
+    {
+        "name": "last_decision",
+        "label": "Last Decision",
+        "field": "last_decision",
+        "sortable": True,
+        "align": "left",
+    },
+]
+
+
+def _ordered_pool_ids(scaling: ClusterScalingSnapshot | None) -> list[str]:
+    """Return configured burst pool IDs in priority order without duplicates."""
+    if scaling is None:
+        return []
+    ordered: list[str] = []
+    for pid in scaling.pool_ids:
+        if pid and pid not in ordered:
+            ordered.append(pid)
+    for pid in scaling.pool_states:
+        if pid and pid not in ordered:
+            ordered.append(pid)
+    for pid in scaling.pool_circuits:
+        if pid and pid not in ordered:
+            ordered.append(pid)
+    fallback_id = scaling.pool_id or (
+        scaling.pool_state.pool_id if scaling.pool_state is not None else None
+    )
+    if fallback_id and fallback_id not in ordered:
+        ordered.append(fallback_id)
+    return ordered
+
+
+def _pool_states_map(
+    scaling: ClusterScalingSnapshot | None,
+) -> dict[str, Any]:
+    """Return per-pool state mapping, falling back to scalar ``pool_state``."""
+    if scaling is None:
+        return {}
+    if scaling.pool_states:
+        return dict(scaling.pool_states)
+    if scaling.pool_state is not None:
+        pid = scaling.pool_state.pool_id or scaling.pool_id or "default"
+        return {pid: scaling.pool_state}
+    return {}
+
+
+def _total_desired_nodes(scaling: ClusterScalingSnapshot | None) -> int:
+    """Return total desired burst nodes summed across all configured pools."""
+    states = _pool_states_map(scaling)
+    return sum(int(ps.desired_nodes) for ps in states.values())
+
+
+def _total_current_nodes(scaling: ClusterScalingSnapshot | None) -> int:
+    """Return total provisioned burst nodes summed across all configured pools."""
+    states = _pool_states_map(scaling)
+    return sum(int(ps.current_nodes) for ps in states.values())
+
+
+def _total_ready_nodes(scaling: ClusterScalingSnapshot | None) -> int:
+    """Return total ready burst nodes summed across all configured pools."""
+    states = _pool_states_map(scaling)
+    return sum(int(ps.ready_nodes) for ps in states.values())
+
+
+def _format_pool_label(pool_id: str, pool_state: Any | None) -> str:
+    """Format a concise human-readable pool label with optional capability tags."""
+    short_id = (
+        f"{pool_id[:16]}…{pool_id[-8:]}"
+        if pool_id.startswith("ocid1.") and len(pool_id) > 28
+        else pool_id
+    )
+    tags = sorted(getattr(pool_state, "capability_tags", ()) or ())
+    if tags:
+        return f"{short_id} ({', '.join(tags)})"
+    return short_id
+
+
+def _format_pool_circuit(circuit: dict[str, Any] | None) -> str:
+    """Format a pool's circuit-breaker status string."""
+    c_state = str((circuit or {}).get("state", "CLOSED")).upper()
+    retry_after = float((circuit or {}).get("retry_after_seconds") or 0.0)
+    trips = int((circuit or {}).get("trip_count") or 0)
+    parts = [c_state]
+    if c_state == "OPEN" and retry_after > 0:
+        parts.append(f"({retry_after:.0f}s)")
+    if trips > 0:
+        parts.append(f"· trips={trips}")
+    return " ".join(parts)
+
+
+def _format_pool_decision(scaling: ClusterScalingSnapshot, pool_id: str) -> str:
+    """Format the latest autoscaler decision string for a given pool."""
+    dec = scaling.pool_decisions.get(pool_id)
+    if (
+        dec is None
+        and scaling.last_decision is not None
+        and scaling.last_decision.pool_id == pool_id
+    ):
+        dec = scaling.last_decision
+    return f"{dec.action} — {dec.reason}" if dec is not None else "—"
+
+
+def build_burst_pool_rows(
+    scaling: ClusterScalingSnapshot | None,
+) -> list[dict[str, object]]:
+    """Transform ClusterScalingSnapshot into priority-ordered burst pool table rows.
+
+    Args:
+        scaling: Cached ClusterScalingSnapshot, or None if unavailable.
+
+    Returns:
+        List of row dictionaries ordered by configured pool priority.
+    """
+    if scaling is None:
+        return []
+    pool_ids = _ordered_pool_ids(scaling)
+    states_map = _pool_states_map(scaling)
+    rows: list[dict[str, object]] = []
+    for idx, pid in enumerate(pool_ids):
+        ps = states_map.get(pid)
+        circuit = scaling.pool_circuits.get(pid) or (
+            scaling.pool_circuit if idx == 0 else {}
+        )
+        rows.append(
+            {
+                "priority": idx + 1,
+                "pool_id": pid,
+                "pool_label": _format_pool_label(pid, ps),
+                "desired": ps.desired_nodes if ps is not None else 0,
+                "current": ps.current_nodes if ps is not None else 0,
+                "ready": ps.ready_nodes if ps is not None else 0,
+                "circuit_state": _format_pool_circuit(circuit),
+                "idle_ttl": f"{ps.idle_drain_seconds}s" if ps is not None else "—",
+                "last_decision": _format_pool_decision(scaling, pid),
+            }
+        )
+    return rows
+
+
 def _format_ttl_tooltip(pulse: NodeTelemetryPulse) -> str:
     """Build detailed TTL and heartbeat liveness tooltip text for a worker row."""
     parts: list[str] = []
@@ -167,13 +356,9 @@ def build_node_rows(
             }
         )
 
-    if (
-        include_provisioning_ghosts
-        and scaling is not None
-        and scaling.pool_state is not None
-    ):
+    if include_provisioning_ghosts and scaling is not None:
         burst_count = sum(1 for p in nodes if not _is_baseline_worker(p.worker_id))
-        ghost_count = max(0, scaling.pool_state.desired_nodes - burst_count)
+        ghost_count = max(0, _total_desired_nodes(scaling) - burst_count)
         for idx in range(ghost_count):
             rows.append(
                 {
@@ -233,10 +418,13 @@ def _topology_scaling_parts(
     if scaling is None:
         return False, "NONE", 0, "CLOSED"
     has_pool = bool(
-        scaling.pool_id or scaling.pool_ids or scaling.pool_state is not None
+        scaling.pool_id
+        or scaling.pool_ids
+        or scaling.pool_state is not None
+        or scaling.pool_states
     )
     pool_state = scaling.csp_lifecycle_state or scaling.scaling_status or "IDLE"
-    desired = scaling.pool_state.desired_nodes if scaling.pool_state is not None else 0
+    desired = _total_desired_nodes(scaling)
     circuit = str((scaling.pool_circuit or {}).get("state", "CLOSED")).upper()
     return has_pool, pool_state, desired, circuit
 
@@ -748,29 +936,47 @@ async def open_node_inspection_drawer(
 def scaling_render_key(
     scaling: ClusterScalingSnapshot | None,
 ) -> tuple[Any, ...] | None:
-    """Return a comparison key of rendered scaling fields (excluding volatile timestamps)."""
+    """Return a comparison key of structural scaling fields (excluding volatile timers)."""
     if scaling is None:
         return None
-    ps = scaling.pool_state
+    states_map = _pool_states_map(scaling)
+    pool_ids = _ordered_pool_ids(scaling)
+    pool_state_key = tuple(
+        (
+            pid,
+            states_map[pid].desired_nodes if pid in states_map else 0,
+            states_map[pid].current_nodes if pid in states_map else 0,
+            states_map[pid].ready_nodes if pid in states_map else 0,
+            states_map[pid].max_nodes if pid in states_map else 0,
+            states_map[pid].idle_drain_seconds if pid in states_map else 0,
+        )
+        for pid in pool_ids
+    )
     circuit = scaling.pool_circuit or {}
+    circuits_key = tuple(
+        (
+            pid,
+            str((scaling.pool_circuits.get(pid) or {}).get("state", "CLOSED")).upper(),
+            int((scaling.pool_circuits.get(pid) or {}).get("trip_count") or 0),
+            (scaling.pool_circuits.get(pid) or {}).get("reason"),
+        )
+        for pid in pool_ids
+    )
     dec = scaling.last_decision
     return (
         scaling.accepting_jobs,
         scaling.intake_pause_reason,
         scaling.pool_id,
+        tuple(pool_ids),
         scaling.scaling_status,
         scaling.csp_lifecycle_state,
-        ps.desired_nodes if ps is not None else 0,
-        ps.current_nodes if ps is not None else 0,
-        ps.ready_nodes if ps is not None else 0,
-        ps.max_nodes if ps is not None else 0,
+        pool_state_key,
+        circuits_key,
         scaling.recommended_max_nodes,
         scaling.budget_strategy,
         str(circuit.get("state", "CLOSED")).upper(),
-        float(circuit.get("retry_after_seconds") or 0.0),
         int(circuit.get("trip_count") or 0),
         circuit.get("reason"),
-        scaling.scale_up_elapsed_seconds,
         dec.action if dec is not None else None,
         dec.reason if dec is not None else None,
         scaling.last_decision_at,
@@ -1021,14 +1227,17 @@ def render_burst_pool_status_bar(
     pipeline: ExecutionPipeline | None = None,
     identity: Identity | None = None,
     on_reconciled: Any = None,
+    node_table_ref: dict[str, Any] | None = None,
 ) -> None:
-    """Render compact Burst Pool & Autoscaler status bar above the Active Nodes table.
+    """Render Burst Pool & Autoscaler status bar and priority-ordered multi-pool table.
 
     Args:
         scaling: Cached ClusterScalingSnapshot, or None if unavailable.
         pipeline: Optional ExecutionPipeline for triggering ReconcileCapacityCommand.
         identity: Optional authenticated Identity for operator/admin role-gating.
         on_reconciled: Optional callback invoked after manual reconciliation succeeds.
+        node_table_ref: Optional mutable dict storing live ``ui.table`` handles for
+            flicker-free in-place updates.
     """
     if scaling is None:
         return
@@ -1036,19 +1245,25 @@ def render_burst_pool_status_bar(
         scaling.pool_id
         or scaling.pool_ids
         or scaling.pool_state is not None
+        or scaling.pool_states
         or scaling.scaling_status != "IDLE"
     )
     if not has_pool and scaling.accepting_jobs:
         return
 
-    pool_state = scaling.pool_state
-    desired = pool_state.desired_nodes if pool_state is not None else 0
-    current = pool_state.current_nodes if pool_state is not None else 0
-    ready = pool_state.ready_nodes if pool_state is not None else 0
+    states_map = _pool_states_map(scaling)
+    pool_rows = build_burst_pool_rows(scaling)
+    desired = _total_desired_nodes(scaling)
+    current = _total_current_nodes(scaling)
+    ready = _total_ready_nodes(scaling)
+    max_ceiling = max(
+        (int(ps.max_nodes) for ps in states_map.values()),
+        default=None,
+    )
     budget_cap = (
         scaling.recommended_max_nodes
         if scaling.recommended_max_nodes is not None
-        else (pool_state.max_nodes if pool_state is not None else "—")
+        else (max_ceiling if max_ceiling is not None else "—")
     )
     csp_state = scaling.csp_lifecycle_state or "IDLE"
     circuit = scaling.pool_circuit or {}
@@ -1056,13 +1271,16 @@ def render_burst_pool_status_bar(
     retry_after = float(circuit.get("retry_after_seconds") or 0.0)
     trip_count = int(circuit.get("trip_count") or 0)
     trip_reason = circuit.get("reason")
+    pool_heading = (
+        f"Burst Pools ({len(pool_rows)} configured)"
+        if len(pool_rows) > 1
+        else f"Burst Pool: {scaling.pool_id or 'default'}"
+    )
 
     with ui.card().classes("w-full bg-slate-900 border border-slate-700 p-3 mt-2"):
         with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
             with ui.row().classes("items-center gap-2 flex-wrap"):
-                ui.label(f"Burst Pool: {scaling.pool_id or 'default'}").classes(
-                    "text-sm font-semibold text-slate-100"
-                )
+                ui.label(pool_heading).classes("text-sm font-semibold text-slate-100")
                 status_text = scaling.scaling_status.replace("_", " ")
                 if scaling.scale_up_elapsed_seconds is not None:
                     status_text = (
@@ -1106,6 +1324,18 @@ def render_burst_pool_status_bar(
             ui.label(
                 f"Last Autoscaler Decision ({ts_str}): {dec.action} — {dec.reason}"
             ).classes("text-xs text-slate-300 mt-0.5")
+        if pool_rows:
+            pool_table = (
+                ui.table(
+                    columns=BURST_POOL_COLUMNS,
+                    rows=pool_rows,
+                    row_key="pool_id",
+                )
+                .classes("w-full mt-2")
+                .props("dense flat")
+            )
+            if node_table_ref is not None:
+                node_table_ref["pool_table"] = pool_table
 
 
 def render_nodes_section(
@@ -1143,6 +1373,7 @@ def render_nodes_section(
         pipeline=pipeline,
         identity=identity,
         on_reconciled=on_reconciled,
+        node_table_ref=node_table_ref,
     )
     rows = build_node_rows(nodes, jobs, scaling=scaling)
     if not rows:
@@ -1283,8 +1514,10 @@ def _render_live_node_metrics(
 
 
 __all__ = [
+    "build_burst_pool_rows",
     "build_node_metrics_histogram_svg",
     "build_node_rows",
+    "BURST_POOL_COLUMNS",
     "generate_cluster_topology_svg",
     "NODE_TABLE_COLUMNS",
     "open_node_inspection_drawer",

@@ -49,6 +49,7 @@ from hexaqueue_dashboard.adapters.ui.login import (
 )
 from hexaqueue_dashboard.adapters.ui.logs_view import render_live_logs_page
 from hexaqueue_dashboard.adapters.ui.nodes_view import (
+    build_burst_pool_rows,
     build_node_rows,
     record_node_metrics_samples,
     render_nodes_section,
@@ -145,8 +146,11 @@ async def _fetch_cluster_snapshot(
             "desired": scaling.pool_state.desired_nodes if scaling.pool_state else 0,
             "current": scaling.pool_state.current_nodes if scaling.pool_state else 0,
             "ready": scaling.pool_state.ready_nodes if scaling.pool_state else 0,
+            "pool_states": [
+                (pid, ps.desired_nodes, ps.current_nodes, ps.ready_nodes)
+                for pid, ps in scaling.pool_states.items()
+            ],
             "circuit": (scaling.pool_circuit or {}).get("state"),
-            "elapsed": scaling.scale_up_elapsed_seconds,
             "decision": scaling.last_decision.action if scaling.last_decision else None,
         }
         if scaling is not None
@@ -211,7 +215,7 @@ def _try_update_nodes_table_in_place(
     nodes: list[Any],
     jobs: list[JobSpec],
 ) -> bool:
-    """Update the active nodes table rows in place without tearing down the tab."""
+    """Update the active nodes and burst pool tables in place without tearing down the tab."""
     table = ui_state.node_table_ref.get("table")
     prev_workers = ui_state.node_table_ref.get("workers")
     next_workers = tuple(sorted(n.worker_id for n in nodes))
@@ -219,7 +223,6 @@ def _try_update_nodes_table_in_place(
     next_scaling_key = scaling_render_key(ui_state.latest_scaling)
     if (
         table is None
-        or not nodes
         or prev_workers != next_workers
         or prev_scaling_key != next_scaling_key
     ):
@@ -229,6 +232,10 @@ def _try_update_nodes_table_in_place(
     ui_state.node_table_ref["jobs"] = jobs
     table.rows = build_node_rows(nodes, jobs, scaling=ui_state.latest_scaling)
     table.update()
+    pool_table = ui_state.node_table_ref.get("pool_table")
+    if pool_table is not None:
+        pool_table.rows = build_burst_pool_rows(ui_state.latest_scaling)
+        pool_table.update()
     return True
 
 
@@ -550,7 +557,9 @@ async def _render_cluster_body_content(
     ui_state.node_table_ref.clear()
 
     if tab == "fairshare" and is_admin_view:
-        await render_fairshare_section(pipeline, identity, nodes, _stats)
+        await render_fairshare_section(
+            pipeline, identity, nodes, _stats, scaling=ui_state.latest_scaling
+        )
         return
 
     if tab == "collateral":

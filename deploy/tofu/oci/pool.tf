@@ -24,7 +24,7 @@ resource "oci_core_instance_configuration" "worker_config" {
 
       create_vnic_details {
         subnet_id        = oci_core_subnet.hq_worker_subnet.id
-        display_name     = "hq-worker-vnic"
+        display_name     = "hq-worker-a1-vnic"
         assign_public_ip = true
         nsg_ids          = [oci_core_network_security_group.worker_nsg.id]
       }

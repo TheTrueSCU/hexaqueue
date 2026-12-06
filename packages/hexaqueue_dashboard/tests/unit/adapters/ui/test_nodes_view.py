@@ -382,6 +382,7 @@ def test_node_ttl_column_ghost_rows_and_topology_scaling(
         row=lambda *_a, **_k: _Box(),
         label=lambda text="", *_a, **_k: labels.append(str(text)) or _Box(),
         button=lambda text="", *_a, **_k: buttons.append(str(text)) or _Box(),
+        table=lambda *_a, **_k: _Box(),
     )
     monkeypatch.setattr(nodes_mod, "ui", fake_ui)
     from typing import cast
@@ -521,3 +522,125 @@ def test_render_burst_pool_status_bar_intake_paused_badge_and_toggle(
         "NOT ACCEPTING NEW JOBS — Pre-PAYG local fallback" in lbl for lbl in labels
     )
     assert "Resume Intake" in buttons
+
+
+def test_multi_pool_burst_table_and_non_strobing_provisioning(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+) -> None:
+    """Verify multi-pool burst table ordering and flicker-free in-place updates during provisioning."""
+    from hexaqueue_core.domain.config import CspProvider
+    from hexaqueue_core.domain.pool import (
+        AutoscalerDecision,
+        ClusterScalingSnapshot,
+        InstancePoolState,
+    )
+    from hexaqueue_dashboard.adapters.nicegui_ui import _try_update_nodes_table_in_place
+    from hexaqueue_dashboard.adapters.ui.state import ConsoleUIState
+
+    snap_t1 = ClusterScalingSnapshot(
+        pool_id="pool-a1",
+        pool_ids=["pool-a1", "pool-a4", "pool-e5"],
+        pool_state=InstancePoolState(
+            pool_id="pool-a1", provider=CspProvider.OCI, desired_nodes=0, ready_nodes=0
+        ),
+        pool_states={
+            "pool-a1": InstancePoolState(
+                pool_id="pool-a1",
+                provider=CspProvider.OCI,
+                desired_nodes=0,
+                current_nodes=0,
+                ready_nodes=0,
+                idle_drain_seconds=300,
+            ),
+            "pool-a4": InstancePoolState(
+                pool_id="pool-a4",
+                provider=CspProvider.OCI,
+                desired_nodes=1,
+                current_nodes=1,
+                ready_nodes=0,
+                idle_drain_seconds=180,
+            ),
+            "pool-e5": InstancePoolState(
+                pool_id="pool-e5",
+                provider=CspProvider.OCI,
+                desired_nodes=1,
+                current_nodes=1,
+                ready_nodes=1,
+                idle_drain_seconds=120,
+            ),
+        },
+        pool_circuits={
+            "pool-a1": {"state": "OPEN", "retry_after_seconds": 42.0, "trip_count": 2},
+            "pool-a4": {"state": "CLOSED"},
+            "pool-e5": {"state": "CLOSED"},
+        },
+        pool_decisions={
+            "pool-a4": AutoscalerDecision(
+                pool_id="pool-a4",
+                action="SCALE_UP",
+                current_nodes=0,
+                target_nodes=1,
+                pending_jobs=2,
+                reason="Fallback to A4",
+            ),
+        },
+        scaling_status="SCALING_UP",
+        scale_up_elapsed_seconds=12.0,
+    )
+    snap_t2 = snap_t1.model_copy(
+        update={
+            "scale_up_elapsed_seconds": 14.0,
+            "pool_circuits": {
+                "pool-a1": {
+                    "state": "OPEN",
+                    "retry_after_seconds": 40.0,
+                    "trip_count": 2,
+                },
+                "pool-a4": {"state": "CLOSED"},
+                "pool-e5": {"state": "CLOSED"},
+            },
+        }
+    )
+
+    rows = nodes_mod.build_burst_pool_rows(snap_t1)
+    assert [r["pool_id"] for r in rows] == ["pool-a1", "pool-a4", "pool-e5"]
+    assert [r["priority"] for r in rows] == [1, 2, 3]
+    assert rows[0]["circuit_state"] == "OPEN (42s) · trips=2"
+    assert rows[1]["last_decision"] == "SCALE_UP — Fallback to A4"
+    assert rows[2]["idle_ttl"] == "120s"
+
+    # Ghost rows should reflect total desired across all pools (0 + 1 + 1 = 2)
+    node_rows = nodes_mod.build_node_rows([], scaling=snap_t1)
+    assert len(node_rows) == 2
+    assert all(r["is_ghost"] is True for r in node_rows)
+
+    # scaling_render_key must remain stable across elapsed/retry_after ticks
+    assert nodes_mod.scaling_render_key(snap_t1) == nodes_mod.scaling_render_key(
+        snap_t2
+    )
+
+    class _Table:
+        def __init__(self) -> None:
+            self.rows: list[dict[str, object]] = []
+            self.updated = False
+
+        def update(self) -> None:
+            self.updated = True
+
+    node_tbl = _Table()
+    pool_tbl = _Table()
+    ui_state = ConsoleUIState()
+    ui_state.latest_scaling = snap_t2
+    ui_state.node_table_ref = {
+        "table": node_tbl,
+        "pool_table": pool_tbl,
+        "workers": (),
+        "scaling_key": nodes_mod.scaling_render_key(snap_t1),
+    }
+    in_place = _try_update_nodes_table_in_place(ui_state, [], [])
+    assert in_place is True
+    assert node_tbl.updated is True
+    assert pool_tbl.updated is True
+    assert len(node_tbl.rows) == 2
+    assert pool_tbl.rows[0]["circuit_state"] == "OPEN (40s) · trips=2"
