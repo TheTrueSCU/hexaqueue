@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from hexaqueue_cli.domain.models import ClusterStatsReport
 from hexaqueue_core.domain.collateral import (
     CollateralBundle,
+    CollateralGcSettingsStatus,
     CollateralKind,
     CollateralTier,
 )
@@ -465,6 +466,29 @@ class ClientPort(ABC):
         Returns:
             ``PurgeUnusedCollateralResult`` summarizing purged/eligible bundles and bytes.
         """
+
+    @abstractmethod
+    async def get_collateral_gc_config(
+        self,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> CollateralGcSettingsStatus:
+        """Retrieve active CAS collateral garbage collection config and drift metadata."""
+
+    @abstractmethod
+    async def update_collateral_gc_config(
+        self,
+        *,
+        enabled: bool | None = None,
+        interval_seconds: float | None = None,
+        max_age_seconds: int | None = None,
+        clear_max_age: bool = False,
+        high_watermark_bytes: int | None = None,
+        clear_high_watermark: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> CollateralGcSettingsStatus:
+        """Update, persist, and hot-reconfigure CAS collateral GC settings (admin only)."""
 
     @abstractmethod
     async def create_bastion_session(

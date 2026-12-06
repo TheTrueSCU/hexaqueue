@@ -52,6 +52,74 @@ class CollateralGcRunner:
         """Return whether the GC daemon is actively running."""
         return self._running
 
+    @property
+    def interval_seconds(self) -> float:
+        """Return the configured sweep interval in seconds."""
+        return self._interval_seconds
+
+    @property
+    def max_age_seconds(self) -> int | None:
+        """Return the configured default temporary bundle TTL in seconds."""
+        return self._max_age_seconds
+
+    @property
+    def high_watermark_bytes(self) -> int | None:
+        """Return the configured temporary storage high-watermark in bytes."""
+        return self._high_watermark_bytes
+
+    async def reconfigure(
+        self,
+        *,
+        enabled: bool,
+        interval_seconds: float,
+        max_age_seconds: int | None,
+        high_watermark_bytes: int | None,
+    ) -> Self:
+        """Hot-reconfigure sweep parameters and start/stop background loop live.
+
+        Args:
+            enabled: Whether background periodic GC sweeps should run.
+            interval_seconds: Sweep interval in seconds.
+            max_age_seconds: Default temporary bundle TTL in seconds (or ``None``).
+            high_watermark_bytes: Optional storage ceiling in bytes (or ``None``).
+
+        Returns:
+            The updated ``CollateralGcRunner`` instance.
+        """
+        async with self._lock:
+            interval_changed = interval_seconds != self._interval_seconds
+            self._interval_seconds = interval_seconds
+            self._max_age_seconds = max_age_seconds
+            self._high_watermark_bytes = high_watermark_bytes
+
+            if not enabled:
+                if self._running:
+                    self._running = False
+                    if self._task and not self._task.done():
+                        self._task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await self._task
+                    self._task = None
+            elif self._running:
+                if interval_changed:
+                    if self._task and not self._task.done():
+                        self._task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await self._task
+                    self._task = asyncio.create_task(self._run_loop())
+            else:
+                self._running = True
+                self._task = asyncio.create_task(self._run_loop())
+
+            logger.info(
+                "Reconfigured CollateralGcRunner (enabled=%s, interval=%.1fs, max_age=%s, watermark=%s)",
+                enabled,
+                self._interval_seconds,
+                self._max_age_seconds,
+                self._high_watermark_bytes,
+            )
+            return self
+
     async def start(self) -> Self:
         """Start the background eviction loop.
 

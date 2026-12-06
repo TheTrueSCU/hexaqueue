@@ -27,6 +27,7 @@ from hexaqueue_cli.domain.session import (
 from hexaqueue_cli.ports.client import ClientPort
 from hexaqueue_core.domain.collateral import (
     CollateralBundle,
+    CollateralGcSettingsStatus,
     CollateralKind,
     CollateralTier,
 )
@@ -39,6 +40,7 @@ from hexaqueue_core.domain.cqrs import (
     EvictExpiredCollateralCommand,
     ExplainJobQuery,
     GetCollateralBundleQuery,
+    GetCollateralGcConfigQuery,
     GetFairShareTreeQuery,
     GetJobLogDownloadUrlQuery,
     GetJobQuery,
@@ -60,6 +62,7 @@ from hexaqueue_core.domain.cqrs import (
     SubmitRunCommand,
     SubmitSuiteCommand,
     UnpinCollateralCommand,
+    UpdateCollateralGcConfigCommand,
 )
 from hexaqueue_core.domain.exceptions import PermissionDeniedError
 from hexaqueue_core.domain.explainability import (
@@ -740,6 +743,46 @@ class LocalClientAdapter(ClientPort):
             elevate=elevate,
         )
         res: PurgeUnusedCollateralResult = await self._execute_async(
+            cmd, user_id=user_id, elevate=elevate
+        )
+        return res
+
+    async def get_collateral_gc_config(
+        self,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> CollateralGcSettingsStatus:
+        """Retrieve active CAS collateral GC configuration and drift metadata."""
+        qry = GetCollateralGcConfigQuery(user_id=user_id, elevate=elevate)
+        res: CollateralGcSettingsStatus = await self._execute_async(
+            qry, user_id=user_id, elevate=elevate
+        )
+        return res
+
+    async def update_collateral_gc_config(
+        self,
+        *,
+        enabled: bool | None = None,
+        interval_seconds: float | None = None,
+        max_age_seconds: int | None = None,
+        clear_max_age: bool = False,
+        high_watermark_bytes: int | None = None,
+        clear_high_watermark: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> CollateralGcSettingsStatus:
+        """Update, persist, and hot-reconfigure CAS collateral GC settings."""
+        cmd = UpdateCollateralGcConfigCommand(
+            enabled=enabled,
+            interval_seconds=interval_seconds,
+            max_age_seconds=max_age_seconds,
+            clear_max_age=clear_max_age,
+            high_watermark_bytes=high_watermark_bytes,
+            clear_high_watermark=clear_high_watermark,
+            user_id=user_id,
+            elevate=elevate,
+        )
+        res: CollateralGcSettingsStatus = await self._execute_async(
             cmd, user_id=user_id, elevate=elevate
         )
         return res

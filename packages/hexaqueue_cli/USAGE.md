@@ -592,6 +592,8 @@ Usage: hq collateral [OPTIONS] COMMAND [ARGS]...
 │               collateral.                                                    │
 │ purge-unused  Purge all unused TEMPORARY collateral bundles immediately      │
 │               without waiting for TTL.                                       │
+│ gc-config     Read or update (admin-only) persistent CAS collateral GC       │
+│               configuration.                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -660,6 +662,69 @@ Usage: hq collateral evict [OPTIONS]
 │                                                     / HEXAQUEUE_URL).        │
 │ --help                          <bool>              Show this message and    │
 │                                                     exit.                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq collateral gc-config`
+
+```text
+Usage: hq collateral gc-config [OPTIONS]
+
+ Read or update (admin-only) persistent CAS collateral GC configuration.
+
+ Args:
+ enabled: Optional toggle to enable or disable background GC sweeps.
+ interval_seconds: Optional sweep interval override in seconds.
+ max_age_seconds: Optional default temporary bundle TTL override in seconds.
+ clear_max_age: Clear default TTL to ``None``.
+ high_watermark_bytes: Optional temporary storage ceiling override in bytes.
+ clear_high_watermark: Clear storage ceiling to ``None``.
+ user: Requesting user identity.
+ admin: Explicit administrative elevation flag (required for mutations).
+ format_type: Output presentation format.
+ url: Optional remote controller base URL.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --enabled               --disabled    <bool>             Enable or disable   │
+│                                                          background          │
+│                                                          CollateralGcRunner  │
+│ --interval                            <float range>      Background GC sweep │
+│                                       [x>=0.001]         interval in seconds │
+│ --max-age                             <int range>        Default TTL in      │
+│                                       [x>=1]             seconds for         │
+│                                                          TEMPORARY           │
+│                                                          collateral bundles  │
+│ --clear-max-age                       <bool>             Clear default       │
+│                                                          max-age TTL         │
+│                                                          (disable age-based  │
+│                                                          eviction)           │
+│ --high-watermark                      <int range>        Temporary           │
+│                                       [x>=1]             collateral storage  │
+│                                                          high-watermark      │
+│                                                          ceiling in bytes    │
+│ --clear-high-wate…                    <bool>             Clear temporary     │
+│                                                          collateral storage  │
+│                                                          high-watermark      │
+│                                                          ceiling             │
+│ --user              -u                <str>              Requesting user     │
+│                                                          identity            │
+│                                                          [default: default]  │
+│ --admin                               <bool>             Assert explicit     │
+│                                                          administrative      │
+│                                                          elevation (required │
+│                                                          for writes)         │
+│ --format            -f                <str>              Output presentation │
+│                                                          format (table,      │
+│                                                          json, markdown,     │
+│                                                          rich, plain, auto). │
+│                                                          [default: table]    │
+│ --url,--controlle…                    <str>              Remote Hexaqueue    │
+│                                                          controller URL (or  │
+│                                                          set                 │
+│                                                          HEXAQUEUE_CONTROLL… │
+│                                                          / HEXAQUEUE_URL).   │
+│ --help                                <bool>             Show this message   │
+│                                                          and exit.           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

@@ -27,7 +27,13 @@ from hexastack_fastapi.adapters.dependencies import get_pipeline
 from pydantic import BaseModel, ConfigDict, Field
 
 from hexaqueue_collateral.domain.models import IngestionRequest
-from hexaqueue_core.domain.collateral import CollateralBundle, CollateralState
+from hexaqueue_collateral.infra.gc import CollateralGcRunner
+from hexaqueue_collateral.ports.service import CollateralServicePort
+from hexaqueue_core.domain.collateral import (
+    CollateralBundle,
+    CollateralGcSettingsStatus,
+    CollateralState,
+)
 from hexaqueue_core.domain.cqrs import (
     ClusterMetricsReport,
     ClusterStatsReport,
@@ -65,11 +71,14 @@ from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.settings import (
     ResolvedNamespaceSettings,
     SettingNamespace,
+    SettingSource,
+    resolve_precedence_mode,
 )
 from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_server.adapters.api.auth import get_auth_context
 from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_server.domain.autoscaler import CreditPacingPolicy
+from hexaqueue_server.domain.config import CollateralGcConfig, ServerConfig
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
 
 
@@ -199,6 +208,8 @@ def _env_defaults_for_namespace(namespace: str) -> dict[str, Any]:
     if namespace == SettingNamespace.BUDGET:
         env_policy = CreditPacingPolicy.from_env()
         return env_policy.model_dump(mode="json") if env_policy is not None else {}
+    if namespace == SettingNamespace.COLLATERAL_GC:
+        return CollateralGcConfig.from_env().model_dump(mode="json")
     if namespace == SettingNamespace.INTAKE:
         raw_accept = os.environ.get("HEXAQUEUE_ACCEPTING_JOBS", "true").strip().lower()
         accepting = raw_accept not in {"0", "false", "no", "off"}
@@ -210,6 +221,180 @@ def _env_defaults_for_namespace(namespace: str) -> dict[str, Any]:
     if namespace == SettingNamespace.NOTIFICATIONS:
         return NotificationRoutingConfig.from_env().model_dump(mode="json")
     return {}
+
+
+class CollateralGcUpdateRequest(BaseModel):
+    """Request payload for ``PUT /v1/collateral/gc`` runtime configuration updates."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    enabled: bool | None = Field(
+        default=None, description="Enable or disable background CollateralGcRunner"
+    )
+    interval_seconds: float | None = Field(
+        default=None, gt=0.0, description="Sweep interval in seconds"
+    )
+    max_age_seconds: int | None = Field(
+        default=None, ge=1, description="Default temporary bundle TTL in seconds"
+    )
+    clear_max_age: bool = Field(
+        default=False, description="Clear max_age_seconds to None"
+    )
+    high_watermark_bytes: int | None = Field(
+        default=None, ge=1, description="Optional temporary storage ceiling in bytes"
+    )
+    clear_high_watermark: bool = Field(
+        default=False, description="Clear high_watermark_bytes to None"
+    )
+
+
+def _base_collateral_gc_config(request: Request) -> CollateralGcConfig:
+    """Resolve startup TOML + env baseline CollateralGcConfig from app state."""
+    server_cfg: ServerConfig | None = getattr(request.app.state, "server_config", None)
+    if server_cfg is not None:
+        return server_cfg.collateral_gc
+    return CollateralGcConfig.from_env()
+
+
+def _current_collateral_gc_config(request: Request) -> CollateralGcConfig:
+    """Resolve currently active CollateralGcConfig from app state."""
+    active: CollateralGcConfig | None = getattr(
+        request.app.state, "collateral_gc_config", None
+    )
+    if active is not None:
+        return active
+    return _base_collateral_gc_config(request)
+
+
+async def _build_collateral_gc_status(
+    request: Request,
+    cfg: CollateralGcConfig,
+) -> CollateralGcSettingsStatus:
+    """Assemble CollateralGcSettingsStatus combining live runner state and metadata."""
+    gc_runner: CollateralGcRunner | None = getattr(
+        request.app.state, "collateral_gc_runner", None
+    )
+    runner_active = bool(gc_runner is not None and gc_runner.is_running)
+    di: ContainerPort | None = getattr(request.app.state, "container", None)
+    if di is not None and ClusterSettingsPort in di:
+        settings_port = di.resolve(ClusterSettingsPort)
+        env_defaults = _base_collateral_gc_config(request).model_dump(mode="json")
+        resolved = await settings_port.resolve_namespace(
+            SettingNamespace.COLLATERAL_GC,
+            env_defaults,
+            mask_secrets=True,
+        )
+        effective_cfg = (
+            CollateralGcConfig.model_validate(resolved.values)
+            if resolved.source == SettingSource.PERSISTED and resolved.values
+            else cfg
+        )
+        return CollateralGcSettingsStatus(
+            enabled=effective_cfg.enabled,
+            interval_seconds=effective_cfg.interval_seconds,
+            max_age_seconds=effective_cfg.max_age_seconds,
+            high_watermark_bytes=effective_cfg.high_watermark_bytes,
+            runner_active=runner_active,
+            source=resolved.source,
+            precedence=resolved.precedence,
+            config_drift=resolved.config_drift,
+            has_persisted_override=resolved.has_persisted_override,
+            updated_at=resolved.updated_at,
+            updated_by=resolved.updated_by,
+        )
+    return CollateralGcSettingsStatus(
+        enabled=cfg.enabled,
+        interval_seconds=cfg.interval_seconds,
+        max_age_seconds=cfg.max_age_seconds,
+        high_watermark_bytes=cfg.high_watermark_bytes,
+        runner_active=runner_active,
+        source=SettingSource.ENV,
+        precedence=resolve_precedence_mode(),
+    )
+
+
+def _merge_collateral_gc_config(
+    current: CollateralGcConfig,
+    body: CollateralGcUpdateRequest,
+) -> CollateralGcConfig:
+    """Merge partial PUT /v1/collateral/gc fields onto current CollateralGcConfig."""
+    fields_set = body.model_fields_set
+    enabled = current.enabled if body.enabled is None else body.enabled
+    interval = (
+        current.interval_seconds
+        if body.interval_seconds is None
+        else body.interval_seconds
+    )
+    if body.clear_max_age or (
+        "max_age_seconds" in fields_set and body.max_age_seconds is None
+    ):
+        max_age: int | None = None
+    elif body.max_age_seconds is not None:
+        max_age = body.max_age_seconds
+    else:
+        max_age = current.max_age_seconds
+
+    if body.clear_high_watermark or (
+        "high_watermark_bytes" in fields_set and body.high_watermark_bytes is None
+    ):
+        watermark: int | None = None
+    elif body.high_watermark_bytes is not None:
+        watermark = body.high_watermark_bytes
+    else:
+        watermark = current.high_watermark_bytes
+
+    return CollateralGcConfig(
+        enabled=enabled,
+        interval_seconds=interval,
+        max_age_seconds=max_age,
+        high_watermark_bytes=watermark,
+    )
+
+
+async def _apply_collateral_gc_update(
+    request: Request,
+    body: CollateralGcUpdateRequest,
+    actor_id: str,
+) -> CollateralGcSettingsStatus:
+    """Persist updated CollateralGcConfig and hot-reconfigure the live runner."""
+    current_cfg = _current_collateral_gc_config(request)
+    new_cfg = _merge_collateral_gc_config(current_cfg, body)
+    request.app.state.collateral_gc_config = new_cfg
+
+    di: ContainerPort | None = getattr(request.app.state, "container", None)
+    if di is not None and ClusterSettingsPort in di:
+        settings_port = di.resolve(ClusterSettingsPort)
+        env_defaults = _base_collateral_gc_config(request).model_dump(mode="json")
+        await settings_port.save_namespace(
+            SettingNamespace.COLLATERAL_GC,
+            new_cfg.model_dump(mode="json"),
+            env_defaults=env_defaults,
+            updated_by=actor_id,
+        )
+
+    gc_runner: CollateralGcRunner | None = getattr(
+        request.app.state, "collateral_gc_runner", None
+    )
+    if gc_runner is not None:
+        await gc_runner.reconfigure(
+            enabled=new_cfg.enabled,
+            interval_seconds=new_cfg.interval_seconds,
+            max_age_seconds=new_cfg.max_age_seconds,
+            high_watermark_bytes=new_cfg.high_watermark_bytes,
+        )
+    elif di is not None and CollateralServicePort in di:
+        collateral_svc = di.resolve(CollateralServicePort)
+        gc_runner = CollateralGcRunner(
+            service=collateral_svc,
+            interval_seconds=new_cfg.interval_seconds,
+            max_age_seconds=new_cfg.max_age_seconds,
+            high_watermark_bytes=new_cfg.high_watermark_bytes,
+        )
+        if new_cfg.enabled:
+            await gc_runner.start()
+        request.app.state.collateral_gc_runner = gc_runner
+
+    return await _build_collateral_gc_status(request, new_cfg)
 
 
 async def _persist_notification_settings(
@@ -429,6 +614,36 @@ def create_cluster_router() -> APIRouter:
         user_id, is_elevated = auth
         qry = ListCollateralQuery(user_id=user_id, elevate=is_elevated)
         return _dispatch(pipeline, qry)
+
+    @router.get(
+        "/collateral/gc",
+        response_model=CollateralGcSettingsStatus,
+        dependencies=[Depends(get_auth_context)],
+        summary="Read active CAS collateral garbage collection config and drift metadata",
+    )
+    async def get_collateral_gc_config(
+        request: Request,
+    ) -> CollateralGcSettingsStatus:
+        current_cfg = _current_collateral_gc_config(request)
+        return await _build_collateral_gc_status(request, current_cfg)
+
+    @router.put(
+        "/collateral/gc",
+        response_model=CollateralGcSettingsStatus,
+        summary="Update, persist, and hot-reconfigure CAS collateral GC settings (admin only)",
+    )
+    async def update_collateral_gc_config(
+        request: Request,
+        body: CollateralGcUpdateRequest,
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> CollateralGcSettingsStatus:
+        actor_id, is_elevated = auth
+        if not is_elevated:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Administrative elevation required to update collateral GC settings.",
+            )
+        return await _apply_collateral_gc_update(request, body, actor_id)
 
     @router.get(
         "/collateral/{collateral_id}",
@@ -837,6 +1052,7 @@ def create_cluster_router() -> APIRouter:
 
 __all__ = [
     "ClusterIntakeUpdateRequest",
+    "CollateralGcUpdateRequest",
     "create_cluster_router",
     "NotificationSettingsUpdateRequest",
     "NotificationTestRequest",

@@ -22,15 +22,18 @@ from nicegui import ui
 
 from hexaqueue_core.domain.collateral import (
     CollateralBundle,
+    CollateralGcSettingsStatus,
     CollateralState,
     CollateralTier,
 )
 from hexaqueue_core.domain.cqrs import (
     DeleteCollateralCommand,
+    GetCollateralGcConfigQuery,
     ListCollateralQuery,
     ListComputeNodesQuery,
     PromoteCollateralCommand,
     PurgeUnusedCollateralCommand,
+    UpdateCollateralGcConfigCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
@@ -369,6 +372,111 @@ def _open_delete_dialog(
     dialog.open()
 
 
+def _parse_optional_pos_int_input(raw: Any) -> int | None:
+    """Parse an optional positive integer text/numeric input (blank -> None)."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    val = int(text)
+    if val < 1:
+        msg = "Value must be >= 1"
+        raise ValueError(msg)
+    return val
+
+
+def _open_gc_config_dialog(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    current_status: CollateralGcSettingsStatus | None,
+    *,
+    on_mutated: Any,
+) -> None:
+    """Open admin-only modal to view and persist CollateralGcConfig via ClusterSettingsPort."""
+    base = current_status or CollateralGcSettingsStatus()
+    dialog = ui.dialog()
+    with (
+        dialog,
+        ui.card().classes(
+            "bg-slate-900 border border-slate-700 p-5 w-[460px] max-w-full"
+        ),
+    ):
+        ui.label("Collateral Garbage Collection Settings").classes(
+            "text-base font-semibold text-slate-100"
+        )
+        drift_note = " (Config Drift)" if base.config_drift else ""
+        ui.label(
+            f"Source: {base.source.value.upper()} | Precedence: {base.precedence.value} | "
+            f"Runner: {'Active' if base.runner_active else 'Stopped'}{drift_note}"
+        ).classes("font-mono text-xs text-slate-300 mt-1 mb-3")
+
+        enabled_switch = ui.switch(
+            "Enable Background Collateral GC",
+            value=base.enabled,
+        ).props('aria-label="Enable background collateral GC"')
+        interval_in = ui.number(
+            "Sweep Interval (seconds)",
+            value=base.interval_seconds,
+            min=1.0,
+        ).classes("w-full")
+        max_age_in = ui.input(
+            "Default Temporary TTL (seconds, blank = disabled)",
+            value="" if base.max_age_seconds is None else str(base.max_age_seconds),
+        ).classes("w-full")
+        watermark_in = ui.input(
+            "High Watermark (bytes, blank = disabled)",
+            value=""
+            if base.high_watermark_bytes is None
+            else str(base.high_watermark_bytes),
+        ).classes("w-full")
+
+        async def _save_gc_config() -> None:
+            try:
+                interval_val = float(interval_in.value or 300.0)
+                if interval_val <= 0.0:
+                    msg = "Sweep interval must be > 0"
+                    raise ValueError(msg)
+                max_age_val = _parse_optional_pos_int_input(max_age_in.value)
+                watermark_val = _parse_optional_pos_int_input(watermark_in.value)
+            except Exception as exc:  # noqa: BLE001
+                ui.notify(f"Invalid GC settings: {exc}", type="negative")
+                return
+
+            try:
+                updated = await dispatch_command(
+                    pipeline,
+                    UpdateCollateralGcConfigCommand(
+                        enabled=bool(enabled_switch.value),
+                        interval_seconds=interval_val,
+                        max_age_seconds=max_age_val,
+                        clear_max_age=max_age_val is None,
+                        high_watermark_bytes=watermark_val,
+                        clear_high_watermark=watermark_val is None,
+                        user_id=identity.user_id,
+                        elevate=True,
+                    ),
+                )
+                ui.notify(
+                    f"Collateral GC updated (enabled={updated.enabled}, "
+                    f"interval={updated.interval_seconds}s, ttl={updated.max_age_seconds}s)",
+                    type="positive",
+                )
+                dialog.close()
+                await on_mutated()
+            except Exception as exc:  # noqa: BLE001
+                ui.notify(f"Failed to update GC settings: {exc}", type="negative")
+
+        with ui.row().classes("w-full justify-end gap-2 mt-4"):
+            ui.button("Cancel", on_click=dialog.close).props(
+                'flat color="grey-3" aria-label="Cancel collateral GC settings"'
+            )
+            ui.button("Save GC Config", icon="save", on_click=_save_gc_config).props(
+                'color="primary" aria-label="Save collateral GC settings"'
+            )
+    dialog.open()
+
+
 def open_collateral_inspection_drawer(
     row: dict[str, Any],
     *,
@@ -645,6 +753,111 @@ def _open_purge_unused_dialog(
     dialog.open()
 
 
+def _parse_optional_pos_int_input(raw: Any) -> int | None:
+    """Parse an optional positive integer text/numeric input (blank -> None)."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    val = int(text)
+    if val < 1:
+        msg = "Value must be >= 1"
+        raise ValueError(msg)
+    return val
+
+
+def _open_gc_config_dialog(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    current_status: CollateralGcSettingsStatus | None,
+    *,
+    on_mutated: Any,
+) -> None:
+    """Open admin-only modal to view and persist CollateralGcConfig via ClusterSettingsPort."""
+    base = current_status or CollateralGcSettingsStatus()
+    dialog = ui.dialog()
+    with (
+        dialog,
+        ui.card().classes(
+            "bg-slate-900 border border-slate-700 p-5 w-[460px] max-w-full"
+        ),
+    ):
+        ui.label("Collateral Garbage Collection Settings").classes(
+            "text-base font-semibold text-slate-100"
+        )
+        drift_note = " (Config Drift)" if base.config_drift else ""
+        ui.label(
+            f"Source: {base.source.value.upper()} | Precedence: {base.precedence.value} | "
+            f"Runner: {'Active' if base.runner_active else 'Stopped'}{drift_note}"
+        ).classes("font-mono text-xs text-slate-300 mt-1 mb-3")
+
+        enabled_switch = ui.switch(
+            "Enable Background Collateral GC",
+            value=base.enabled,
+        ).props('aria-label="Enable background collateral GC"')
+        interval_in = ui.number(
+            "Sweep Interval (seconds)",
+            value=base.interval_seconds,
+            min=1.0,
+        ).classes("w-full")
+        max_age_in = ui.input(
+            "Default Temporary TTL (seconds, blank = disabled)",
+            value="" if base.max_age_seconds is None else str(base.max_age_seconds),
+        ).classes("w-full")
+        watermark_in = ui.input(
+            "High Watermark (bytes, blank = disabled)",
+            value=""
+            if base.high_watermark_bytes is None
+            else str(base.high_watermark_bytes),
+        ).classes("w-full")
+
+        async def _save_gc_config() -> None:
+            try:
+                interval_val = float(interval_in.value or 300.0)
+                if interval_val <= 0.0:
+                    msg = "Sweep interval must be > 0"
+                    raise ValueError(msg)
+                max_age_val = _parse_optional_pos_int_input(max_age_in.value)
+                watermark_val = _parse_optional_pos_int_input(watermark_in.value)
+            except Exception as exc:  # noqa: BLE001
+                ui.notify(f"Invalid GC settings: {exc}", type="negative")
+                return
+
+            try:
+                updated = await dispatch_command(
+                    pipeline,
+                    UpdateCollateralGcConfigCommand(
+                        enabled=bool(enabled_switch.value),
+                        interval_seconds=interval_val,
+                        max_age_seconds=max_age_val,
+                        clear_max_age=max_age_val is None,
+                        high_watermark_bytes=watermark_val,
+                        clear_high_watermark=watermark_val is None,
+                        user_id=identity.user_id,
+                        elevate=True,
+                    ),
+                )
+                ui.notify(
+                    f"Collateral GC updated (enabled={updated.enabled}, "
+                    f"interval={updated.interval_seconds}s, ttl={updated.max_age_seconds}s)",
+                    type="positive",
+                )
+                dialog.close()
+                await on_mutated()
+            except Exception as exc:  # noqa: BLE001
+                ui.notify(f"Failed to update GC settings: {exc}", type="negative")
+
+        with ui.row().classes("w-full justify-end gap-2 mt-4"):
+            ui.button("Cancel", on_click=dialog.close).props(
+                'flat color="grey-3" aria-label="Cancel collateral GC settings"'
+            )
+            ui.button("Save GC Config", icon="save", on_click=_save_gc_config).props(
+                'color="primary" aria-label="Save collateral GC settings"'
+            )
+    dialog.open()
+
+
 async def render_collateral_section(
     pipeline: ExecutionPipeline,
     identity: Identity,
@@ -696,8 +909,23 @@ async def render_collateral_section(
         except Exception:  # noqa: BLE001
             cache_nodes = nodes
 
+    gc_status: CollateralGcSettingsStatus | None = None
+    try:
+        gc_status = await dispatch_query(
+            pipeline,
+            GetCollateralGcConfigQuery(user_id=identity.user_id, elevate=is_admin),
+        )
+    except Exception:  # noqa: BLE001
+        gc_status = None
+    default_ttl_seconds = gc_status.max_age_seconds if gc_status is not None else 86400
+
     rows = build_collateral_rows(
-        bundles, jobs, cache_nodes, is_admin=is_admin, identity=identity
+        bundles,
+        jobs,
+        cache_nodes,
+        is_admin=is_admin,
+        identity=identity,
+        default_ttl_seconds=default_ttl_seconds,
     )
     eligible_rows = [
         r
@@ -715,24 +943,38 @@ async def render_collateral_section(
     )
     with ui.row().classes("w-full items-center justify-between mt-2"):
         ui.label(f"{len(rows)} bundle(s) registered").classes("text-xs text-slate-300")
-        purge_props = (
-            'dense text-color="white" aria-label="Purge unused temporary collateral"'
-            if eligible_count > 0
-            else 'dense disable text-color="white" aria-label="Purge unused temporary collateral"'
-        )
-        ui.button(
-            purge_label,
-            icon="cleaning_services",
-            color="negative",
-            on_click=lambda: _open_purge_unused_dialog(
-                pipeline,
-                identity,
-                eligible_count,
-                reclaimable_bytes,
-                is_admin=is_admin,
-                on_mutated=on_mutated,
-            ),
-        ).props(purge_props)
+        with ui.row().classes("items-center gap-2"):
+            if is_admin:
+                ui.button(
+                    "GC Settings",
+                    icon="tune",
+                    on_click=lambda: _open_gc_config_dialog(
+                        pipeline,
+                        identity,
+                        gc_status,
+                        on_mutated=on_mutated,
+                    ),
+                ).props(
+                    'dense outline size="sm" color="secondary" aria-label="Configure collateral GC settings"'
+                )
+            purge_props = (
+                'dense text-color="white" aria-label="Purge unused temporary collateral"'
+                if eligible_count > 0
+                else 'dense disable text-color="white" aria-label="Purge unused temporary collateral"'
+            )
+            ui.button(
+                purge_label,
+                icon="cleaning_services",
+                color="negative",
+                on_click=lambda: _open_purge_unused_dialog(
+                    pipeline,
+                    identity,
+                    eligible_count,
+                    reclaimable_bytes,
+                    is_admin=is_admin,
+                    on_mutated=on_mutated,
+                ),
+            ).props(purge_props)
 
     if not rows:
         ui.label("No collateral bundles registered.").classes(

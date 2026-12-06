@@ -1443,6 +1443,42 @@ class GetNotificationSettingsQuery(Query):
     user_id: str = Field(default="default", description="Requesting user identity")
 
 
+class GetCollateralGcConfigQuery(Query):
+    """Query to retrieve effective CAS collateral GC settings and drift metadata."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    elevate: bool = Field(default=False, description="Administrative elevation flag")
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
+class UpdateCollateralGcConfigCommand(Command):
+    """Command to update and persist CAS collateral GC configuration (admin only)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    clear_high_watermark: bool = Field(
+        default=False, description="Clear high_watermark_bytes back to None"
+    )
+    clear_max_age: bool = Field(
+        default=False, description="Clear max_age_seconds back to None"
+    )
+    elevate: bool = Field(default=False, description="Administrative elevation flag")
+    enabled: bool | None = Field(
+        default=None, description="Enable or disable background CollateralGcRunner"
+    )
+    high_watermark_bytes: int | None = Field(
+        default=None, ge=1, description="Optional storage ceiling in bytes"
+    )
+    interval_seconds: float | None = Field(
+        default=None, gt=0.0, description="Sweep interval in seconds"
+    )
+    max_age_seconds: int | None = Field(
+        default=None, ge=1, description="Default temporary bundle TTL in seconds"
+    )
+    user_id: str = Field(default="default", description="Submitting user identity")
+
+
 class UpdateNotificationSettingsCommand(Command):
     """Command to update and persist category-routed Apprise notification settings."""
 
@@ -1501,6 +1537,7 @@ __all__ = [
     "GetClusterScalingQuery",
     "GetCollateralBundleQuery",
     "GetCollateralDownloadUrlQuery",
+    "GetCollateralGcConfigQuery",
     "GetDeadLetterQueueQuery",
     "GetFairShareTreeQuery",
     "GetJobLogDownloadUrlQuery",
@@ -1542,5 +1579,6 @@ __all__ = [
     "SubmitRunCommand",
     "SubmitSuiteCommand",
     "UnpinCollateralCommand",
+    "UpdateCollateralGcConfigCommand",
     "UpdateNotificationSettingsCommand",
 ]

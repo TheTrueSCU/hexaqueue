@@ -11,14 +11,17 @@ from hexastack_auth.domain.models import Identity
 
 from hexaqueue_core.domain.collateral import (
     CollateralBundle,
+    CollateralGcSettingsStatus,
     CollateralKind,
     CollateralState,
     CollateralTier,
 )
 from hexaqueue_core.domain.cqrs import (
     DeleteCollateralCommand,
+    GetCollateralGcConfigQuery,
     ListCollateralQuery,
     PromoteCollateralCommand,
+    UpdateCollateralGcConfigCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState, JobStatus
@@ -154,12 +157,25 @@ async def test_render_collateral_section_actions(
             buttons[label] = kwargs["on_click"]
         return el
 
+    class _FakeInput:
+        def __init__(self, value: Any = None) -> None:
+            self.value = value
+
+        def classes(self, *_a: object) -> Any:
+            return self
+
+        def props(self, *_a: object) -> Any:
+            return self
+
     fake_ui = SimpleNamespace(
         label=lambda *_a, **_k: fake_el(),
         card=lambda *_a, **_k: fake_el(),
         row=lambda *_a, **_k: fake_el(),
         badge=lambda *_a, **_k: fake_el(),
         dialog=lambda *_a, **_k: fake_el(),
+        switch=lambda *_a, **kw: _FakeInput(kw.get("value", True)),
+        number=lambda *_a, **kw: _FakeInput(kw.get("value", 300.0)),
+        input=lambda *_a, **kw: _FakeInput(kw.get("value", "")),
         table=_cap_table,
         button=_cap_button,
         notify=lambda msg, **_k: notifications.append(msg),
@@ -175,6 +191,19 @@ async def test_render_collateral_section_actions(
             executed.append(msg)
             if isinstance(msg, ListCollateralQuery):
                 return [b_temp]
+            if isinstance(msg, GetCollateralGcConfigQuery):
+                return CollateralGcSettingsStatus(
+                    interval_seconds=120.0, max_age_seconds=3600
+                )
+            if isinstance(msg, UpdateCollateralGcConfigCommand):
+                return CollateralGcSettingsStatus(
+                    enabled=bool(msg.enabled),
+                    interval_seconds=float(msg.interval_seconds or 120.0),
+                    max_age_seconds=None if msg.clear_max_age else msg.max_age_seconds,
+                    high_watermark_bytes=None
+                    if msg.clear_high_watermark
+                    else msg.high_watermark_bytes,
+                )
             if isinstance(msg, PromoteCollateralCommand):
                 return b_temp.model_copy(update={"tier": CollateralTier.PERMANENT})
             if isinstance(msg, DeleteCollateralCommand):
@@ -234,7 +263,19 @@ async def test_render_collateral_section_actions(
     mutated_after_delete = len(mutated_calls)
     assert mutated_after_delete == 2
 
-    # Non-admin user does not see worker_caches column or promote/delete on another owner's bundle
+    # Open GC settings modal (admin only) and save configuration
+    assert "GC Settings" in buttons
+    buttons["GC Settings"]()
+    assert "Save GC Config" in buttons
+    await buttons["Save GC Config"]()
+    gc_cmds = [m for m in executed if isinstance(m, UpdateCollateralGcConfigCommand)]
+    assert len(gc_cmds) == 1
+    assert gc_cmds[0].interval_seconds == 120.0
+    assert gc_cmds[0].max_age_seconds == 3600
+    assert len(mutated_calls) == 3
+
+    # Non-admin user does not see worker_caches column, GC Settings, or promote/delete on another owner's bundle
+    buttons.clear()
     bob_ident = Identity(user_id="bob", roles=frozenset({"user"}))
     await col_mod.render_collateral_section(
         pipeline,
@@ -244,6 +285,7 @@ async def test_render_collateral_section_actions(
         is_admin=False,
         on_mutated=_on_mutated,
     )
+    assert "GC Settings" not in buttons
     user_table = tables[1]
     user_col_names = [c["name"] for c in user_table.columns]
     assert "worker_caches" not in user_col_names

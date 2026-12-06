@@ -537,6 +537,50 @@ class CollateralGcConfig(BaseModel):
         description="Default TTL in seconds for temporary collateral bundles",
     )
 
+    def apply_env_overrides(self) -> Self:
+        """Layer ``HEXAQUEUE_COLLATERAL_GC_*`` env vars onto this config instance.
+
+        Returns:
+            Validated ``CollateralGcConfig`` with explicitly set env overrides applied.
+        """
+        enabled = self.enabled
+        if "HEXAQUEUE_COLLATERAL_GC_ENABLED" in os.environ:
+            parsed_flag = _parse_flag_bool(
+                os.environ["HEXAQUEUE_COLLATERAL_GC_ENABLED"]
+            )
+            if parsed_flag is not None:
+                enabled = parsed_flag
+
+        interval = self.interval_seconds
+        if "HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS" in os.environ:
+            interval = _parse_positive_float(
+                os.environ["HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS"],
+                self.interval_seconds,
+            )
+
+        max_age = self.max_age_seconds
+        if "HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS" in os.environ:
+            max_age = _parse_optional_positive_int(
+                os.environ["HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS"],
+                self.max_age_seconds,
+            )
+
+        high_watermark = self.high_watermark_bytes
+        if "HEXAQUEUE_COLLATERAL_GC_HIGH_WATERMARK_BYTES" in os.environ:
+            high_watermark = _parse_optional_positive_int(
+                os.environ["HEXAQUEUE_COLLATERAL_GC_HIGH_WATERMARK_BYTES"],
+                self.high_watermark_bytes,
+            )
+
+        return self.model_copy(
+            update={
+                "enabled": enabled,
+                "interval_seconds": interval,
+                "max_age_seconds": max_age,
+                "high_watermark_bytes": high_watermark,
+            }
+        )
+
     @classmethod
     def from_env(cls) -> Self:
         """Build ``CollateralGcConfig`` applying ``HEXAQUEUE_COLLATERAL_GC_*`` overrides.
@@ -544,25 +588,7 @@ class CollateralGcConfig(BaseModel):
         Returns:
             Validated ``CollateralGcConfig`` instance.
         """
-        enabled = _parse_flag_bool(os.environ.get("HEXAQUEUE_COLLATERAL_GC_ENABLED"))
-        interval = _parse_positive_float(
-            os.environ.get("HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS"),
-            300.0,
-        )
-        max_age = _parse_optional_positive_int(
-            os.environ.get("HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS"),
-            86400,
-        )
-        high_watermark = _parse_optional_positive_int(
-            os.environ.get("HEXAQUEUE_COLLATERAL_GC_HIGH_WATERMARK_BYTES"),
-            None,
-        )
-        return cls(
-            enabled=True if enabled is None else enabled,
-            interval_seconds=interval,
-            max_age_seconds=max_age,
-            high_watermark_bytes=high_watermark,
-        )
+        return cls().apply_env_overrides()
 
 
 class ServerConfig(BaseModel):
@@ -667,6 +693,8 @@ class ServerConfig(BaseModel):
                 raw_data = tomllib.load(f)
 
             server_data = raw_data.get("server", raw_data)
+            if not apply_env and "collateral_gc" not in server_data:
+                server_data = {**server_data, "collateral_gc": {}}
 
             # Build config
             cfg = cls.model_validate(server_data)
@@ -680,7 +708,14 @@ class ServerConfig(BaseModel):
             if apply_env:
                 iface = cfg.interfaces.apply_feature_flags(use_env=True)
                 mcp_cfg = cfg.mcp.apply_feature_flags(use_env=True)
-                cfg = cfg.model_copy(update={"interfaces": iface, "mcp": mcp_cfg})
+                gc_cfg = cfg.collateral_gc.apply_env_overrides()
+                cfg = cfg.model_copy(
+                    update={
+                        "interfaces": iface,
+                        "mcp": mcp_cfg,
+                        "collateral_gc": gc_cfg,
+                    }
+                )
             return cfg
         except Exception as err:
             raise HexaqueueConfigError(

@@ -555,3 +555,100 @@ async def test_stage_collateral_concurrent_same_sha_deduplicates(
     assert b1["state"] == "APPROVED"
     assert scanner.calls == 1
     assert notify_calls == 1
+
+
+def test_collateral_gc_endpoints_persist_and_hot_reconfigure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Verify GET/PUT /v1/collateral/gc read, admin write, persistence, and restart hydration."""
+    from hexastack_core.infra.container import create_container
+
+    from hexaqueue_core.adapters.settings.json_file import (
+        JsonFileClusterSettingsAdapter,
+    )
+
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
+    settings_file = tmp_path / "cluster_settings.json"
+    di1 = create_container()
+    di1.add_instance(
+        JsonFileClusterSettingsAdapter(settings_file),
+        declared_class=ClusterSettingsPort,
+    )
+    app1 = create_server_app(container=di1)
+
+    with TestClient(app1) as client1:
+        # Non-admin user can read active GC config
+        read_res = client1.get(
+            "/v1/collateral/gc",
+            headers={"X-Hexaqueue-User": "viewer", "X-Hexaqueue-Elevate": "false"},
+        )
+        assert read_res.status_code == 200
+        assert read_res.json()["source"] == "env"
+        assert read_res.json()["runner_active"] is True
+
+        # Non-admin write is denied (403)
+        denied = client1.put(
+            "/v1/collateral/gc",
+            json={"interval_seconds": 45.0},
+            headers={"X-Hexaqueue-User": "viewer", "X-Hexaqueue-Elevate": "false"},
+        )
+        assert denied.status_code == 403
+
+        # Admin write persists via ClusterSettingsPort and hot-reconfigures live runner
+        updated = client1.put(
+            "/v1/collateral/gc",
+            json={
+                "enabled": False,
+                "interval_seconds": 45.0,
+                "max_age_seconds": 3600,
+                "high_watermark_bytes": 1048576,
+            },
+            headers={"X-Hexaqueue-User": "admin", "X-Hexaqueue-Elevate": "true"},
+        )
+        assert updated.status_code == 200
+        body = updated.json()
+        assert body["enabled"] is False
+        assert body["runner_active"] is False
+        assert body["interval_seconds"] == 45.0
+        assert body["max_age_seconds"] == 3600
+        assert body["high_watermark_bytes"] == 1048576
+        assert body["source"] == "persisted"
+        assert body["has_persisted_override"] is True
+        assert body["updated_by"] == "admin"
+
+        # Clear optional thresholds + re-enable live
+        cleared = client1.put(
+            "/v1/collateral/gc",
+            json={
+                "enabled": True,
+                "clear_max_age": True,
+                "clear_high_watermark": True,
+            },
+            headers={"X-Hexaqueue-User": "admin", "X-Hexaqueue-Elevate": "true"},
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["enabled"] is True
+        assert cleared.json()["runner_active"] is True
+        assert cleared.json()["max_age_seconds"] is None
+        assert cleared.json()["high_watermark_bytes"] is None
+        assert cleared.json()["interval_seconds"] == 45.0
+
+    # Restart simulation: new server app hydrates persisted COLLATERAL_GC settings
+    di2 = create_container()
+    di2.add_instance(
+        JsonFileClusterSettingsAdapter(settings_file),
+        declared_class=ClusterSettingsPort,
+    )
+    app2 = create_server_app(container=di2)
+    with TestClient(app2) as client2:
+        hydrated = client2.get(
+            "/v1/collateral/gc",
+            headers={"X-Hexaqueue-User": "viewer", "X-Hexaqueue-Elevate": "false"},
+        )
+        assert hydrated.status_code == 200
+        h_body = hydrated.json()
+        assert h_body["source"] == "persisted"
+        assert h_body["interval_seconds"] == 45.0
+        assert h_body["max_age_seconds"] is None
+        assert h_body["runner_active"] is True

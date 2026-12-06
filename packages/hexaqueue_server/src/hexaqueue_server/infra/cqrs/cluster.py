@@ -14,6 +14,7 @@ from hexastack_core.ports.notification import NotificationPriority
 from hexaqueue_collateral.domain.models import IngestionRequest
 from hexaqueue_core.domain.collateral import (
     CollateralBundle,
+    CollateralGcSettingsStatus,
     CollateralTier,
 )
 from hexaqueue_core.domain.cqrs import (
@@ -27,6 +28,7 @@ from hexaqueue_core.domain.cqrs import (
     GetClusterScalingQuery,
     GetCollateralBundleQuery,
     GetCollateralDownloadUrlQuery,
+    GetCollateralGcConfigQuery,
     GetDeadLetterQueueQuery,
     GetFairShareTreeQuery,
     GetNotificationSettingsQuery,
@@ -42,6 +44,7 @@ from hexaqueue_core.domain.cqrs import (
     SetClusterIntakeCommand,
     SettleBudgetCommand,
     UnpinCollateralCommand,
+    UpdateCollateralGcConfigCommand,
     UpdateNotificationSettingsCommand,
 )
 from hexaqueue_core.domain.exceptions import HexaqueueError, PermissionDeniedError
@@ -56,7 +59,13 @@ from hexaqueue_core.domain.notification import (
     NotificationRoutingConfig,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+from hexaqueue_core.domain.settings import (
+    SettingSource,
+    SettingsPrecedenceMode,
+    resolve_precedence_mode,
+)
 from hexaqueue_server.adapters.db.analytics import ColumnarAnalyticsAdapter
+from hexaqueue_server.domain.config import CollateralGcConfig
 from hexaqueue_server.infra.cqrs.common import BaseCqrsService, _extract_job_owner
 
 
@@ -693,6 +702,95 @@ class ClusterCqrsMixin(BaseCqrsService):
             "category": cmd.category.value,
             "target_count": len(targets),
         }
+
+    async def handle_get_collateral_gc_config(
+        self, qry: GetCollateralGcConfigQuery
+    ) -> CollateralGcSettingsStatus:
+        """Retrieve active CAS collateral GC settings and source/drift metadata."""
+        _ = qry
+        remote_get = getattr(self.controller, "get_collateral_gc_config", None)
+        if callable(remote_get):
+            return await remote_get()
+        cfg = getattr(self, "_local_collateral_gc_config", None)
+        if cfg is None:
+            cfg = CollateralGcConfig.from_env()
+        return CollateralGcSettingsStatus(
+            enabled=cfg.enabled,
+            interval_seconds=cfg.interval_seconds,
+            max_age_seconds=cfg.max_age_seconds,
+            high_watermark_bytes=cfg.high_watermark_bytes,
+            runner_active=False,
+            source=SettingSource.ENV,
+            precedence=resolve_precedence_mode(),
+        )
+
+    async def handle_update_collateral_gc_config(
+        self, cmd: UpdateCollateralGcConfigCommand
+    ) -> CollateralGcSettingsStatus:
+        """Update and persist CAS collateral GC configuration (admin only)."""
+        if not cmd.elevate:
+            msg = "Permission denied: Updating collateral GC settings requires administrative elevation."
+            raise PermissionDeniedError(msg)
+        payload: dict[str, Any] = {}
+        if cmd.enabled is not None:
+            payload["enabled"] = cmd.enabled
+        if cmd.interval_seconds is not None:
+            payload["interval_seconds"] = cmd.interval_seconds
+        if cmd.clear_max_age:
+            payload["clear_max_age"] = True
+        elif cmd.max_age_seconds is not None:
+            payload["max_age_seconds"] = cmd.max_age_seconds
+        if cmd.clear_high_watermark:
+            payload["clear_high_watermark"] = True
+        elif cmd.high_watermark_bytes is not None:
+            payload["high_watermark_bytes"] = cmd.high_watermark_bytes
+
+        remote_update = getattr(self.controller, "update_collateral_gc_config", None)
+        if callable(remote_update):
+            return await remote_update(payload)
+
+        current: CollateralGcConfig = (
+            getattr(self, "_local_collateral_gc_config", None)
+            or CollateralGcConfig.from_env()
+        )
+        new_cfg = CollateralGcConfig(
+            enabled=current.enabled if cmd.enabled is None else cmd.enabled,
+            interval_seconds=(
+                current.interval_seconds
+                if cmd.interval_seconds is None
+                else cmd.interval_seconds
+            ),
+            max_age_seconds=(
+                None
+                if cmd.clear_max_age
+                else (
+                    cmd.max_age_seconds
+                    if cmd.max_age_seconds is not None
+                    else current.max_age_seconds
+                )
+            ),
+            high_watermark_bytes=(
+                None
+                if cmd.clear_high_watermark
+                else (
+                    cmd.high_watermark_bytes
+                    if cmd.high_watermark_bytes is not None
+                    else current.high_watermark_bytes
+                )
+            ),
+        )
+        self._local_collateral_gc_config = new_cfg
+        return CollateralGcSettingsStatus(
+            enabled=new_cfg.enabled,
+            interval_seconds=new_cfg.interval_seconds,
+            max_age_seconds=new_cfg.max_age_seconds,
+            high_watermark_bytes=new_cfg.high_watermark_bytes,
+            runner_active=False,
+            source=SettingSource.PERSISTED,
+            precedence=SettingsPrecedenceMode.PERSISTED_WINS,
+            has_persisted_override=True,
+            updated_by=cmd.user_id,
+        )
 
 
 __all__ = [
