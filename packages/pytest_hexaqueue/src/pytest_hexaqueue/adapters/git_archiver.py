@@ -7,6 +7,7 @@ Notes/Architectural Intent:
     strictly omitting internal VCS state (.git) and runtime secrets.
 """
 
+import gzip
 import hashlib
 import io
 import subprocess
@@ -142,7 +143,10 @@ class GitWorkspaceArchiver(WorkspaceArchiverPort):
                 valid_entries.append((abs_path, rel_str))
 
         buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        with (
+            gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0) as gz,
+            tarfile.open(fileobj=gz, mode="w:") as tar,
+        ):
             for abs_path, arcname in valid_entries:
                 try:
                     tarinfo = tar.gettarinfo(str(abs_path), arcname=arcname)

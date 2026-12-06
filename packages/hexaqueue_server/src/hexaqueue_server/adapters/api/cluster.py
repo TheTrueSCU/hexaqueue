@@ -5,6 +5,7 @@ Notes/Architectural Intent:
     dead-letter queue inspection for unrecoverable failures, and cost/budget settlement.
 """
 
+import asyncio
 import hashlib
 import os
 from typing import Annotated, Any
@@ -26,7 +27,7 @@ from hexastack_fastapi.adapters.dependencies import get_pipeline
 from pydantic import BaseModel, ConfigDict, Field
 
 from hexaqueue_collateral.domain.models import IngestionRequest
-from hexaqueue_core.domain.collateral import CollateralBundle
+from hexaqueue_core.domain.collateral import CollateralBundle, CollateralState
 from hexaqueue_core.domain.cqrs import (
     ClusterMetricsReport,
     ClusterStatsReport,
@@ -81,6 +82,69 @@ def _resolve_settings_port(request: Request) -> ClusterSettingsPort:
             detail="ClusterSettingsPort is not configured on this server.",
         )
     return di.resolve(ClusterSettingsPort)
+
+
+def _get_collateral_stage_lock(request: Request, sha256: str) -> asyncio.Lock:
+    """Return a per-checksum asyncio lock stored on application state."""
+    locks: dict[str, asyncio.Lock] | None = getattr(
+        request.app.state, "_collateral_stage_locks", None
+    )
+    if locks is None:
+        locks = {}
+        request.app.state._collateral_stage_locks = locks
+    lock = locks.get(sha256)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[sha256] = lock
+    return lock
+
+
+async def _notify_coordinator_collateral_ready(request: Request) -> None:
+    """Wake lease coordinator workers when collateral reaches APPROVED."""
+    di: ContainerPort | None = getattr(request.app.state, "container", None)
+    if di is None or SliceLeaseCoordinator not in di:
+        return
+    coordinator = di.resolve(SliceLeaseCoordinator)
+    notify_fn = getattr(coordinator, "notify_collateral_ready", None)
+    if callable(notify_fn):
+        await notify_fn()
+
+
+async def _stage_collateral_serialized(
+    request: Request,
+    collateral_svc: Any,
+    user_id: str,
+    filename: str,
+    actual_sha: str,
+    body_bytes: bytes,
+) -> CollateralBundle:
+    """Serialize collateral staging per SHA-256 so concurrent uploads share one bundle."""
+    lock = _get_collateral_stage_lock(request, actual_sha)
+    async with lock:
+        existing = await collateral_svc.find_by_checksum(actual_sha)
+        if existing is not None and existing.state == CollateralState.APPROVED:
+            return existing
+
+        if existing is not None:
+            bundle = existing
+        else:
+            req = IngestionRequest(
+                filename=filename,
+                job_id=user_id,
+                sha256_checksum=actual_sha,
+                size_bytes=len(body_bytes),
+            )
+            desc = await collateral_svc.register(req)
+            bundle = desc.bundle
+
+        if bundle.state == CollateralState.REGISTERED:
+            bundle = await collateral_svc.stage_file(bundle.id, body_bytes)
+        if bundle.state == CollateralState.UPLOADED:
+            bundle = await collateral_svc.process_quarantine(bundle.id)
+
+        if bundle.state == CollateralState.APPROVED:
+            await _notify_coordinator_collateral_ready(request)
+        return bundle
 
 
 class ClusterIntakeUpdateRequest(BaseModel):
@@ -320,7 +384,6 @@ def create_cluster_router() -> APIRouter:
 
         filename = x_collateral_name or "workspace.tar.gz"
         body_bytes = await request.body()
-        size_bytes = len(body_bytes)
 
         actual_sha = hashlib.sha256(body_bytes).hexdigest()
         if x_collateral_sha256 and x_collateral_sha256.lower().strip() != actual_sha:
@@ -329,25 +392,19 @@ def create_cluster_router() -> APIRouter:
                 detail=f"Checksum mismatch: header declared {x_collateral_sha256} but body evaluated to {actual_sha}",
             )
 
-        # Check CAS cache hit
-        existing = await collateral_svc.find_by_checksum(actual_sha)
-        if existing is not None:
-            return existing
-
-        req = IngestionRequest(
+        return await _stage_collateral_serialized(
+            request=request,
+            collateral_svc=collateral_svc,
+            user_id=user_id,
             filename=filename,
-            job_id=user_id,
-            sha256_checksum=actual_sha,
-            size_bytes=size_bytes,
+            actual_sha=actual_sha,
+            body_bytes=body_bytes,
         )
-        desc = await collateral_svc.register(req)
-        await collateral_svc.stage_file(desc.bundle.id, body_bytes)
-        return await collateral_svc.process_quarantine(desc.bundle.id)
 
     @router.get(
         "/collateral/checksum/{sha256_checksum}",
         response_model=CollateralBundle | None,
-        summary="Find approved collateral by SHA-256 CAS digest",
+        summary="Find approved or in-flight collateral by SHA-256 CAS digest",
     )
     def find_collateral_by_checksum(
         sha256_checksum: str,

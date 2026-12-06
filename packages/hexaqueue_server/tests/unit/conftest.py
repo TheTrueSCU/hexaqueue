@@ -7,6 +7,7 @@ Notes/Architectural Intent:
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -19,6 +20,17 @@ from hexaqueue_core.domain.pool import (
     PoolScaleResult,
 )
 from hexaqueue_core.ports.pool import InstancePoolGovernorPort
+
+
+@pytest.fixture(autouse=True)
+def _isolate_home_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep server unit tests hermetic from live host state under ``~/.hexaqueue``."""
+    isolated_home = tmp_path / "home"
+    isolated_home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(isolated_home))
 
 
 class MultiPoolMockGovernor(InstancePoolGovernorPort):

@@ -1,5 +1,7 @@
 """Tests for cluster queue stats, fair-share hierarchy, DLQ, and accounting endpoints."""
 
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from hexastack_core.infra.container import create_container
@@ -156,13 +158,14 @@ def test_cluster_collateral_endpoints(hermetic_api_client: TestClient) -> None:
     assert get_resp.json()["filename"] == "data.tar"
     assert get_resp.json()["ttl_seconds"] == 60
 
-    # 2. Checksum lookup (unapproved -> null)
+    # 2. Checksum lookup (in-flight REGISTERED bundle is returned for dedup)
     chk_resp = client.get(
         f"/v1/collateral/checksum/{sha256}",
         headers={"X-Hexaqueue-User": "bob"},
     )
     assert chk_resp.status_code == 200
-    assert chk_resp.json() is None
+    assert chk_resp.json()["id"] == col_id
+    assert chk_resp.json()["state"] == "REGISTERED"
 
     # 3. Pin collateral
     pin_resp = client.post(
@@ -477,3 +480,78 @@ def test_cluster_notification_settings_endpoints_and_test_ping(
         assert ping.json()["delivered"] is True
         assert len(fake_port.notifications) == 1
         assert fake_port.notifications[0].targets == ["ntfy://secret_tok@ntfy.sh/ops"]
+
+
+@pytest.mark.asyncio
+async def test_stage_collateral_concurrent_same_sha_deduplicates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify concurrent POST /v1/collateral/stage uploads with the same SHA share one bundle."""
+    import asyncio
+    import hashlib
+
+    import httpx
+
+    from hexaqueue_collateral.adapters.local import LocalCollateralServiceAdapter
+    from hexaqueue_core.domain.collateral import CollateralBundle, CollateralState
+    from hexaqueue_core.ports.security import SecurityQuarantinePort
+    from hexaqueue_server.adapters.api.app import create_server_app
+    from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
+
+    class SlowApprovingScanner(SecurityQuarantinePort):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def scan_collateral(
+            self, bundle: CollateralBundle
+        ) -> tuple[CollateralState, str | None]:
+            self.calls += 1
+            await asyncio.sleep(0.05)
+            return CollateralState.APPROVED, None
+
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
+    app = create_server_app()
+    scanner = SlowApprovingScanner()
+    collateral_svc = LocalCollateralServiceAdapter(
+        base_dir=tmp_path / "cas",
+        security_port=scanner,
+    )
+    app.state.pipeline.service.collateral_service = collateral_svc
+
+    notify_calls = 0
+    coordinator = app.state.container.resolve(SliceLeaseCoordinator)
+    orig_notify = coordinator.notify_collateral_ready
+
+    async def _tracked_notify() -> None:
+        nonlocal notify_calls
+        notify_calls += 1
+        await orig_notify()
+
+    monkeypatch.setattr(coordinator, "notify_collateral_ready", _tracked_notify)
+
+    payload = b"concurrent mutation workspace archive"
+    sha = hashlib.sha256(payload).hexdigest()
+    headers = {
+        "Content-Type": "application/octet-stream",
+        "X-Collateral-Name": "workspace.tar.gz",
+        "X-Collateral-Sha256": sha,
+        "X-Hexaqueue-User": "operator",
+        "X-Hexaqueue-Elevate": "true",
+    }
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp1, resp2 = await asyncio.gather(
+            client.post("/v1/collateral/stage", content=payload, headers=headers),
+            client.post("/v1/collateral/stage", content=payload, headers=headers),
+        )
+
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+    b1 = resp1.json()
+    b2 = resp2.json()
+    assert b1["id"] == b2["id"]
+    assert b1["state"] == "APPROVED"
+    assert scanner.calls == 1
+    assert notify_calls == 1

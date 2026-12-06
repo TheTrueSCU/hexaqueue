@@ -20,6 +20,7 @@ from typing import Any
 from hexastack_core.ports.logging import LoggingPort
 from hexastack_core.ports.notification import NotificationPriority
 
+from hexaqueue_core.domain.collateral import CollateralState
 from hexaqueue_core.domain.coordination import (
     CrossLoopAsyncCondition,
     CrossLoopAsyncLock,
@@ -1133,6 +1134,64 @@ class SliceLeaseCoordinator:
             and now_mono - recorded_at <= 3600.0
         ]
 
+    async def notify_collateral_ready(self) -> None:
+        """Wake waiting workers when a collateral bundle transitions to APPROVED.
+
+        Notes/Architectural Intent:
+            Tasks referencing an in-flight collateral bundle (REGISTERED, UPLOADED,
+            or SCANNING) remain pending in the lease queue until approval completes.
+            Notifying the condition variable lets long-polling workers lease newly
+            unblocked tasks immediately without waiting for poll timeout expiry.
+        """
+        async with self._condition:
+            self._condition.notify_all()
+
+    async def _is_task_collateral_ready(self, task: SliceTaskDescriptor) -> bool:
+        """Check whether a task's referenced collateral bundle is APPROVED.
+
+        Args:
+            task: Pending slice or job task descriptor.
+
+        Returns:
+            ``True`` if the task has no collateral, no collateral service is
+            attached, or the bundle is in ``CollateralState.APPROVED``;
+            ``False`` if the bundle is still pending approval.
+
+        Notes/Architectural Intent:
+            Allows multiple jobs to reference an in-flight deduplicated
+            collateral bundle while keeping them pending until quarantine
+            scanning approves it.
+        """
+        if not task.collateral_id or self._collateral_service is None:
+            return True
+        get_bundle_fn = getattr(self._collateral_service, "get_bundle", None)
+        if not callable(get_bundle_fn):
+            return True
+        try:
+            bundle = await get_bundle_fn(task.collateral_id)
+        except Exception:
+            return True
+        return getattr(bundle, "state", None) == CollateralState.APPROVED
+
+    async def _pop_first_ready_task(self) -> SliceTaskDescriptor | None:
+        """Pop and return the first pending task whose collateral is ready.
+
+        Returns:
+            The earliest ready ``SliceTaskDescriptor`` in FIFO order, or
+            ``None`` if the queue is empty or all queued tasks await collateral
+            approval.
+
+        Notes/Architectural Intent:
+            Scans ``_pending_tasks`` in order without head-of-line blocking
+            ready tasks behind jobs whose collateral is still being staged or
+            scanned.
+        """
+        for idx, candidate in enumerate(self._pending_tasks):
+            if await self._is_task_collateral_ready(candidate):
+                del self._pending_tasks[idx]
+                return candidate
+        return None
+
     async def lease_slice(
         self,
         worker_id: str,
@@ -1153,18 +1212,20 @@ class SliceLeaseCoordinator:
         await self.reclaim_expired_leases()
 
         async with self._condition:
-            while not self._pending_tasks:
+            task: SliceTaskDescriptor | None = None
+            while (task := await self._pop_first_ready_task()) is None:
                 if timeout_seconds <= 0.0:
                     return None
                 remaining = (deadline - datetime.now(UTC)).total_seconds()
                 if remaining <= 0.0:
                     return None
+                wait_cap = min(remaining, 0.25) if self._pending_tasks else remaining
                 try:
-                    await asyncio.wait_for(self._condition.wait(), timeout=remaining)
+                    await asyncio.wait_for(self._condition.wait(), timeout=wait_cap)
                 except TimeoutError:
-                    return None
+                    if not self._pending_tasks or datetime.now(UTC) >= deadline:
+                        return None
 
-            task = self._pending_tasks.popleft()
             now = datetime.now(UTC)
             lease = SliceLease(
                 task=task,

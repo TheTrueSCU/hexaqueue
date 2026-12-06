@@ -761,3 +761,71 @@ async def test_local_collateral_metadata_store_and_cas_hydration(
     assert by_id[desc.bundle.id].tier == CollateralTier.PERMANENT
     assert f"cas-{sha_disk[:12]}" in by_id
     assert f"cas-{sha_remote[:12]}" in by_id
+
+
+@pytest.mark.asyncio
+async def test_local_collateral_dedup_matches_inflight_and_skips_quarantined(
+    tmp_path: Path,
+) -> None:
+    """Verify checksum lookup and register deduplicate against in-flight bundles but not quarantined ones."""
+    service = LocalCollateralServiceAdapter(
+        base_dir=tmp_path,
+        security_port=BenignScanner(),
+    )
+    payload = b"shared workspace tarball bytes"
+    sha = hashlib.sha256(payload).hexdigest()
+
+    # 1. Register first bundle (state = REGISTERED)
+    desc1 = await service.register(
+        IngestionRequest(
+            job_id="job-1",
+            filename="workspace.tar.gz",
+            size_bytes=len(payload),
+            sha256_checksum=sha,
+        )
+    )
+    assert desc1.is_cache_hit is False
+    assert desc1.bundle.state == CollateralState.REGISTERED
+
+    # 2. find_by_checksum and a second register reuse the in-flight REGISTERED bundle
+    found_inflight = await service.find_by_checksum(sha)
+    assert found_inflight is not None
+    assert found_inflight.id == desc1.bundle.id
+
+    desc2 = await service.register(
+        IngestionRequest(
+            job_id="job-2",
+            filename="workspace.tar.gz",
+            size_bytes=len(payload),
+            sha256_checksum=sha,
+        )
+    )
+    assert desc2.is_cache_hit is True
+    assert desc2.bundle.id == desc1.bundle.id
+
+    # 3. Still deduplicates while UPLOADED (prior to quarantine approval)
+    uploaded = await service.stage_file(desc1.bundle.id, payload)
+    assert uploaded.state == CollateralState.UPLOADED
+    found_uploaded = await service.find_by_checksum(sha)
+    assert found_uploaded is not None
+    assert found_uploaded.id == desc1.bundle.id
+
+    # 4. Quarantined bundle is NOT returned for deduplication
+    quarantine_svc = LocalCollateralServiceAdapter(
+        base_dir=tmp_path / "quarantine-case",
+        security_port=None,
+    )
+    bad_payload = b"quarantined payload"
+    bad_sha = hashlib.sha256(bad_payload).hexdigest()
+    bad_desc = await quarantine_svc.register(
+        IngestionRequest(
+            job_id="job-bad",
+            filename="bad.tar.gz",
+            size_bytes=len(bad_payload),
+            sha256_checksum=bad_sha,
+        )
+    )
+    await quarantine_svc.stage_file(bad_desc.bundle.id, bad_payload)
+    quarantined = await quarantine_svc.process_quarantine(bad_desc.bundle.id)
+    assert quarantined.state == CollateralState.QUARANTINED
+    assert await quarantine_svc.find_by_checksum(bad_sha) is None

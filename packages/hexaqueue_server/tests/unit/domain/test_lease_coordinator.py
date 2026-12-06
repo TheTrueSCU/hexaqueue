@@ -1074,3 +1074,81 @@ def test_autoscaler_emits_circuit_and_budget_alerts() -> None:
     autoscaler.evaluate_scaling(pool, pending_jobs=1)
     assert len(alerts) == 4
     assert alerts[-1][0] == NotificationAlertCategory.BUDGET
+
+
+@pytest.mark.asyncio
+async def test_lease_slice_pends_until_collateral_approved_without_hol_blocking() -> (
+    None
+):
+    """Verify tasks wait for APPROVED collateral without head-of-line blocking ready jobs."""
+    from types import SimpleNamespace
+
+    from hexaqueue_core.domain.collateral import CollateralState
+    from hexaqueue_core.domain.job import JobSpec
+
+    class FakeCollateralService:
+        def __init__(self) -> None:
+            self.states: dict[str, CollateralState] = {
+                "col-shared": CollateralState.SCANNING,
+            }
+
+        async def get_bundle(self, collateral_id: str) -> SimpleNamespace:
+            return SimpleNamespace(id=collateral_id, state=self.states[collateral_id])
+
+        async def get_download_url(self, collateral_id: str) -> str:
+            return f"https://cas.example/{collateral_id}"
+
+    collateral_svc = FakeCollateralService()
+    coord = SliceLeaseCoordinator(collateral_service=collateral_svc)
+
+    # Enqueue 2 jobs referencing the same unapproved collateral, plus 1 ready job behind them
+    await coord.enqueue_job(
+        job=JobSpec(
+            id="job-wait-1",
+            run_id="run-1",
+            name="wait-1",
+            command="pytest -q",
+            collateral_ids=["col-shared"],
+        ),
+    )
+    await coord.enqueue_job(
+        job=JobSpec(
+            id="job-wait-2",
+            run_id="run-1",
+            name="wait-2",
+            command="pytest -q",
+            collateral_ids=["col-shared"],
+        ),
+    )
+    await coord.enqueue_job(
+        job=JobSpec(id="job-ready", run_id="run-2", name="ready", command="echo ok"),
+    )
+
+    # 1. Ready job behind unapproved jobs leases immediately (no head-of-line blocking)
+    ready_lease = await coord.lease_slice(worker_id="w-1", timeout_seconds=0.0)
+    assert ready_lease is not None
+    assert ready_lease.task.slice_id == "job-ready"
+
+    # 2. Both jobs referencing unapproved collateral remain pending
+    blocked = await coord.lease_slice(worker_id="w-1", timeout_seconds=0.0)
+    assert blocked is None
+
+    # 3. Approve collateral while a worker is long-polling and verify both jobs lease
+    async def _approve_soon() -> None:
+        await asyncio.sleep(0.05)
+        collateral_svc.states["col-shared"] = CollateralState.APPROVED
+        await coord.notify_collateral_ready()
+
+    approver = asyncio.create_task(_approve_soon())
+    lease1 = await coord.lease_slice(worker_id="w-1", timeout_seconds=2.0)
+    await approver
+    lease2 = await coord.lease_slice(worker_id="w-2", timeout_seconds=0.0)
+
+    assert lease1 is not None
+    assert lease2 is not None
+    assert {lease1.task.slice_id, lease2.task.slice_id} == {
+        "job-wait-1",
+        "job-wait-2",
+    }
+    assert lease1.task.collateral_download_url == "https://cas.example/col-shared"
+    assert lease2.task.collateral_download_url == "https://cas.example/col-shared"

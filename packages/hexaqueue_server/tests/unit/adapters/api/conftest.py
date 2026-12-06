@@ -2,10 +2,12 @@
 
 import asyncio
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from hexaqueue_collateral.adapters.local import LocalCollateralServiceAdapter
 from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.resources import ResourceRequirements
@@ -18,10 +20,11 @@ from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
 
 
 @pytest.fixture
-def hermetic_api_client() -> Generator[TestClient]:
+def hermetic_api_client(tmp_path: Path) -> Generator[TestClient]:
     """Hermetic fixture providing a clean FastAPI TestClient."""
     queue = InMemoryJobQueueAdapter()
     controller = LocalSchedulerControllerAdapter(queue=queue)
+    collateral_service = LocalCollateralServiceAdapter(base_dir=tmp_path / "collateral")
     seed_job = JobSpec(
         id="job-api-1",
         run_id="run-api-seed",
@@ -51,7 +54,9 @@ def hermetic_api_client() -> Generator[TestClient]:
         ]
     }
     pipeline = create_hexaqueue_execution_pipeline(
-        controller=controller, log_store=log_store
+        controller=controller,
+        log_store=log_store,
+        collateral_service=collateral_service,
     )
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
