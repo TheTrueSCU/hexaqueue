@@ -389,6 +389,8 @@ class ClusterCqrsMixin(BaseCqrsService):
 
         jobs = await self.controller.list_jobs()
         for job in jobs:
+            if job.status.state in (JobState.DONE, JobState.CLEANUP):
+                continue
             owner = _extract_job_owner(job) or "default"
             if owner == "root":
                 owner = "default"

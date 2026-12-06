@@ -292,3 +292,11 @@ def test_collateral_gc_config_from_env() -> None:
         assert custom.interval_seconds == 60.0
         assert custom.max_age_seconds is None
         assert custom.high_watermark_bytes == 1048576
+
+    for bad_interval in ("not-a-float", "-5", "0", "nan", "inf"):
+        with patch.dict(
+            os.environ,
+            {"HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS": bad_interval},
+        ):
+            fallback = CollateralGcConfig.from_env()
+            assert fallback.interval_seconds == 300.0
