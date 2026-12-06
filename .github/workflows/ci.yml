@@ -175,6 +175,7 @@ jobs:
         uses: ./.github/actions/cluster-probe
         with:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
+          mode: "auto"
           async-ci: ${{ vars.HEXAQUEUE_ASYNC_CI == 'true' }}
           local-only: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:local-only') }}
 
