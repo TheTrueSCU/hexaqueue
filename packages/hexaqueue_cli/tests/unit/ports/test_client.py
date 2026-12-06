@@ -10,6 +10,7 @@ from hexaqueue_cli.domain.models import ClusterStatsReport
 from hexaqueue_cli.ports.client import ClientPort
 from hexaqueue_core.domain.collateral import (
     CollateralBundle,
+    CollateralGcSettingsStatus,
     CollateralKind,
     CollateralState,
     CollateralTier,
@@ -375,6 +376,32 @@ class DummyClient(ClientPort):
     ) -> PurgeUnusedCollateralResult:
         return PurgeUnusedCollateralResult(dry_run=dry_run)
 
+    async def get_collateral_gc_config(
+        self,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> CollateralGcSettingsStatus:
+        return CollateralGcSettingsStatus()
+
+    async def update_collateral_gc_config(
+        self,
+        *,
+        enabled: bool | None = None,
+        interval_seconds: float | None = None,
+        max_age_seconds: int | None = None,
+        clear_max_age: bool = False,
+        high_watermark_bytes: int | None = None,
+        clear_high_watermark: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> CollateralGcSettingsStatus:
+        return CollateralGcSettingsStatus(
+            enabled=True if enabled is None else enabled,
+            interval_seconds=300.0 if interval_seconds is None else interval_seconds,
+            max_age_seconds=None if clear_max_age else max_age_seconds,
+            high_watermark_bytes=None if clear_high_watermark else high_watermark_bytes,
+        )
+
     async def create_bastion_session(
         self,
         node_id: str,
@@ -426,6 +453,7 @@ def test_client_port_abstract_methods() -> None:
         "explain_job",
         "get_cluster_stats",
         "get_collateral",
+        "get_collateral_gc_config",
         "get_fairshare_tree",
         "get_job",
         "get_log_download_url",
@@ -445,6 +473,7 @@ def test_client_port_abstract_methods() -> None:
         "submit_run",
         "submit_suite",
         "unpin_collateral",
+        "update_collateral_gc_config",
     }
     abstracts = ClientPort.__abstractmethods__
     assert abstracts == expected
