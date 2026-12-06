@@ -8,6 +8,8 @@ Notes/Architectural Intent:
     and fine-grained tool controls for Model Context Protocol (MCP) driving adapters.
 """
 
+import logging
+import math
 import os
 import tomllib
 from enum import StrEnum
@@ -17,6 +19,8 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hexaqueue_core.domain.exceptions import HexaqueueConfigError
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_flag_bool(val: Any) -> bool | None:
@@ -459,6 +463,29 @@ class ServerSecurityConfig(BaseModel):
     )
 
 
+def _parse_positive_float(raw: str | None, default: float) -> float:
+    """Parse a positive finite float environment override."""
+    if raw is None:
+        return default
+    try:
+        parsed = float(raw)
+    except ValueError:
+        logger.warning(
+            "Ignoring invalid positive float override %r; falling back to %s",
+            raw,
+            default,
+        )
+        return default
+    if math.isfinite(parsed) and parsed > 0.0:
+        return parsed
+    logger.warning(
+        "Ignoring non-positive or non-finite float override %r; falling back to %s",
+        raw,
+        default,
+    )
+    return default
+
+
 def _parse_optional_positive_int(raw: str | None, default: int | None) -> int | None:
     """Parse an optional positive integer environment override (0/'none' disables)."""
     if raw is None:
@@ -518,15 +545,10 @@ class CollateralGcConfig(BaseModel):
             Validated ``CollateralGcConfig`` instance.
         """
         enabled = _parse_flag_bool(os.environ.get("HEXAQUEUE_COLLATERAL_GC_ENABLED"))
-        raw_interval = os.environ.get("HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS")
-        interval = 300.0
-        if raw_interval is not None:
-            try:
-                parsed = float(raw_interval)
-                if parsed > 0.0:
-                    interval = parsed
-            except ValueError:
-                pass
+        interval = _parse_positive_float(
+            os.environ.get("HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS"),
+            300.0,
+        )
         max_age = _parse_optional_positive_int(
             os.environ.get("HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS"),
             86400,
