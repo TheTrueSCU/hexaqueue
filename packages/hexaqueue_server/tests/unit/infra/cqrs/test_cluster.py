@@ -140,7 +140,7 @@ def test_fairshare_tree_includes_active_job_owners(
     hermetic_cqrs_pipeline: tuple[Any, Any],
 ) -> None:
     """Verify FairShareTree includes default and distinct job owners from jobs."""
-    from hexaqueue_core.domain.cqrs import SubmitRunCommand
+    from hexaqueue_core.domain.cqrs import CancelJobCommand, SubmitRunCommand
     from hexaqueue_core.domain.job import JobSpec
     from hexaqueue_core.domain.run import RunSpec
 
@@ -153,11 +153,22 @@ def test_fairshare_tree_includes_active_job_owners(
         owner="rjdw",
         user="rjdw",
     )
+    done_job = JobSpec(
+        id="fs-job-done",
+        run_id="fs-run-1",
+        name="fs-job-done",
+        command="echo done",
+        owner="alice",
+        user="alice",
+    )
     run = RunSpec(id="fs-run-1", name="fs-test", owner="rjdw")
     _submitted = pipeline.execute(
-        SubmitRunCommand(run_spec=run, jobs=[job], user_id="rjdw")
+        SubmitRunCommand(run_spec=run, jobs=[job, done_job], user_id="rjdw")
     )
     assert _submitted.run_id == "fs-run-1"
+    pipeline.execute(
+        CancelJobCommand(job_id="fs-job-done", user_id="rjdw", elevate=True)
+    )
 
     tree = pipeline.execute(
         GetFairShareTreeQuery(requesting_user="rjdw", is_admin=True)
@@ -165,6 +176,7 @@ def test_fairshare_tree_includes_active_job_owners(
     children_by_id = {child.id: child for child in tree.root.children}
     assert "default" in children_by_id
     assert "rjdw" in children_by_id
+    assert "alice" not in children_by_id
     assert children_by_id["rjdw"].raw_usage >= 1.0
 
 
