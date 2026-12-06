@@ -37,6 +37,8 @@ class JobSpec(BaseModel):
         last_checkpoint_id: Snapshot checkpoint identifier if checkpointable.
         timeout_seconds: Optional per-job execution timeout in seconds.
         deadline_at: Optional UTC deadline timestamp computed when running.
+        running_at: Optional UTC timestamp when job entered RUNNING state.
+        completed_at: Optional UTC timestamp when job reached DONE state.
         status: Current lifecycle state and history.
         created_at: Creation timestamp in UTC.
         updated_at: Last update timestamp in UTC.
@@ -119,6 +121,14 @@ class JobSpec(BaseModel):
     )
     status: JobStatus = Field(default_factory=JobStatus, description="Lifecycle status")
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    running_at: datetime | None = Field(
+        default=None,
+        description="Optional UTC timestamp when the job first entered RUNNING state",
+    )
+    completed_at: datetime | None = Field(
+        default=None,
+        description="Optional UTC timestamp when the job reached terminal DONE state",
+    )
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property

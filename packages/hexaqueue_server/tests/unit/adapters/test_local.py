@@ -1762,13 +1762,24 @@ async def test_mark_job_running_computes_deadline_at_from_timeout_seconds() -> N
     )
     before = await controller.get_job("job-dl-1")
     assert before.deadline_at is None
+    assert before.running_at is None
+    assert before.completed_at is None
 
     await controller.mark_job_running("job-dl-1", "worker-1")
     after = await controller.get_job("job-dl-1")
     assert after.state == JobState.RUNNING
     assert after.deadline_at is not None
+    assert after.running_at is not None
+    assert after.completed_at is None
     delta = (after.deadline_at - after.updated_at).total_seconds()
     assert 119.0 <= delta <= 121.0
+
+    await controller.update_job_outcome("job-dl-1", TerminalOutcome.COMPLETED)
+    done = await controller.get_job("job-dl-1")
+    assert done.running_at == after.running_at
+    assert done.running_at is not None
+    assert done.completed_at is not None
+    assert done.completed_at >= done.running_at
 
 
 @pytest.mark.asyncio

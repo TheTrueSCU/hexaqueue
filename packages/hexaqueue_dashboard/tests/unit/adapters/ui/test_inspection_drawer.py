@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -351,3 +352,213 @@ async def test_group_drawer_and_cascade_cancel_dialogs(
     assert indep_final.outcome == TerminalOutcome.CANCELLED
     assert sib_final.outcome is None
     assert mutated == 2
+
+
+def test_compute_jobs_stats_distributions_and_edge_cases() -> None:
+    """Verify _compute_jobs_stats on empty, pending-only, mixed, and missing-timestamp jobs."""
+    empty_stats = drawer_mod._compute_jobs_stats([])
+    assert empty_stats.total == 0
+    assert empty_stats.completed == 0
+    assert empty_stats.pending == 0
+    assert empty_stats.pending_time.count == 0
+    assert empty_stats.pending_time.min_seconds is None
+    assert empty_stats.run_time.count == 0
+    assert empty_stats.run_time.max_seconds is None
+
+    base = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+    now = base + timedelta(seconds=100)
+
+    # Pending-only jobs
+    pending_jobs = [
+        JobSpec(
+            id="p1",
+            run_id="r1",
+            name="p1",
+            command="echo 1",
+            status=JobStatus(state=JobState.PENDING),
+            created_at=base + timedelta(seconds=60),
+            updated_at=base + timedelta(seconds=60),
+        ),
+        JobSpec(
+            id="p2",
+            run_id="r1",
+            name="p2",
+            command="echo 2",
+            status=JobStatus(state=JobState.BLOCKED, reason="Administratively held"),
+            created_at=base + timedelta(seconds=80),
+            updated_at=base + timedelta(seconds=85),
+        ),
+    ]
+    pending_stats = drawer_mod._compute_jobs_stats(pending_jobs, now=now)
+    assert pending_stats.total == 2
+    assert pending_stats.pending == 2
+    assert pending_stats.active == 2
+    assert pending_stats.pending_time.count == 2
+    assert pending_stats.pending_time.min_seconds == pytest.approx(20.0)
+    assert pending_stats.pending_time.max_seconds == pytest.approx(40.0)
+    assert pending_stats.pending_time.avg_seconds == pytest.approx(30.0)
+    assert pending_stats.pending_time.median_seconds == pytest.approx(30.0)
+    assert pending_stats.run_time.count == 0
+
+    # Mixed completed, running, failed, cancelled, and missing-timestamp jobs
+    mixed_jobs = [
+        JobSpec(
+            id="m-done",
+            run_id="r2",
+            name="done",
+            command="echo ok",
+            status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+            created_at=base,
+            running_at=base + timedelta(seconds=10),
+            completed_at=base + timedelta(seconds=40),
+            updated_at=base + timedelta(seconds=40),
+        ),
+        JobSpec(
+            id="m-fail",
+            run_id="r2",
+            name="fail",
+            command="false",
+            status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.FAILED),
+            created_at=base,
+            running_at=base + timedelta(seconds=20),
+            completed_at=base + timedelta(seconds=70),
+            updated_at=base + timedelta(seconds=70),
+        ),
+        JobSpec(
+            id="m-run",
+            run_id="r2",
+            name="run",
+            command="sleep 10",
+            status=JobStatus(state=JobState.RUNNING),
+            created_at=base + timedelta(seconds=10),
+            running_at=base + timedelta(seconds=40),
+            updated_at=base + timedelta(seconds=40),
+        ),
+        JobSpec(
+            id="m-cancel-missing",
+            run_id="r2",
+            name="cancel-missing",
+            command="echo cancel",
+            status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.CANCELLED),
+            # Naive datetime + missing running_at/completed_at should not crash
+            created_at=base.replace(tzinfo=None),
+            updated_at=base.replace(tzinfo=None) + timedelta(seconds=5),
+        ),
+        JobSpec(
+            id="m-pend",
+            run_id="r2",
+            name="pend",
+            command="echo wait",
+            status=JobStatus(state=JobState.PENDING),
+            created_at=base + timedelta(seconds=50),
+            updated_at=base + timedelta(seconds=50),
+        ),
+    ]
+    mixed_stats = drawer_mod._compute_jobs_stats(mixed_jobs, now=now)
+    assert mixed_stats.total == 5
+    assert mixed_stats.completed == 1
+    assert mixed_stats.failed == 1
+    assert mixed_stats.running == 1
+    assert mixed_stats.cancelled == 1
+    assert mixed_stats.pending == 1
+    assert mixed_stats.active == 2
+    # Pending samples: 10 (m-done), 20 (m-fail), 30 (m-run), 50 (m-pend) -> sorted [10, 20, 30, 50]
+    assert mixed_stats.pending_time.count == 4
+    assert mixed_stats.pending_time.min_seconds == pytest.approx(10.0)
+    assert mixed_stats.pending_time.avg_seconds == pytest.approx(27.5)
+    assert mixed_stats.pending_time.median_seconds == pytest.approx(25.0)
+    assert mixed_stats.pending_time.p95_seconds == pytest.approx(47.0)
+    assert mixed_stats.pending_time.max_seconds == pytest.approx(50.0)
+    # Run samples: 30 (m-done), 50 (m-fail), 60 (m-run at now=base+100) -> sorted [30, 50, 60]
+    assert mixed_stats.run_time.count == 3
+    assert mixed_stats.run_time.min_seconds == pytest.approx(30.0)
+    assert mixed_stats.run_time.median_seconds == pytest.approx(50.0)
+    assert mixed_stats.run_time.max_seconds == pytest.approx(60.0)
+
+
+@pytest.mark.asyncio
+async def test_run_and_group_drawers_render_status_counts_and_time_stats(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+) -> None:
+    """Verify Run and Group slide-overs render job status counts and pending/run time stats."""
+    labels: list[str] = []
+    html_blocks: list[str] = []
+
+    def _cap_label(text: str = "", *_a: object, **_k: object) -> Any:
+        labels.append(str(text))
+        return fake_el()
+
+    def _cap_html(content: str = "", *_a: object, **_k: object) -> Any:
+        html_blocks.append(str(content))
+        return fake_el()
+
+    fake_ui = SimpleNamespace(
+        dialog=lambda *_a, **_k: fake_el(),
+        card=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        column=lambda *_a, **_k: fake_el(),
+        label=_cap_label,
+        switch=lambda *_a, **_k: fake_el(),
+        timer=lambda *_a, **_k: fake_el(),
+        button=lambda *_a, **_k: fake_el(),
+        html=_cap_html,
+        notify=lambda *_a, **_k: None,
+        navigate=SimpleNamespace(reload=lambda: None, to=lambda *_a, **_k: None),
+    )
+    monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(logs_mod, "ui", fake_ui)
+
+    base = datetime.now(UTC) - timedelta(seconds=60)
+    jobs = [
+        JobSpec(
+            id="j-stats-1",
+            run_id="r-stats",
+            name="done-job",
+            command="echo 1",
+            group_path=("pkg", "unit"),
+            status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+            created_at=base,
+            running_at=base + timedelta(seconds=5),
+            completed_at=base + timedelta(seconds=20),
+            updated_at=base + timedelta(seconds=20),
+        ),
+        JobSpec(
+            id="j-stats-2",
+            run_id="r-stats",
+            name="pend-job",
+            command="echo 2",
+            group_path=("pkg", "unit"),
+            status=JobStatus(state=JobState.PENDING),
+            created_at=base + timedelta(seconds=10),
+            updated_at=base + timedelta(seconds=10),
+        ),
+    ]
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    run_report = await controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id="r-stats", name="stats-run"),
+            jobs=jobs,
+        )
+    )
+    pipeline = create_hexaqueue_execution_pipeline(controller=controller)
+    ident = Identity(user_id="rjdw", roles=frozenset({"admin"}))
+
+    await drawer_mod.open_run_inspection_drawer(pipeline, ident, run_report, jobs)
+    assert any("Job Status & Timing Summary (Total: 2)" in lbl for lbl in labels)
+    assert any(lbl.startswith("Pending Time: min ") for lbl in labels)
+    assert any(lbl.startswith("Run Time: min ") for lbl in labels)
+    assert any("Completed: 1" in block for block in html_blocks)
+    assert any("Pending: 1" in block for block in html_blocks)
+
+    labels.clear()
+    html_blocks.clear()
+    await drawer_mod.open_group_inspection_drawer(
+        pipeline, ident, run_report, ("pkg", "unit"), jobs
+    )
+    assert any("Job Status & Timing Summary (Total: 2)" in lbl for lbl in labels)
+    assert any(lbl.startswith("Pending Time: min ") for lbl in labels)
+    assert any(lbl.startswith("Run Time: min ") for lbl in labels)
+    assert any("Completed: 1" in block for block in html_blocks)
+    assert any("Cancelled: 0" in block for block in html_blocks)

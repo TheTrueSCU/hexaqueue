@@ -220,13 +220,16 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
         """Transition a single orphaned job to DONE/CANCELLED and release its holds."""
         with contextlib.suppress(Exception):
             await self._queue.remove(job.id)
+        now = datetime.now(UTC)
         cancelled_job = job.model_copy(
             update={
                 "status": JobStatus(
                     state=JobState.DONE,
                     outcome=TerminalOutcome.CANCELLED,
                     reason=reason,
-                )
+                ),
+                "completed_at": job.completed_at or now,
+                "updated_at": now,
             }
         )
         self._jobs[job.id] = cancelled_job
@@ -678,6 +681,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                     "assigned_worker_id": worker_id,
                     "deadline_at": deadline_at,
                     "status": JobStatus(state=JobState.RUNNING),
+                    "running_at": current_job.running_at or now,
                     "updated_at": now,
                 }
             )
@@ -728,13 +732,16 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
             run_id = current_job.run_id
 
             # Update job to terminal state
+            now = datetime.now(UTC)
             terminal_job = current_job.model_copy(
                 update={
                     "status": JobStatus(
                         state=JobState.DONE,
                         outcome=outcome,
                         reason=reason,
-                    )
+                    ),
+                    "completed_at": current_job.completed_at or now,
+                    "updated_at": now,
                 }
             )
             self._jobs[job_id] = terminal_job
@@ -858,13 +865,16 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
         if current.state == JobState.DONE:
             return None
         await self._queue.remove(job_id)
+        now = datetime.now(UTC)
         cancelled_job = current.model_copy(
             update={
                 "status": JobStatus(
                     state=JobState.DONE,
                     outcome=TerminalOutcome.CANCELLED,
                     reason=reason,
-                )
+                ),
+                "completed_at": current.completed_at or now,
+                "updated_at": now,
             }
         )
         self._jobs[job_id] = cancelled_job
@@ -1283,6 +1293,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                     timestamp=now,
                 )
                 self._dead_letters.append(dlq_record)
+                now = datetime.now(UTC)
                 failed_job = job.model_copy(
                     update={
                         "assigned_worker_id": None,
@@ -1291,6 +1302,8 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                             reason="MAX_RETRIES_EXCEEDED_NODE_DEATH",
                             state=JobState.DONE,
                         ),
+                        "completed_at": job.completed_at or now,
+                        "updated_at": now,
                     }
                 )
                 self._jobs[job.id] = failed_job
@@ -1611,6 +1624,8 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                     updated_job = current_job.model_copy(
                         update={
                             "status": updated_status,
+                            "running_at": None,
+                            "completed_at": None,
                             "updated_at": datetime.now(UTC),
                             "assigned_worker_id": None,
                         }
