@@ -29,7 +29,8 @@ def _prepend_path(dir_path: Path) -> None:
 
 def main() -> int:
     """Run best-effort orphan cancellation and SSH tunnel teardown."""
-    if os.environ.get("STATE_LOCAL_ONLY") == "true":
+    role = os.environ.get("STATE_ROLE", "setup").strip().lower()
+    if role != "setup" or os.environ.get("STATE_LOCAL_ONLY") == "true":
         return 0
 
     _prepend_path(Path.home() / ".local" / "bin")

@@ -1,5 +1,5 @@
 name: "Setup Hexaqueue Cloud Mesh"
-description: "Zero-trust tunnel, CAS collateral hydration, and distributed test mesh orchestration for pytest-hexaqueue"
+description: "Zero-trust tunnel, cluster probing, async CI finalization, and distributed test mesh orchestration for pytest-hexaqueue"
 author: "TheTrueSCU"
 
 branding:
@@ -7,6 +7,10 @@ branding:
   color: "blue"
 
 inputs:
+  role:
+    description: "Action role: 'setup' (default), 'probe' (cluster health & mode probe), 'finalize' (async CI status finalizer), or 'cancel' (orphaned workload cleanup)"
+    required: false
+    default: "setup"
   cluster-env:
     description: "Multi-line environment secret containing cluster definitions and SSH keys (e.g. secrets.HEXAQUEUE_ENV)"
     required: false
@@ -39,10 +43,64 @@ inputs:
     description: "Whether repository-level async CI is enabled (e.g. vars.HEXAQUEUE_ASYNC_CI == 'true') when mode is 'auto'"
     required: false
     default: "false"
+  github-token:
+    description: "GitHub token with actions:read and statuses:write permissions (used when role=finalize)"
+    required: false
+    default: ${{ github.token }}
+  gh-run-id:
+    description: "Originating GitHub Actions workflow run ID to verify (used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.gh_run_id }}
+  head-sha:
+    description: "Target commit SHA for the Commit Status (used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.head_sha || github.event.pull_request.head.sha || github.sha }}
+  hexaqueue-run-id:
+    description: "Hexaqueue run identifier from repository_dispatch payload (used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.hexaqueue_run_id }}
+  hexaqueue-status:
+    description: "Terminal Hexaqueue run status (COMPLETED, FAILED, CANCELLED; used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.status || 'COMPLETED' }}
+  status-context:
+    description: "Commit Status context name required by branch protection (used when role=finalize)"
+    required: false
+    default: "ci-success"
+  verify-part1-jobs:
+    description: "Query GitHub Actions API directly to verify all jobs in gh-run-id succeeded or were skipped (used when role=finalize)"
+    required: false
+    default: "true"
+  pr-number:
+    description: "Optional PR number for updating the CI duration breakdown comment (used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.pr_number }}
+  update-pr-duration:
+    description: "Run 'hexaqual gh ci-duration' to update step summary and PR duration comment (used when role=finalize)"
+    required: false
+    default: "true"
+  duration-workflow:
+    description: "Workflow name/filename passed to 'hexaqual gh ci-duration' (used when role=finalize)"
+    required: false
+    default: "CI"
+  duration-branch:
+    description: "Base branch passed to 'hexaqual gh ci-duration' (used when role=finalize)"
+    required: false
+    default: "main"
+  poll-interval-seconds:
+    description: "Seconds to wait between GitHub Actions job status polls when sibling jobs are in progress (used when role=finalize)"
+    required: false
+    default: "15"
+  poll-timeout-seconds:
+    description: "Maximum seconds to wait for in-progress sibling jobs before evaluating final status (used when role=finalize)"
+    required: false
+    default: "300"
 
 outputs:
   mode:
     description: "Resolved action execution mode ('sync' or 'async')"
+  ci_mode:
+    description: "Resolved action execution mode ('sync' or 'async', alias for mode)"
   cluster-ready:
     description: "Whether an active cloud node was discovered and successfully tunneled"
   cluster_ready:
@@ -51,9 +109,13 @@ outputs:
     description: "Hostname or IP address of the connected cluster controller"
   cluster_host:
     description: "Hostname or IP address of the connected cluster controller (snake_case alias)"
+  final-state:
+    description: "Resolved Commit Status state ('success', 'failure', or 'skipped'; emitted when role=finalize)"
+  failed-jobs:
+    description: "Number of failed/cancelled jobs in the originating workflow run (emitted when role=finalize)"
 
 runs:
-  using: "node20"
+  using: "node24"
   main: ".github/action/main.js"
   post: ".github/action/post.js"
   post-if: "always()"

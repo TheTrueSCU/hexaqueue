@@ -162,6 +162,90 @@ def _emit_outputs(cluster_ready: str, cluster_host: str, mode: str = "sync") -> 
     _set_output("cluster-host", cluster_host)
     _set_output("cluster_host", cluster_host)
     _set_output("mode", mode)
+    _set_output("ci_mode", mode)
+
+
+def _run_cancel_role() -> int:
+    """Cancel any orphaned Hexaqueue run or test session ID files."""
+    scripts_dir = Path(__file__).resolve().parent
+    cancel_script = scripts_dir / "cancel_orphaned_workload.py"
+    if not cancel_script.is_file():
+        return 0
+    for kind, env_var in (
+        ("run", "HEXAQUEUE_RUN_ID_FILE"),
+        ("test-session", "HEXAQUEUE_SESSION_ID_FILE"),
+    ):
+        id_file = os.environ.get(env_var, "").strip()
+        if id_file and Path(id_file).is_file():
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(cancel_script),
+                    "--kind",
+                    kind,
+                    "--id-file",
+                    id_file,
+                ],
+                check=False,
+            )
+    return 0
+
+
+def _run_finalize_role() -> int:
+    """Verify upstream CI jobs, post Commit Status, and optionally update CI duration."""
+    scripts_dir = Path(__file__).resolve().parent
+    finalize_script = scripts_dir / "finalize_async.sh"
+    gh_token = _get_input("github-token", os.environ.get("GITHUB_TOKEN", ""))
+    gh_run_id = _get_input("gh-run-id")
+    head_sha = _get_input("head-sha")
+    hq_run_id = _get_input("hexaqueue-run-id")
+    hq_status = _get_input("hexaqueue-status", "COMPLETED")
+    status_context = _get_input("status-context", "ci-success")
+    verify_part1 = _get_input("verify-part1-jobs", "true")
+    pr_number = _get_input("pr-number")
+    poll_interval = _get_input("poll-interval-seconds", "15")
+    poll_timeout = _get_input("poll-timeout-seconds", "300")
+
+    env = {
+        **os.environ,
+        "GH_TOKEN": gh_token,
+        "GITHUB_TOKEN": gh_token,
+        "GH_RUN_ID": gh_run_id,
+        "HEAD_SHA": head_sha,
+        "HQ_RUN_ID": hq_run_id,
+        "HQ_STATUS": hq_status,
+        "STATUS_CONTEXT": status_context,
+        "VERIFY_PART1": verify_part1,
+        "INPUT_PR": pr_number,
+        "POLL_INTERVAL_SECONDS": poll_interval,
+        "POLL_TIMEOUT_SECONDS": poll_timeout,
+    }
+    res = subprocess.run(["bash", str(finalize_script)], env=env, check=False)
+
+    update_duration = _get_input("update-pr-duration", "true").lower() == "true"
+    duration_workflow = _get_input("duration-workflow", "CI")
+    duration_branch = _get_input("duration-branch", "main")
+    if update_duration and hq_status != "CANCELLED" and shutil.which("uvx"):
+        cmd = [
+            "uvx",
+            "--from",
+            "hexaqual>=0.14.0",
+            "hexaqual",
+            "gh",
+            "ci-duration",
+            "--workflow",
+            duration_workflow,
+            "--branch",
+            duration_branch,
+            "--summary",
+        ]
+        if gh_run_id:
+            cmd.extend(["--run-id", gh_run_id])
+        if pr_number:
+            cmd.extend(["--pr", pr_number])
+        subprocess.run(cmd, env=env, check=False)
+
+    return res.returncode
 
 
 def _ensure_cli_installed(version_req: str) -> None:
@@ -284,10 +368,17 @@ def _parse_pr_number(github_ref: str) -> str:
 
 
 def main() -> int:
-    """Execute action setup, cluster discovery, and SSH tunnel initialization."""
+    """Execute action setup, probe, finalize, or cancel role."""
+    role = _get_input("role", "setup").lower()
+    _save_state("ROLE", role)
+    if role == "finalize":
+        return _run_finalize_role()
+    if role == "cancel":
+        return _run_cancel_role()
+
     local_only = _get_input("local-only", "false") == "true"
     step_summary = _get_input("step-summary", "true") == "true"
-    probe_only = _get_input("probe-only", "false") == "true"
+    probe_only = role == "probe" or _get_input("probe-only", "false") == "true"
     auto_tunnel = _get_input("auto-tunnel", "true") == "true"
     version_req = _get_input("version", ">=0.12.0")
     raw_mode = _get_input("mode", "auto")
