@@ -6,6 +6,7 @@ Notes/Architectural Intent:
     falling back to universal safety rules for arbitrary non-VCS directories.
 """
 
+import gzip
 import hashlib
 import io
 import os
@@ -142,7 +143,10 @@ class GenericWorkspaceArchiver(WorkspaceArchiverPort):
         file_entries.sort(key=lambda entry: entry[1])
 
         buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        with (
+            gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0) as gz,
+            tarfile.open(fileobj=gz, mode="w:") as tar,
+        ):
             for abs_path, arcname in file_entries:
                 try:
                     tarinfo = tar.gettarinfo(str(abs_path), arcname=arcname)

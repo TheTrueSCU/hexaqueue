@@ -115,11 +115,13 @@ def test_collateral_lifecycle_cqrs_handlers(
     assert fetched.id == bundle_id
     assert fetched.filename == "dataset.tar.gz"
 
-    # 2. Find by checksum (registered, not approved yet -> None)
-    found_unapproved = pipeline.execute(
+    # 2. Find by checksum (in-flight REGISTERED bundle is returned for dedup)
+    found_inflight = pipeline.execute(
         FindCollateralByChecksumQuery(sha256_checksum=checksum)
     )
-    assert found_unapproved is None
+    assert found_inflight is not None
+    assert found_inflight.id == bundle_id
+    assert found_inflight.state.value == "REGISTERED"
 
     # 3. Pin bundle
     pinned = pipeline.execute(PinCollateralCommand(collateral_id=bundle_id))

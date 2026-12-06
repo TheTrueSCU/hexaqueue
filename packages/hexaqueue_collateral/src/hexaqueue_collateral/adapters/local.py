@@ -213,15 +213,21 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             Checks for an existing approved bundle matching the SHA-256 digest in CAS.
             If present in active storage, returns an immediate cache hit without re-staging.
         """
-        # CAS Cache Deduplication Lookup
+        # CAS Cache Deduplication Lookup (approved or in-flight upload/scan)
         existing = await self.find_by_checksum(request.sha256_checksum)
-        if existing is not None and existing.state == CollateralState.APPROVED:
+        if existing is not None and existing.state in {
+            CollateralState.APPROVED,
+            CollateralState.REGISTERED,
+            CollateralState.UPLOADED,
+            CollateralState.SCANNING,
+        }:
             touched = existing.touch()
             await self._persist_bundle(touched)
+            uri = touched.active_uri or touched.staging_uri or ""
             return StagedUploadDescriptor(
                 bundle=touched,
-                upload_url=f"file://{touched.active_uri}",
-                staging_path=str(touched.active_uri),
+                upload_url=f"file://{uri}" if uri else "",
+                staging_path=str(uri),
                 is_cache_hit=True,
             )
 
@@ -435,17 +441,26 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         return self._bundles[collateral_id]
 
     async def find_by_checksum(self, sha256_checksum: str) -> CollateralBundle | None:
-        """Search Content-Addressable Storage for an existing approved bundle by digest."""
+        """Search Content-Addressable Storage for an approved or in-flight bundle by digest."""
         await self.hydrate_from_storage()
         clean_sha = sha256_checksum.lower().strip()
+        in_flight: CollateralBundle | None = None
+        in_flight_states = {
+            CollateralState.REGISTERED,
+            CollateralState.UPLOADED,
+            CollateralState.SCANNING,
+        }
         for bundle in self._bundles.values():
+            if bundle.sha256_checksum.lower() != clean_sha:
+                continue
             if (
-                bundle.sha256_checksum.lower() == clean_sha
-                and bundle.state == CollateralState.APPROVED
+                bundle.state == CollateralState.APPROVED
                 and bundle.active_uri is not None
                 and Path(bundle.active_uri).exists()
             ):
                 return bundle
+            if in_flight is None and bundle.state in in_flight_states:
+                in_flight = bundle
 
         # Disk discovery in active CAS directory
         target_dir = self._active_dir / clean_sha
@@ -468,7 +483,7 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
                 )
                 await self._persist_bundle(discovered)
                 return discovered
-        return None
+        return in_flight
 
     async def get_download_url(self, collateral_id: str) -> str:
         """Vend a download URL or verified file URI for an approved collateral bundle.

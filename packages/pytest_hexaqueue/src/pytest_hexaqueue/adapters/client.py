@@ -76,7 +76,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
                     data = resp.json()
                     if isinstance(data, dict) and data.get("id"):
                         state = data.get("state")
-                        if state in ("APPROVED", "UPLOADED"):
+                        if state in ("APPROVED", "UPLOADED", "SCANNING"):
                             return str(data["id"])
                 return None
         except (httpx.HTTPError, OSError):
