@@ -258,3 +258,37 @@ def test_server_config_worker_port_from_env() -> None:
     with patch.dict(os.environ, {"HEXAQUEUE_WORKER_PORT": "8001"}):
         cfg3 = ServerConfig(worker_port=8002)
         assert cfg3.worker_port == 8002
+
+
+def test_collateral_gc_config_from_env() -> None:
+    """Verify CollateralGcConfig parses HEXAQUEUE_COLLATERAL_GC_* env overrides."""
+    from hexaqueue_server.domain.config import CollateralGcConfig
+
+    with patch.dict(os.environ, {}, clear=False):
+        for key in (
+            "HEXAQUEUE_COLLATERAL_GC_ENABLED",
+            "HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS",
+            "HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS",
+            "HEXAQUEUE_COLLATERAL_GC_HIGH_WATERMARK_BYTES",
+        ):
+            os.environ.pop(key, None)
+        defaults = CollateralGcConfig.from_env()
+        assert defaults.enabled is True
+        assert defaults.interval_seconds == 300.0
+        assert defaults.max_age_seconds == 86400
+        assert defaults.high_watermark_bytes is None
+
+    with patch.dict(
+        os.environ,
+        {
+            "HEXAQUEUE_COLLATERAL_GC_ENABLED": "false",
+            "HEXAQUEUE_COLLATERAL_GC_INTERVAL_SECONDS": "60",
+            "HEXAQUEUE_COLLATERAL_GC_MAX_AGE_SECONDS": "0",
+            "HEXAQUEUE_COLLATERAL_GC_HIGH_WATERMARK_BYTES": "1048576",
+        },
+    ):
+        custom = CollateralGcConfig.from_env()
+        assert custom.enabled is False
+        assert custom.interval_seconds == 60.0
+        assert custom.max_age_seconds is None
+        assert custom.high_watermark_bytes == 1048576

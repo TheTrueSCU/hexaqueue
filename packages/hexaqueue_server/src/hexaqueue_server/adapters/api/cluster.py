@@ -45,6 +45,8 @@ from hexaqueue_core.domain.cqrs import (
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
+    PurgeUnusedCollateralCommand,
+    PurgeUnusedCollateralResult,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
     SendTestNotificationCommand,
@@ -195,6 +197,40 @@ async def _sync_and_persist_cluster_intake(
             updated_by=actor_id,
         )
     return snapshot
+
+
+class PurgeUnusedCollateralRequest(BaseModel):
+    """Request body for ``POST /v1/collateral/purge-unused``."""
+
+    all_owners: bool = Field(
+        default=False,
+        description="Purge unused temporary bundles across all owners (admin only)",
+    )
+    dry_run: bool = Field(
+        default=False,
+        description="When true, return eligible bundles and bytes without deleting",
+    )
+    target_user_id: str | None = Field(
+        default=None,
+        description="Optional target owner whose unused temporary bundles to purge",
+    )
+
+
+def _build_purge_unused_command(
+    user_id: str,
+    is_elevated: bool,
+    req: PurgeUnusedCollateralRequest | None,
+) -> PurgeUnusedCollateralCommand:
+    """Build PurgeUnusedCollateralCommand from auth context and optional request body."""
+    if req is None:
+        return PurgeUnusedCollateralCommand(user_id=user_id, elevate=is_elevated)
+    return PurgeUnusedCollateralCommand(
+        user_id=user_id,
+        elevate=is_elevated,
+        all_owners=req.all_owners,
+        target_user_id=req.target_user_id,
+        dry_run=req.dry_run,
+    )
 
 
 def create_cluster_router() -> APIRouter:
@@ -453,6 +489,22 @@ def create_cluster_router() -> APIRouter:
             elevate=is_elevated,
         )
         return _dispatch(pipeline, effective_cmd)
+
+    @router.post(
+        "/collateral/purge-unused",
+        response_model=PurgeUnusedCollateralResult,
+        summary="Purge unused temporary collateral bundles from CAS storage",
+    )
+    def purge_unused_collateral(
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        req: PurgeUnusedCollateralRequest | None = None,
+    ) -> PurgeUnusedCollateralResult:
+        user_id, is_elevated = auth
+        return _dispatch(
+            pipeline,
+            _build_purge_unused_command(user_id, is_elevated, req),
+        )
 
     # 4. Budget Settlement
     @router.post(

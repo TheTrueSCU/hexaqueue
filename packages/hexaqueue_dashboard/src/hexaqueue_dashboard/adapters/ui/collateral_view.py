@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from hexastack_auth.domain.models import Identity
@@ -30,6 +30,7 @@ from hexaqueue_core.domain.cqrs import (
     ListCollateralQuery,
     ListComputeNodesQuery,
     PromoteCollateralCommand,
+    PurgeUnusedCollateralCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
@@ -96,6 +97,13 @@ COLLATERAL_TABLE_COLUMNS: list[dict[str, object]] = [
         "align": "left",
     },
     {
+        "name": "ttl_remaining",
+        "label": "TTL",
+        "field": "ttl_remaining",
+        "sortable": True,
+        "align": "left",
+    },
+    {
         "name": "auto_removal",
         "label": "Auto-Removal",
         "field": "auto_removal",
@@ -118,6 +126,59 @@ _ADMIN_WORKER_CACHE_COLUMN: dict[str, object] = {
     "sortable": True,
     "align": "left",
 }
+
+
+def compute_remaining_ttl_display(
+    bundle: CollateralBundle,
+    *,
+    now: datetime | None = None,
+    default_ttl_seconds: int | None = 86400,
+) -> str:
+    """Format remaining TTL countdown label for a collateral bundle.
+
+    Args:
+        bundle: Target CollateralBundle domain model.
+        now: Optional reference UTC timestamp (defaults to ``datetime.now(UTC)``).
+        default_ttl_seconds: Optional server default TTL for temporary bundles
+            without an explicit per-bundle ``ttl_seconds``.
+
+    Returns:
+        Human-readable remaining TTL label (e.g. ``'Permanent'``, ``'18h 12m'``,
+        ``'42m'``, ``'Expired'``, or ``'Default'``).
+    """
+    if bundle.tier == CollateralTier.PERMANENT:
+        return "Permanent"
+    effective_ttl = (
+        bundle.ttl_seconds if bundle.ttl_seconds is not None else default_ttl_seconds
+    )
+    if effective_ttl is None:
+        return "Default"
+    ref_now = now or datetime.now(UTC)
+    expires_at = bundle.last_accessed_at + timedelta(seconds=effective_ttl)
+    remaining = (expires_at - ref_now).total_seconds()
+    if remaining <= 0:
+        return "Expired"
+    total_mins = int(remaining // 60)
+    if total_mins >= 1440:
+        days, rem_mins = divmod(total_mins, 1440)
+        return f"{days}d {rem_mins // 60}h"
+    if total_mins >= 60:
+        hours, mins = divmod(total_mins, 60)
+        return f"{hours}h {mins}m"
+    if total_mins >= 1:
+        return f"{total_mins}m"
+    return f"{int(remaining)}s"
+
+
+def _format_bytes_human(num_bytes: int) -> str:
+    """Format byte count into a compact human-readable string."""
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    if num_bytes < 1024 * 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+    return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB"
 
 
 def compute_auto_removal_display(bundle: CollateralBundle) -> str:
@@ -187,6 +248,7 @@ def build_collateral_rows(
     *,
     is_admin: bool,
     identity: Identity | None = None,
+    default_ttl_seconds: int | None = 86400,
 ) -> list[dict[str, Any]]:
     """Transform collateral bundles into view-ready `ui.table` row dictionaries.
 
@@ -196,6 +258,8 @@ def build_collateral_rows(
         nodes: Active worker telemetry pulses for CAS cache cross-referencing.
         is_admin: Whether the caller has administrative visibility.
         identity: Optional caller Identity for per-row delete permission flags.
+        default_ttl_seconds: Optional server default TTL for temporary bundles
+            without an explicit per-bundle ``ttl_seconds``.
 
     Returns:
         List of row dictionaries containing metadata, scan/quarantine status,
@@ -236,6 +300,9 @@ def build_collateral_rows(
             "active_pin_count": bundle.active_pin_count,
             "usage_display": usage_display,
             "in_use": in_use,
+            "ttl_remaining": compute_remaining_ttl_display(
+                bundle, default_ttl_seconds=default_ttl_seconds
+            ),
             "auto_removal": compute_auto_removal_display(bundle),
             "worker_caches": ", ".join(cached_nodes) if cached_nodes else "None",
             "worker_caches_multiline": (
@@ -353,6 +420,7 @@ def open_collateral_inspection_drawer(
             f"SHA-256: {row.get('sha256_checksum', row['sha256_short'])}",
             f"Size: {row['size_bytes']} bytes",
             f"Active Usage: {row['usage_display']}",
+            f"TTL: {row.get('ttl_remaining', 'Default')}",
             f"Auto-Removal: {row['auto_removal']}",
         ]
         for line in details:
@@ -526,6 +594,57 @@ def _attach_collateral_slots(table: Any) -> None:
     )
 
 
+def _open_purge_unused_dialog(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    eligible_count: int,
+    reclaimable_bytes: int,
+    *,
+    is_admin: bool,
+    on_mutated: Any,
+) -> None:
+    """Open a confirmation dialog before purging unused temporary collateral."""
+    dialog = ui.dialog()
+    size_label = _format_bytes_human(reclaimable_bytes)
+    scope_label = "all owners" if is_admin else "your account"
+    with dialog, ui.card().classes("bg-slate-900 border border-slate-700 p-4 w-96"):
+        ui.label("Confirm Unused Temporary Purge").classes("text-base font-semibold")
+        ui.label(
+            f"Purge {eligible_count} unused TEMPORARY bundle(s) ({size_label}) "
+            f"for {scope_label}? Pinned and active-job bundles will be skipped."
+        ).classes("text-sm text-slate-300 mt-1")
+        with ui.row().classes("w-full justify-end gap-2 mt-4"):
+            ui.button("Cancel", on_click=dialog.close).props(
+                'flat color="grey-3" aria-label="Cancel purge unused collateral"'
+            )
+
+            async def _confirm_purge() -> None:
+                dialog.close()
+                try:
+                    result = await dispatch_command(
+                        pipeline,
+                        PurgeUnusedCollateralCommand(
+                            user_id=identity.user_id,
+                            elevate=is_admin,
+                            all_owners=is_admin,
+                            dry_run=False,
+                        ),
+                    )
+                    reclaimed = _format_bytes_human(int(result.reclaimed_bytes))
+                    ui.notify(
+                        f"Purged {result.deleted_count} unused bundle(s) ({reclaimed} reclaimed)",
+                        type="positive",
+                    )
+                    await on_mutated()
+                except Exception as exc:  # noqa: BLE001
+                    ui.notify(f"Purge failed: {exc}", type="negative")
+
+            ui.button("Purge", color="negative", on_click=_confirm_purge).props(
+                'aria-label="Confirm purge unused temporary collateral"'
+            )
+    dialog.open()
+
+
 async def render_collateral_section(
     pipeline: ExecutionPipeline,
     identity: Identity,
@@ -580,6 +699,41 @@ async def render_collateral_section(
     rows = build_collateral_rows(
         bundles, jobs, cache_nodes, is_admin=is_admin, identity=identity
     )
+    eligible_rows = [
+        r
+        for r in rows
+        if r["tier"] == CollateralTier.TEMPORARY.value
+        and not r["in_use"]
+        and (is_admin or r["owner"] == identity.user_id)
+    ]
+    eligible_count = len(eligible_rows)
+    reclaimable_bytes = sum(int(r["size_bytes"]) for r in eligible_rows)
+    purge_label = (
+        f"Purge Unused Temporary ({eligible_count}, {_format_bytes_human(reclaimable_bytes)})"
+        if eligible_count > 0
+        else "Purge Unused Temporary (0)"
+    )
+    with ui.row().classes("w-full items-center justify-between mt-2"):
+        ui.label(f"{len(rows)} bundle(s) registered").classes("text-xs text-slate-300")
+        purge_props = (
+            'dense text-color="white" aria-label="Purge unused temporary collateral"'
+            if eligible_count > 0
+            else 'dense disable text-color="white" aria-label="Purge unused temporary collateral"'
+        )
+        ui.button(
+            purge_label,
+            icon="cleaning_services",
+            color="negative",
+            on_click=lambda: _open_purge_unused_dialog(
+                pipeline,
+                identity,
+                eligible_count,
+                reclaimable_bytes,
+                is_admin=is_admin,
+                on_mutated=on_mutated,
+            ),
+        ).props(purge_props)
+
     if not rows:
         ui.label("No collateral bundles registered.").classes(
             "text-sm text-slate-300 mt-2"
@@ -619,6 +773,7 @@ __all__ = [
     "build_collateral_rows",
     "COLLATERAL_TABLE_COLUMNS",
     "compute_auto_removal_display",
+    "compute_remaining_ttl_display",
     "find_worker_cache_nodes",
     "open_collateral_inspection_drawer",
     "render_collateral_section",

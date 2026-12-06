@@ -50,6 +50,7 @@ from hexaqueue_core.domain.cqrs import (
     NotifyLogUploadCompleteCommand,
     PinCollateralCommand,
     PromoteCollateralCommand,
+    PurgeUnusedCollateralCommand,
     ReconcileCapacityCommand,
     RegisterCollateralCommand,
     RegisterNodeCommand,
@@ -201,6 +202,12 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         DeleteCollateralCommand,
         lambda cmd: run_coro_sync(service.handle_delete_collateral(cmd)),
+    )
+
+    command_reg.register(PurgeUnusedCollateralCommand)
+    handler_reg.register(
+        PurgeUnusedCollateralCommand,
+        lambda cmd: run_coro_sync(service.handle_purge_unused_collateral(cmd)),
     )
 
     command_reg.register(CreatePtySessionCommand)
