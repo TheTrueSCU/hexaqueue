@@ -120,3 +120,65 @@ def test_resolve_head_sha_prefers_pull_request_head_sha(
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     resolved_push = action_main._resolve_head_sha()
     assert resolved_push == "merge999sha"
+
+
+def test_action_main_cancel_role_invokes_cancel_script(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    load_gh_script: Callable[[str], ModuleType],
+) -> None:
+    """Verify role=cancel invokes cancel_orphaned_workload.py for active ID files."""
+    action_main = load_gh_script("action_main")
+    run_id_file = tmp_path / "run.id"
+    run_id_file.write_text("run-123", encoding="utf-8")
+    gh_state = tmp_path / "github_state"
+    gh_state.write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("INPUT_ROLE", "cancel")
+    monkeypatch.setenv("HEXAQUEUE_RUN_ID_FILE", str(run_id_file))
+    monkeypatch.delenv("HEXAQUEUE_SESSION_ID_FILE", raising=False)
+    monkeypatch.setenv("GITHUB_STATE", str(gh_state))
+
+    recorded: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> object:
+        recorded.append(cmd)
+        return type("_Res", (), {"returncode": 0})()
+
+    monkeypatch.setattr(action_main.subprocess, "run", _fake_run)
+    rc = action_main.main()
+    assert rc == 0
+    assert len(recorded) == 1
+    assert "--kind" in recorded[0]
+    assert "run" in recorded[0]
+    assert str(run_id_file) in recorded[0]
+
+
+def test_action_main_finalize_role_invokes_finalize_script(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    load_gh_script: Callable[[str], ModuleType],
+) -> None:
+    """Verify role=finalize delegates to finalize_async.sh and skips duration when disabled."""
+    action_main = load_gh_script("action_main")
+    gh_state = tmp_path / "github_state"
+    gh_state.write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("INPUT_ROLE", "finalize")
+    monkeypatch.setenv("INPUT_HEAD-SHA", "a" * 40)
+    monkeypatch.setenv("INPUT_GH-RUN-ID", "999")
+    monkeypatch.setenv("INPUT_UPDATE-PR-DURATION", "false")
+    monkeypatch.setenv("GITHUB_STATE", str(gh_state))
+
+    recorded: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> object:
+        recorded.append(cmd)
+        return type("_Res", (), {"returncode": 0})()
+
+    monkeypatch.setattr(action_main.subprocess, "run", _fake_run)
+    rc = action_main.main()
+    assert rc == 0
+    assert len(recorded) == 1
+    assert recorded[0][0] == "bash"
+    assert recorded[0][1].endswith("finalize_async.sh")

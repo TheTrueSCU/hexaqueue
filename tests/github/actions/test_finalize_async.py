@@ -118,6 +118,8 @@ exit 0
     env = {
         **os.environ,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        "GITHUB_ACTION_PATH": str(action_yml.parent),
+        "GITHUB_REPOSITORY": "TheTrueSCU/hexaqueue",
         "GH_TOKEN": "ghs_test_token",
         "GH_RUN_ID": "123456",
         "HEAD_SHA": "a" * 40,
