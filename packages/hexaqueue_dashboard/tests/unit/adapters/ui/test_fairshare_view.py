@@ -95,9 +95,9 @@ async def test_fairshare_view_rendering(
         pipeline, ident, [pulse, pulse_baseline], stats
     )
     has_pool = any("Elastic Burst Pools" in lbl for lbl in labels)
-    has_baseline = any("Baseline Workers: 1" in lbl for lbl in labels)
-    has_pool_workers = any("Pool Workers: 1" in lbl for lbl in labels)
-    has_halflife = any("Half-Life: 3600s" in lbl for lbl in labels)
+    has_baseline = "Baseline Workers:" in labels and "1" in labels
+    has_pool_workers = "Pool Workers:" in labels and "1" in labels
+    has_halflife = "Half-Life:" in labels and "3600s" in labels
     assert has_pool is True
     assert has_baseline is True
     assert has_pool_workers is True

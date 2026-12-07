@@ -21,9 +21,14 @@ from hexaqueue_core.domain.explainability import (
     FairShareTreeReport,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+from hexaqueue_dashboard.adapters.ui.components import render_kv_strip
 from hexaqueue_dashboard.adapters.ui.nodes_view import (
     _is_baseline_worker,
     build_burst_pool_rows,
+)
+from hexaqueue_dashboard.adapters.ui.tables import (
+    build_mobile_card_slot,
+    create_responsive_table,
 )
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
@@ -125,14 +130,26 @@ def _render_elastic_pool_card(
 
     with ui.card().classes("p-4"):
         ui.label(heading).classes("font-semibold")
-        ui.label(f"Status: {pool_status} | Pool Workers: {len(pool_nodes)}").classes(
-            "text-xs font-mono text-slate-300 mt-1"
+        render_kv_strip(
+            [("Status", pool_status), ("Pool Workers", len(pool_nodes))],
+            label_classes="text-slate-400",
+            value_classes="text-slate-200 font-semibold",
+            ui_mod=ui,
         )
         for row in pool_rows:
-            ui.label(
-                f"#{row['priority']} {row['pool_label']}: "
-                f"ready={row['ready']}/{row['desired']} | {row['circuit_state']}"
-            ).classes("text-xs font-mono text-slate-300 mt-0.5")
+            render_kv_strip(
+                [
+                    (
+                        f"#{row['priority']} {row['pool_label']}",
+                        f"{row['ready']}/{row['desired']}",
+                    ),
+                    ("Circuit", row["circuit_state"]),
+                ],
+                extra_classes="mt-0.5",
+                label_classes="text-slate-400",
+                value_classes="text-slate-200",
+                ui_mod=ui,
+            )
 
 
 async def render_fairshare_section(
@@ -157,18 +174,27 @@ async def render_fairshare_section(
     baseline_nodes = [n for n in nodes if _is_baseline_worker(n.worker_id)]
     pool_nodes = [n for n in nodes if not _is_baseline_worker(n.worker_id)]
     baseline_status = "Active" if baseline_nodes else "Offline"
-    with ui.row().classes("w-full gap-4 mt-2"):
+    with ui.row().classes("w-full flex-wrap gap-4 mt-2"):
         _render_elastic_pool_card(pool_nodes, stats, scaling)
         with ui.card().classes("p-4"):
             ui.label("Baseline Capacity").classes("font-semibold")
-            ui.label(
-                f"Status: {baseline_status} | Baseline Workers: {len(baseline_nodes)}"
-            ).classes("text-xs font-mono text-slate-300 mt-1")
+            render_kv_strip(
+                [
+                    ("Status", baseline_status),
+                    ("Baseline Workers", len(baseline_nodes)),
+                ],
+                label_classes="text-slate-400",
+                value_classes="text-slate-200 font-semibold",
+                ui_mod=ui,
+            )
         with ui.card().classes("p-4"):
             ui.label("Queue Demand").classes("font-semibold")
-            ui.label(
-                f"Running: {stats.running_jobs} | Pending: {stats.pending_jobs}"
-            ).classes("text-xs font-mono text-slate-300 mt-1")
+            render_kv_strip(
+                [("Running", stats.running_jobs), ("Pending", stats.pending_jobs)],
+                label_classes="text-slate-400",
+                value_classes="text-slate-200 font-semibold",
+                ui_mod=ui,
+            )
 
     is_admin = "admin" in identity.roles
     report: FairShareTreeReport | None = None
@@ -187,17 +213,36 @@ async def render_fairshare_section(
         )
         return
 
-    ui.label(
-        f"Half-Life: {report.half_life_seconds:.0f}s | "
-        f"Total Decayed Usage: {report.total_decayed_usage:.2f}"
-    ).classes("text-xs font-mono text-slate-300 mt-3")
+    render_kv_strip(
+        [
+            ("Half-Life", f"{report.half_life_seconds:.0f}s"),
+            ("Total Decayed Usage", f"{report.total_decayed_usage:.2f}"),
+        ],
+        extra_classes="mt-3",
+        label_classes="text-slate-400",
+        value_classes="text-slate-200 font-semibold",
+        ui_mod=ui,
+    )
 
     tree_nodes = build_fairshare_tree_nodes(report.root)
     ui.tree(tree_nodes, label_key="label", node_key="id").classes(
         "w-full border rounded p-2 mt-2"
     )
     rows = _flatten_fairshare_rows(report.root)
-    ui.table(columns=FAIRSHARE_COLUMNS, rows=rows, row_key="id").classes("w-full mt-3")
+    fairshare_card_slot = build_mobile_card_slot(
+        title_expr="props.row.id",
+        subtitle_expr="'Parent: ' + props.row.parent_id",
+        exclude_fields=("id", "parent_id"),
+    )
+    create_responsive_table(
+        columns=FAIRSHARE_COLUMNS,
+        rows=rows,
+        row_key="id",
+        secondary_columns=("parent_id", "decayed_usage"),
+        classes="w-full mt-3",
+        mobile_card_slot=fairshare_card_slot,
+        ui_mod=ui,
+    )
 
 
 __all__ = [

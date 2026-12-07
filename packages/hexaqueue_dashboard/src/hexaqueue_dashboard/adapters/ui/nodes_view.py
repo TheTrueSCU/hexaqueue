@@ -44,7 +44,15 @@ from hexaqueue_core.domain.notification import (
     NotificationTrigger,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+from hexaqueue_dashboard.adapters.ui.components import (
+    action_group_row,
+    render_kv_strip,
+)
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
+from hexaqueue_dashboard.adapters.ui.tables import (
+    build_mobile_card_slot,
+    create_responsive_table,
+)
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
 _logger = logging.getLogger(__name__)
@@ -877,11 +885,17 @@ async def open_node_inspection_drawer(
             ui.button(icon="close", on_click=drawer.close).props(
                 'flat round dense color="grey-3" aria-label="Close node inspection drawer"'
             )
-        ui.label(
-            f"CPU: {pulse.cpu_utilization_pct:.1f}% | "
-            f"RAM: {pulse.memory_used_mb} / {pulse.memory_total_mb} MB | "
-            f"Load (1m): {pulse.load_average[0]:.2f}"
-        ).classes("text-sm text-slate-200 mt-1")
+        render_kv_strip(
+            [
+                ("CPU", f"{pulse.cpu_utilization_pct:.1f}%"),
+                ("RAM", f"{pulse.memory_used_mb} / {pulse.memory_total_mb} MB"),
+                ("Load (1m)", f"{pulse.load_average[0]:.2f}"),
+            ],
+            extra_classes="mt-1",
+            label_classes="text-slate-400",
+            value_classes="text-slate-200 font-semibold",
+            ui_mod=ui,
+        )
         ui.label(
             f"Active Leases ({len(leased_jobs)}): "
             f"{', '.join(leased_jobs) if leased_jobs else 'Idle'}"
@@ -901,13 +915,18 @@ async def open_node_inspection_drawer(
             if pulse.idle_ttl_seconds is not None
             else "N/A"
         )
-        ui.label(
-            f"Scale-Down TTL: {pulse.format_scale_down_ttl()} | "
-            f"Heartbeat Expiry: {hb_str}"
-        ).classes("text-xs font-mono text-slate-300 mt-1")
-        ui.label(
-            f"Idle Since: {idle_since_str} | Warm-Idle Pool TTL: {pool_ttl_str}"
-        ).classes("text-xs font-mono text-slate-400 mt-0.5")
+        render_kv_strip(
+            [
+                ("Scale-Down TTL", pulse.format_scale_down_ttl()),
+                ("Heartbeat Expiry", hb_str),
+                ("Idle Since", idle_since_str),
+                ("Warm-Idle Pool TTL", pool_ttl_str),
+            ],
+            extra_classes="mt-1",
+            label_classes="text-slate-400",
+            value_classes="text-slate-300",
+            ui_mod=ui,
+        )
 
         ui.label("Recent Metrics Histogram").classes("text-sm font-semibold mt-4")
         cpu_svg = build_node_metrics_histogram_svg(
@@ -1443,16 +1462,25 @@ def render_burst_pool_status_bar(
                 )
                 _render_intake_badge(scaling)
 
-            with ui.row().classes("items-center gap-2"):
+            with action_group_row(ui_mod=ui):
                 _render_notifications_button(pipeline, identity)
                 _render_intake_toggle_button(pipeline, identity, scaling, on_reconciled)
                 _render_reconcile_button(pipeline, identity, on_reconciled)
 
-        ui.label(
-            f"Desired: {desired} | Provisioned: {current} | Ready: {ready} | "
-            f"Budget Cap: {budget_cap} | CSP State: {csp_state} | "
-            f"Strategy: {scaling.budget_strategy or 'default'}"
-        ).classes("text-xs font-mono text-slate-200 mt-1")
+        render_kv_strip(
+            [
+                ("Desired", desired),
+                ("Provisioned", current),
+                ("Ready", ready),
+                ("Budget Cap", budget_cap),
+                ("CSP State", csp_state),
+                ("Strategy", scaling.budget_strategy or "default"),
+            ],
+            extra_classes="mt-1",
+            label_classes="text-slate-400",
+            value_classes="text-slate-200 font-semibold",
+            ui_mod=ui,
+        )
         if trip_reason:
             ui.label(f"Circuit Reason: {trip_reason}").classes(
                 "text-xs text-red-200 mt-0.5"
@@ -1468,14 +1496,19 @@ def render_burst_pool_status_bar(
                 f"Last Autoscaler Decision ({ts_str}): {dec.action} — {dec.reason}"
             ).classes("text-xs text-slate-300 mt-0.5")
         if pool_rows:
-            pool_table = (
-                ui.table(
-                    columns=BURST_POOL_COLUMNS,
-                    rows=pool_rows,
-                    row_key="pool_id",
-                )
-                .classes("w-full mt-2")
-                .props("dense flat")
+            pool_card_slot = build_mobile_card_slot(
+                title_expr="props.row.pool_label",
+                subtitle_expr="'Priority #' + props.row.priority",
+                exclude_fields=("pool_label", "priority"),
+            )
+            pool_table = create_responsive_table(
+                columns=BURST_POOL_COLUMNS,
+                rows=pool_rows,
+                row_key="pool_id",
+                secondary_columns=("desired", "current", "idle_ttl", "last_decision"),
+                props="dense flat",
+                mobile_card_slot=pool_card_slot,
+                ui_mod=ui,
             )
             if node_table_ref is not None:
                 node_table_ref["pool_table"] = pool_table
@@ -1527,12 +1560,39 @@ def render_nodes_section(
         )
     else:
         nodes_by_id = {n.worker_id: n for n in nodes}
-        table = ui.table(
+        node_actions_html = """
+                <div v-if="!props.row.is_ghost" class="row justify-end q-gutter-xs no-wrap">
+                    <q-btn
+                        dense flat round size="sm" icon="visibility" color="primary"
+                        :aria-label="'Inspect node ' + props.row.worker_id"
+                        @click.stop="$parent.$emit('inspect_node', props.row)"
+                    >
+                        <q-tooltip>Inspect node metrics &amp; cached collateral</q-tooltip>
+                    </q-btn>
+                    <q-btn
+                        dense flat round size="sm" icon="terminal" color="purple-8"
+                        :aria-label="'Launch bastion session on ' + props.row.worker_id"
+                        @click.stop="$parent.$emit('launch_bastion', props.row)"
+                    >
+                        <q-tooltip>Launch Bastion SSH session</q-tooltip>
+                    </q-btn>
+                </div>
+                <span v-else class="text-xs text-amber-200 font-mono">PROVISIONING</span>
+        """
+        node_card_slot = build_mobile_card_slot(
+            title_expr="props.row.worker_id",
+            actions_html=node_actions_html,
+            exclude_fields=("worker_id", "actions"),
+        )
+        table = create_responsive_table(
             columns=NODE_TABLE_COLUMNS,
             rows=rows,
             row_key="worker_id",
+            secondary_columns=("load_1m", "last_seen", "ttl"),
             pagination={"rowsPerPage": 10, "sortBy": "worker_id", "descending": False},
-        ).classes("w-full mt-2")
+            mobile_card_slot=node_card_slot,
+            ui_mod=ui,
+        )
         if node_table_ref is not None:
             node_table_ref["table"] = table
             node_table_ref["workers"] = tuple(sorted(nodes_by_id))
@@ -1551,25 +1611,9 @@ def render_nodes_section(
         )
         table.add_slot(
             "body-cell-actions",
-            """
+            f"""
             <q-td :props="props">
-                <div v-if="!props.row.is_ghost" class="row justify-end q-gutter-xs no-wrap">
-                    <q-btn
-                        dense flat round size="sm" icon="visibility" color="primary"
-                        :aria-label="'Inspect node ' + props.row.worker_id"
-                        @click.stop="$parent.$emit('inspect_node', props.row)"
-                    >
-                        <q-tooltip>Inspect node metrics &amp; cached collateral</q-tooltip>
-                    </q-btn>
-                    <q-btn
-                        dense flat round size="sm" icon="terminal" color="purple-8"
-                        :aria-label="'Launch bastion session on ' + props.row.worker_id"
-                        @click.stop="$parent.$emit('launch_bastion', props.row)"
-                    >
-                        <q-tooltip>Launch Bastion SSH session</q-tooltip>
-                    </q-btn>
-                </div>
-                <span v-else class="text-xs text-amber-200 font-mono">PROVISIONING</span>
+                {node_actions_html}
             </q-td>
             """,
         )
@@ -1616,13 +1660,15 @@ def render_nodes_section(
 
     ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
     svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
-    ui.html(
-        '<div role="img" aria-label="Hexaqueue cluster topology diagram" '
+    topo_html = ui.html(
+        '<div role="img" tabindex="0" aria-label="Hexaqueue cluster topology diagram" '
         'class="w-full overflow-x-auto bg-white rounded p-3 mt-1">'
         f"{svg_markup}"
         "</div>",
         sanitize=False,
     )
+    if topo_html is not None and hasattr(topo_html, "classes"):
+        topo_html.classes("w-full max-w-full")
     _render_live_node_metrics(nodes, metrics_history)
 
 
@@ -1646,12 +1692,21 @@ def _render_live_node_metrics(
                 samples, metric_key="ram_pct", label="RAM %", bar_color="#34d399"
             )
             with ui.card().classes("bg-slate-900 border border-slate-800 p-3"):
-                ui.label(
-                    f"{pulse.worker_id} — CPU {pulse.cpu_utilization_pct:.1f}% | "
-                    f"RAM {pulse.memory_used_mb}/{pulse.memory_total_mb} MB | "
-                    f"Load {pulse.load_average[0]:.2f}"
-                ).classes("text-xs font-mono text-slate-200")
-                with ui.row().classes("items-center gap-2 mt-2"):
+                ui.label(pulse.worker_id).classes(
+                    "text-xs font-mono font-semibold text-slate-200"
+                )
+                render_kv_strip(
+                    [
+                        ("CPU", f"{pulse.cpu_utilization_pct:.1f}%"),
+                        ("RAM", f"{pulse.memory_used_mb}/{pulse.memory_total_mb} MB"),
+                        ("Load", f"{pulse.load_average[0]:.2f}"),
+                    ],
+                    extra_classes="mt-0.5",
+                    label_classes="text-slate-400",
+                    value_classes="text-slate-200",
+                    ui_mod=ui,
+                )
+                with ui.row().classes("items-center flex-wrap gap-2 mt-2"):
                     ui.html(cpu_svg, sanitize=False)
                     ui.html(ram_svg, sanitize=False)
 

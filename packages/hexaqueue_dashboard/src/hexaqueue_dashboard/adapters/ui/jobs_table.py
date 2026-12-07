@@ -37,6 +37,10 @@ from hexaqueue_dashboard.adapters.ui.status import (
     resolve_job_display_status,
     status_sort_rank,
 )
+from hexaqueue_dashboard.adapters.ui.tables import (
+    build_mobile_card_slot,
+    create_responsive_table,
+)
 from hexaqueue_server.domain.models import RunStatusReport
 
 JOB_TABLE_COLUMNS: list[dict[str, object]] = [
@@ -104,6 +108,68 @@ JOB_TABLE_COLUMNS: list[dict[str, object]] = [
         "align": "right",
     },
 ]
+
+_JOB_STATUS_BADGE_HTML = """
+            <q-badge
+                :style="{ backgroundColor: props.row.badge_bg, color: '#ffffff', fontWeight: 700 }"
+                class="px-2 py-1 text-xs rounded"
+            >
+                {{ props.row.status }}
+            </q-badge>
+"""
+
+_JOB_ACTIONS_HTML = """
+                <q-btn
+                    dense flat round size="sm" icon="visibility" color="primary"
+                    :aria-label="'Inspect job ' + props.row.job_id"
+                    @click.stop="$parent.$emit('inspect_job', props.row)"
+                >
+                    <q-tooltip>Inspect job details, logs &amp; explainability</q-tooltip>
+                </q-btn>
+                <q-btn
+                    v-if="props.row.can_hold"
+                    dense flat round size="sm" icon="pause_circle" color="purple-8"
+                    :aria-label="'Hold job ' + props.row.job_id"
+                    @click.stop="$parent.$emit('hold_job', props.row)"
+                >
+                    <q-tooltip>Hold job</q-tooltip>
+                </q-btn>
+                <q-btn
+                    v-if="props.row.can_release"
+                    dense flat round size="sm" icon="play_circle" color="green-8"
+                    :aria-label="'Release job ' + props.row.job_id"
+                    @click.stop="$parent.$emit('release_job', props.row)"
+                >
+                    <q-tooltip>Release job</q-tooltip>
+                </q-btn>
+                <q-btn
+                    v-if="props.row.can_cancel"
+                    dense flat round size="sm" icon="cancel" color="red-8"
+                    :aria-label="'Kill job ' + props.row.job_id"
+                    @click.stop="$parent.$emit('cancel_job', props.row)"
+                >
+                    <q-tooltip>Kill job</q-tooltip>
+                </q-btn>
+                <q-btn
+                    v-if="props.row.can_cancel"
+                    dense flat round size="sm" icon="stop_circle" color="grey-8"
+                    :aria-label="'Cancel run ' + props.row.run_id"
+                    @click.stop="$parent.$emit('cancel_run', props.row)"
+                >
+                    <q-tooltip>Cancel run</q-tooltip>
+                </q-btn>
+"""
+
+_JOB_MOBILE_CARD_SLOT = build_mobile_card_slot(
+    title_expr="props.row.name",
+    subtitle_expr="props.row.job_id",
+    badge_html=_JOB_STATUS_BADGE_HTML,
+    actions_html=_JOB_ACTIONS_HTML,
+    clickable_row=True,
+    exclude_fields=("job_id", "name", "status", "actions"),
+)
+
+_JOB_SECONDARY_COLUMNS = ("run_id", "owner", "worker_id", "updated_at", "timeout")
 
 
 def filter_jobs(
@@ -519,27 +585,22 @@ async def render_jobs_section(
     )
     rows = all_rows[:window_limit]
 
-    table = (
-        ui.table(
-            columns=JOB_TABLE_COLUMNS,
-            rows=rows,
-            row_key="job_id",
-            pagination=dict(active_pagination),
-        )
-        .classes("w-full mt-2")
-        .props(_NOOP_SORT_PROP)
+    table = create_responsive_table(
+        columns=JOB_TABLE_COLUMNS,
+        rows=rows,
+        row_key="job_id",
+        secondary_columns=_JOB_SECONDARY_COLUMNS,
+        pagination=dict(active_pagination),
+        props=_NOOP_SORT_PROP,
+        mobile_card_slot=_JOB_MOBILE_CARD_SLOT,
+        ui_mod=ui,
     )
 
     table.add_slot(
         "body-cell-status",
-        """
+        f"""
         <q-td :props="props">
-            <q-badge
-                :style="{ backgroundColor: props.row.badge_bg, color: '#ffffff', fontWeight: 700 }"
-                class="px-2 py-1 text-xs rounded"
-            >
-                {{ props.value }}
-            </q-badge>
+            {_JOB_STATUS_BADGE_HTML}
         </q-td>
         """,
     )
@@ -560,48 +621,10 @@ async def render_jobs_section(
     )
     table.add_slot(
         "body-cell-actions",
-        """
+        f"""
         <q-td :props="props">
             <div class="row justify-end q-gutter-xs no-wrap">
-                <q-btn
-                    dense flat round size="sm" icon="visibility" color="primary"
-                    :aria-label="'Inspect job ' + props.row.job_id"
-                    @click.stop="$parent.$emit('inspect_job', props.row)"
-                >
-                    <q-tooltip>Inspect job details, logs &amp; explainability</q-tooltip>
-                </q-btn>
-                <q-btn
-                    v-if="props.row.can_hold"
-                    dense flat round size="sm" icon="pause_circle" color="purple-8"
-                    :aria-label="'Hold job ' + props.row.job_id"
-                    @click.stop="$parent.$emit('hold_job', props.row)"
-                >
-                    <q-tooltip>Hold job</q-tooltip>
-                </q-btn>
-                <q-btn
-                    v-if="props.row.can_release"
-                    dense flat round size="sm" icon="play_circle" color="green-8"
-                    :aria-label="'Release job ' + props.row.job_id"
-                    @click.stop="$parent.$emit('release_job', props.row)"
-                >
-                    <q-tooltip>Release job</q-tooltip>
-                </q-btn>
-                <q-btn
-                    v-if="props.row.can_cancel"
-                    dense flat round size="sm" icon="cancel" color="red-8"
-                    :aria-label="'Kill job ' + props.row.job_id"
-                    @click.stop="$parent.$emit('cancel_job', props.row)"
-                >
-                    <q-tooltip>Kill job</q-tooltip>
-                </q-btn>
-                <q-btn
-                    v-if="props.row.can_cancel"
-                    dense flat round size="sm" icon="stop_circle" color="grey-8"
-                    :aria-label="'Cancel run ' + props.row.run_id"
-                    @click.stop="$parent.$emit('cancel_run', props.row)"
-                >
-                    <q-tooltip>Cancel run</q-tooltip>
-                </q-btn>
+                {_JOB_ACTIONS_HTML}
             </div>
         </q-td>
         """,
