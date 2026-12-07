@@ -42,6 +42,7 @@ from hexaqueue_core.domain.cqrs import (
     GetQueueStatsQuery,
     GetRunStatusQuery,
     GetTenantBalanceQuery,
+    GetUserNotificationPreferencesQuery,
     HeartbeatNodeCommand,
     HoldJobCommand,
     ListCollateralQuery,
@@ -70,6 +71,7 @@ from hexaqueue_core.domain.cqrs import (
     UnpinCollateralCommand,
     UpdateCollateralGcConfigCommand,
     UpdateNotificationSettingsCommand,
+    UpdateUserNotificationPreferencesCommand,
 )
 from hexaqueue_core.ports.budget import BudgetAccountingPort
 from hexaqueue_core.ports.logging import LogChunk
@@ -290,6 +292,14 @@ def create_hexaqueue_execution_pipeline(
         lambda cmd: run_coro_sync(service.handle_update_notification_settings(cmd)),
     )
 
+    command_reg.register(UpdateUserNotificationPreferencesCommand)
+    handler_reg.register(
+        UpdateUserNotificationPreferencesCommand,
+        lambda cmd: run_coro_sync(
+            service.handle_update_user_notification_preferences(cmd)
+        ),
+    )
+
     command_reg.register(UpdateCollateralGcConfigCommand)
     handler_reg.register(
         UpdateCollateralGcConfigCommand,
@@ -439,6 +449,14 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         GetNotificationSettingsQuery,
         lambda qry: run_coro_sync(service.handle_get_notification_settings(qry)),
+    )
+
+    query_reg.register(GetUserNotificationPreferencesQuery)
+    handler_reg.register(
+        GetUserNotificationPreferencesQuery,
+        lambda qry: run_coro_sync(
+            service.handle_get_user_notification_preferences(qry)
+        ),
     )
 
     query_reg.register(GetCollateralGcConfigQuery)

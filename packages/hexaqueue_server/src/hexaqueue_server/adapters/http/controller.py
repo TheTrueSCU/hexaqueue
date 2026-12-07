@@ -33,6 +33,7 @@ from hexaqueue_core.domain.node import ComputeNodeProfile
 from hexaqueue_core.domain.notification import (
     NotificationAlertCategory,
     NotificationRoutingConfig,
+    UserNotificationPreferences,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.retry import DeadLetterRecord
@@ -766,6 +767,40 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
             json_body=config.model_dump(mode="json"),
         )
         return NotificationRoutingConfig.model_validate(data)
+
+    async def get_user_notification_preferences(self) -> UserNotificationPreferences:
+        """Fetch caller's personal notification preferences from remote controller.
+
+        Returns:
+            Masked ``UserNotificationPreferences`` from ``GET /v1/cluster/notifications/preferences``.
+
+        Raises:
+            HexaqueueError: If the controller request fails or denies access.
+        """
+        data = await self._request("GET", "/v1/cluster/notifications/preferences")
+        return UserNotificationPreferences.model_validate(data)
+
+    async def update_user_notification_preferences(
+        self,
+        prefs: UserNotificationPreferences,
+    ) -> UserNotificationPreferences:
+        """Persist updated personal notification preferences on the remote controller.
+
+        Args:
+            prefs: Updated personal notification filter preferences.
+
+        Returns:
+            Persisted and masked ``UserNotificationPreferences``.
+
+        Raises:
+            HexaqueueError: If the controller request fails or denies access.
+        """
+        data = await self._request(
+            "PUT",
+            "/v1/cluster/notifications/preferences",
+            json_body=prefs.model_dump(mode="json"),
+        )
+        return UserNotificationPreferences.model_validate(data)
 
     async def send_test_notification(
         self,

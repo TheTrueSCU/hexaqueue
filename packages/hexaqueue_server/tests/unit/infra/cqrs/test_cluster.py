@@ -494,3 +494,61 @@ async def test_notification_handlers_delegate_to_remote_controller() -> None:
         )
     )
     assert test_res["delivered"] is True
+
+
+@pytest.mark.asyncio
+async def test_cluster_cqrs_user_notification_preferences() -> None:
+    """Verify per-user notification preferences CQRS handlers and scope RBAC."""
+    from hexaqueue_core.domain.cqrs import (
+        GetUserNotificationPreferencesQuery,
+        UpdateUserNotificationPreferencesCommand,
+    )
+    from hexaqueue_core.domain.notification import (
+        NotificationOwnershipScope,
+        NotificationTrigger,
+    )
+    from hexaqueue_core.infra.notification import NotificationDispatcher
+
+    dispatcher = NotificationDispatcher()
+
+    class _LocalStub:
+        _dispatcher = dispatcher
+
+    svc = ClusterCqrsMixin()
+    svc.controller = cast("Any", _LocalStub())
+
+    # Non-elevated user cannot request ALL scope
+    with pytest.raises(PermissionDeniedError):
+        await svc.handle_update_user_notification_preferences(
+            UpdateUserNotificationPreferencesCommand(
+                user_id="alice",
+                elevate=False,
+                ownership_scope=NotificationOwnershipScope.ALL,
+            )
+        )
+
+    updated = await svc.handle_update_user_notification_preferences(
+        UpdateUserNotificationPreferencesCommand(
+            user_id="alice",
+            elevate=False,
+            enabled=True,
+            targets=["ntfy://secret_tok@ntfy.sh/alice"],
+            run_triggers=NotificationTrigger.TERMINAL,
+            job_triggers=NotificationTrigger.FAILED | NotificationTrigger.PREEMPTED,
+            ownership_scope=NotificationOwnershipScope.PROJECT,
+            project_ids=["ml-core"],
+            owner_ids=["github-actions"],
+        )
+    )
+    assert updated.user_id == "alice"
+    assert "secret_tok" not in updated.targets[0]
+
+    fetched = await svc.handle_get_user_notification_preferences(
+        GetUserNotificationPreferencesQuery(user_id="alice", elevate=False)
+    )
+    assert fetched.run_triggers == NotificationTrigger.TERMINAL
+    assert fetched.job_triggers == (
+        NotificationTrigger.FAILED | NotificationTrigger.PREEMPTED
+    )
+    assert fetched.project_ids == ["ml-core"]
+    assert fetched.owner_ids == ["github-actions"]

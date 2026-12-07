@@ -33,6 +33,7 @@ from hexaqueue_core.domain.cqrs import (
     GetFairShareTreeQuery,
     GetNotificationSettingsQuery,
     GetQueueStatsQuery,
+    GetUserNotificationPreferencesQuery,
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
@@ -46,6 +47,7 @@ from hexaqueue_core.domain.cqrs import (
     UnpinCollateralCommand,
     UpdateCollateralGcConfigCommand,
     UpdateNotificationSettingsCommand,
+    UpdateUserNotificationPreferencesCommand,
 )
 from hexaqueue_core.domain.exceptions import HexaqueueError, PermissionDeniedError
 from hexaqueue_core.domain.explainability import (
@@ -56,7 +58,9 @@ from hexaqueue_core.domain.fairshare import FairShareNode, FairShareTree
 from hexaqueue_core.domain.lifecycle import JobState, TerminalOutcome
 from hexaqueue_core.domain.notification import (
     NotificationAlertCategory,
+    NotificationOwnershipScope,
     NotificationRoutingConfig,
+    UserNotificationPreferences,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.settings import (
@@ -650,6 +654,9 @@ class ClusterCqrsMixin(BaseCqrsService):
             budget=list(cmd.budget),
             runs_default=list(cmd.runs_default),
             cooldown_seconds=cmd.cooldown_seconds,
+            run_triggers=cmd.run_triggers,
+            job_triggers=cmd.job_triggers,
+            ops_info_enabled=cmd.ops_info_enabled,
         )
         remote_update = getattr(self.controller, "update_notification_settings", None)
         if callable(remote_update):
@@ -658,6 +665,47 @@ class ClusterCqrsMixin(BaseCqrsService):
         if dispatcher is not None and hasattr(dispatcher, "update_routing"):
             dispatcher.update_routing(new_routing)
         return new_routing.masked()
+
+    async def handle_get_user_notification_preferences(
+        self, qry: GetUserNotificationPreferencesQuery
+    ) -> UserNotificationPreferences:
+        """Return personal notification filter preferences for ``qry.user_id`` (secrets masked)."""
+        remote_get = getattr(self.controller, "get_user_notification_preferences", None)
+        if callable(remote_get):
+            return await remote_get()
+        dispatcher = getattr(self.controller, "_dispatcher", None)
+        if dispatcher is not None and hasattr(dispatcher, "get_user_preferences"):
+            existing = dispatcher.get_user_preferences(qry.user_id)
+            if existing is not None:
+                return existing.masked()
+        return UserNotificationPreferences(user_id=qry.user_id)
+
+    async def handle_update_user_notification_preferences(
+        self, cmd: UpdateUserNotificationPreferencesCommand
+    ) -> UserNotificationPreferences:
+        """Update personal notification filter preferences for ``cmd.user_id``."""
+        if cmd.ownership_scope == NotificationOwnershipScope.ALL and not cmd.elevate:
+            msg = "Permission denied: Cluster-wide 'all' notification scope requires operator or admin elevation."
+            raise PermissionDeniedError(msg)
+        prefs = UserNotificationPreferences(
+            user_id=cmd.user_id,
+            enabled=cmd.enabled,
+            targets=list(cmd.targets),
+            run_triggers=cmd.run_triggers,
+            job_triggers=cmd.job_triggers,
+            ownership_scope=cmd.ownership_scope,
+            project_ids=list(cmd.project_ids),
+            owner_ids=list(cmd.owner_ids),
+        )
+        remote_update = getattr(
+            self.controller, "update_user_notification_preferences", None
+        )
+        if callable(remote_update):
+            return await remote_update(prefs)
+        dispatcher = getattr(self.controller, "_dispatcher", None)
+        if dispatcher is not None and hasattr(dispatcher, "set_user_preferences"):
+            dispatcher.set_user_preferences(prefs)
+        return prefs.masked()
 
     async def handle_send_test_notification(
         self, cmd: SendTestNotificationCommand

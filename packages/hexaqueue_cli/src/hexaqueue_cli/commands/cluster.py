@@ -29,7 +29,10 @@ from rich.table import Table
 from hexaqueue_cli.adapters.oci_pool import inspect_pool
 from hexaqueue_cli.infra.options import format_option, resolve_format
 from hexaqueue_core.domain.credentials import discover_and_merge_env
-from hexaqueue_core.domain.notification import NotificationAlertCategory
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationOwnershipScope,
+)
 from hexaqueue_core.domain.runner_config import (
     load_project_config,
     resolve_runner_config,
@@ -1358,6 +1361,9 @@ def notify_status_cmd(
         urls = settings.get(cat) or []
         table.add_row(cat, ", ".join(urls) if urls else "[dim]none[/]")
     table.add_row("cooldown_seconds", str(settings.get("cooldown_seconds", 300.0)))
+    table.add_row("run_triggers", str(settings.get("run_triggers", "ERRORS")))
+    table.add_row("job_triggers", str(settings.get("job_triggers", "NONE")))
+    table.add_row("ops_info_enabled", str(settings.get("ops_info_enabled", True)))
     console.print(table)
 
 
@@ -1377,6 +1383,21 @@ def notify_set_cmd(
     ),
     cooldown: float = typer.Option(
         300.0, "--cooldown", help="Deduplication cooldown in seconds"
+    ),
+    run_triggers: str = typer.Option(
+        "ERRORS",
+        "--run-triggers",
+        help="Default run triggers (e.g. ERRORS, TERMINAL, COMPLETED,FAILED)",
+    ),
+    job_triggers: str = typer.Option(
+        "NONE",
+        "--job-triggers",
+        help="Default job triggers (e.g. NONE, ERRORS, TERMINAL)",
+    ),
+    ops_info_enabled: bool = typer.Option(
+        True,
+        "--ops-info-enabled/--no-ops-info-enabled",
+        help="Enable or disable informational ops_info alerts",
     ),
     url: str = typer.Option(
         "http://127.0.0.1:8000",
@@ -1404,6 +1425,9 @@ def notify_set_cmd(
         "budget": _split(budget),
         "runs_default": _split(runs_default),
         "cooldown_seconds": cooldown,
+        "run_triggers": run_triggers,
+        "job_triggers": job_triggers,
+        "ops_info_enabled": ops_info_enabled,
     }
     try:
         updated = _cluster_api_request(
@@ -1472,6 +1496,127 @@ def notify_test_cmd(
         )
 
 
+@notify_app.command("prefs-show")
+def notify_prefs_show_cmd(
+    url: str = typer.Option(
+        "http://127.0.0.1:8000",
+        "--url",
+        envvar="HEXAQUEUE_SERVER_URL",
+        help="Hexaqueue controller base URL",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_ADMIN_TOKEN",
+        help="Bearer auth token",
+    ),
+    format_str: str = format_option(),
+) -> None:
+    """Display personal notification filter preferences (secrets masked)."""
+    fmt = resolve_format(format_str)
+    try:
+        prefs = _cluster_api_request(
+            "GET", url, "/v1/cluster/notifications/preferences", token=token
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to fetch notification preferences:[/] {exc}")
+        raise typer.Exit(code=1) from None
+    if fmt == "json":
+        typer.echo(json.dumps(prefs, indent=2))
+        return
+    table = Table(title="Personal Notification Preferences", show_lines=True)
+    table.add_column("Setting", style="cyan")
+    table.add_column("Value")
+    for key in (
+        "user_id",
+        "enabled",
+        "run_triggers",
+        "job_triggers",
+        "ownership_scope",
+        "project_ids",
+        "owner_ids",
+        "targets",
+    ):
+        val = prefs.get(key)
+        table.add_row(key, ", ".join(val) if isinstance(val, list) else str(val))
+    console.print(table)
+
+
+@notify_app.command("prefs-set")
+def notify_prefs_set_cmd(
+    enabled: bool = typer.Option(
+        True, "--enabled/--disabled", help="Enable or disable personal alerts"
+    ),
+    targets: str | None = typer.Option(
+        None, "--targets", help="Comma-separated personal Apprise URLs"
+    ),
+    run_triggers: str = typer.Option(
+        "TERMINAL",
+        "--run-triggers",
+        help="Run trigger filter (e.g. TERMINAL, ERRORS, COMPLETED,FAILED, NONE)",
+    ),
+    job_triggers: str = typer.Option(
+        "NONE",
+        "--job-triggers",
+        help="Job trigger filter (e.g. NONE, FAILED,PREEMPTED, ERRORS, TERMINAL)",
+    ),
+    scope: NotificationOwnershipScope = typer.Option(
+        NotificationOwnershipScope.MINE,
+        "--scope",
+        help="Ownership scope (mine, project, all)",
+    ),
+    projects: str | None = typer.Option(
+        None, "--projects", help="Comma-separated project IDs for project scope"
+    ),
+    owners: str | None = typer.Option(
+        None, "--owners", help="Comma-separated explicit owner IDs to follow"
+    ),
+    url: str = typer.Option(
+        "http://127.0.0.1:8000",
+        "--url",
+        envvar="HEXAQUEUE_SERVER_URL",
+        help="Hexaqueue controller base URL",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_ADMIN_TOKEN",
+        help="Bearer auth token",
+    ),
+    format_str: str = format_option(),
+) -> None:
+    """Update and persist personal notification filter preferences."""
+    fmt = resolve_format(format_str)
+
+    def _split(raw: str | None) -> list[str]:
+        return [p.strip() for p in raw.split(",") if p.strip()] if raw else []
+
+    payload = {
+        "enabled": enabled,
+        "targets": _split(targets),
+        "run_triggers": run_triggers,
+        "job_triggers": job_triggers,
+        "ownership_scope": scope.value,
+        "project_ids": _split(projects),
+        "owner_ids": _split(owners),
+    }
+    try:
+        updated = _cluster_api_request(
+            "PUT",
+            url,
+            "/v1/cluster/notifications/preferences",
+            token=token,
+            payload=payload,
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to update notification preferences:[/] {exc}")
+        raise typer.Exit(code=1) from None
+    if fmt == "json":
+        typer.echo(json.dumps(updated, indent=2))
+        return
+    console.print("[green]Personal notification preferences updated.[/]")
+
+
 __all__ = [
     "app",
     "discover_cmd",
@@ -1481,6 +1626,8 @@ __all__ = [
     "intake_status_cmd",
     "journal_cmd",
     "notify_app",
+    "notify_prefs_set_cmd",
+    "notify_prefs_show_cmd",
     "notify_set_cmd",
     "notify_status_cmd",
     "notify_test_cmd",

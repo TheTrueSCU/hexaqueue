@@ -30,13 +30,19 @@ from nicegui import ui
 from hexaqueue_core.domain.cqrs import (
     CreateBastionSessionCommand,
     GetNotificationSettingsQuery,
+    GetUserNotificationPreferencesQuery,
     ReconcileCapacityCommand,
     SendTestNotificationCommand,
     SetClusterIntakeCommand,
     UpdateNotificationSettingsCommand,
+    UpdateUserNotificationPreferencesCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
-from hexaqueue_core.domain.notification import NotificationAlertCategory
+from hexaqueue_core.domain.notification import (
+    NotificationAlertCategory,
+    NotificationOwnershipScope,
+    NotificationTrigger,
+)
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
@@ -889,120 +895,257 @@ def _split_csv_urls(raw: str) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def _render_cluster_routing_section(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    current: Any,
+    can_write: bool,
+    dialog: ui.dialog,
+) -> None:
+    """Render admin/operator cluster-wide Apprise routing controls inside dialog."""
+    ui.label("Cluster Notification Settings (Apprise)").classes(
+        "text-base font-semibold text-slate-100"
+    )
+    ro_props = "readonly" if not can_write else ""
+    ops_crit_in = (
+        ui.input(
+            "ops_critical URLs (comma-separated)",
+            value=", ".join(current.ops_critical),
+        )
+        .classes("w-full")
+        .props(ro_props)
+    )
+    ops_info_in = (
+        ui.input(
+            "ops_info URLs (comma-separated)",
+            value=", ".join(current.ops_info),
+        )
+        .classes("w-full")
+        .props(ro_props)
+    )
+    budget_in = (
+        ui.input(
+            "budget URLs (comma-separated)",
+            value=", ".join(current.budget),
+        )
+        .classes("w-full")
+        .props(ro_props)
+    )
+    runs_in = (
+        ui.input(
+            "runs_default URLs (comma-separated)",
+            value=", ".join(current.runs_default),
+        )
+        .classes("w-full")
+        .props(ro_props)
+    )
+    with ui.row().classes("w-full gap-2"):
+        run_trig_in = (
+            ui.input(
+                "Default Run Triggers",
+                value=str(current.run_triggers.name or current.run_triggers.value),
+            )
+            .classes("flex-1")
+            .props(ro_props)
+        )
+        job_trig_in = (
+            ui.input(
+                "Default Job Triggers",
+                value=str(current.job_triggers.name or current.job_triggers.value),
+            )
+            .classes("flex-1")
+            .props(ro_props)
+        )
+    with ui.row().classes("w-full items-center gap-4"):
+        cooldown_in = (
+            ui.number(
+                "Alert Cooldown (seconds)",
+                value=current.cooldown_seconds,
+                min=0.0,
+            )
+            .classes("flex-1")
+            .props(ro_props)
+        )
+        ops_info_sw = ui.switch(
+            "Enable ops_info alerts",
+            value=current.ops_info_enabled,
+        )
+        if not can_write:
+            ops_info_sw.disable()
+
+    async def _save() -> None:
+        await dispatch_command(
+            pipeline,
+            UpdateNotificationSettingsCommand(
+                user_id=identity.user_id,
+                elevate=True,
+                ops_critical=_split_csv_urls(str(ops_crit_in.value or "")),
+                ops_info=_split_csv_urls(str(ops_info_in.value or "")),
+                budget=_split_csv_urls(str(budget_in.value or "")),
+                runs_default=_split_csv_urls(str(runs_in.value or "")),
+                cooldown_seconds=float(cooldown_in.value or 0.0),
+                run_triggers=NotificationTrigger.parse(
+                    str(run_trig_in.value or "ERRORS")
+                ),
+                job_triggers=NotificationTrigger.parse(
+                    str(job_trig_in.value or "NONE")
+                ),
+                ops_info_enabled=bool(ops_info_sw.value),
+            ),
+        )
+        ui.notify("Notification settings updated", type="positive")
+        dialog.close()
+
+    async def _test_alert() -> None:
+        res = await dispatch_command(
+            pipeline,
+            SendTestNotificationCommand(
+                user_id=identity.user_id,
+                elevate=True,
+                category=NotificationAlertCategory.OPS_CRITICAL,
+            ),
+        )
+        ok = bool(isinstance(res, dict) and res.get("delivered"))
+        ui.notify(
+            "Test alert delivered"
+            if ok
+            else "No targets configured or delivery failed",
+            type="positive" if ok else "warning",
+        )
+
+    if can_write:
+        with ui.row().classes("w-full justify-end gap-2 mt-2"):
+            ui.button(
+                "Send Test Alert",
+                icon="notifications_active",
+                on_click=_test_alert,
+            ).props(
+                'dense outline size="sm" color="secondary" aria-label="Send test notification"'
+            )
+            ui.button("Save Routing", icon="save", on_click=_save).props(
+                'dense size="sm" color="primary" aria-label="Save notification settings"'
+            )
+
+
+def _render_personal_prefs_section(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    prefs: Any,
+    can_scope_all: bool,
+    dialog: ui.dialog,
+) -> None:
+    """Render per-user notification filter controls inside dialog."""
+    ui.label("Personal Notification Filters").classes(
+        "text-base font-semibold text-slate-100 mt-2"
+    )
+    enabled_sw = ui.switch("Enable personal alerts", value=bool(prefs.enabled))
+    targets_in = ui.input(
+        "Personal Apprise URLs (comma-separated)",
+        value=", ".join(prefs.targets),
+    ).classes("w-full")
+    with ui.row().classes("w-full gap-2"):
+        run_trig_in = ui.input(
+            "Run Triggers (e.g. TERMINAL, ERRORS, NONE)",
+            value=str(prefs.run_triggers.name or prefs.run_triggers.value),
+        ).classes("flex-1")
+        job_trig_in = ui.input(
+            "Job Triggers (e.g. FAILED,PREEMPTED, NONE)",
+            value=str(prefs.job_triggers.name or prefs.job_triggers.value),
+        ).classes("flex-1")
+    scope_options = [
+        NotificationOwnershipScope.MINE.value,
+        NotificationOwnershipScope.PROJECT.value,
+    ]
+    if can_scope_all:
+        scope_options.append(NotificationOwnershipScope.ALL.value)
+    with ui.row().classes("w-full gap-2"):
+        scope_sel = ui.select(
+            scope_options,
+            value=prefs.ownership_scope.value
+            if prefs.ownership_scope.value in scope_options
+            else NotificationOwnershipScope.MINE.value,
+            label="Ownership Scope",
+        ).classes("flex-1")
+        owners_in = ui.input(
+            "Follow Owner IDs (comma-separated)",
+            value=", ".join(prefs.owner_ids),
+        ).classes("flex-1")
+    projects_in = ui.input(
+        "Project IDs (for 'project' scope, comma-separated)",
+        value=", ".join(prefs.project_ids),
+    ).classes("w-full")
+
+    async def _save_prefs() -> None:
+        await dispatch_command(
+            pipeline,
+            UpdateUserNotificationPreferencesCommand(
+                user_id=identity.user_id,
+                elevate=can_scope_all,
+                enabled=bool(enabled_sw.value),
+                targets=_split_csv_urls(str(targets_in.value or "")),
+                run_triggers=NotificationTrigger.parse(
+                    str(run_trig_in.value or "TERMINAL")
+                ),
+                job_triggers=NotificationTrigger.parse(
+                    str(job_trig_in.value or "NONE")
+                ),
+                ownership_scope=NotificationOwnershipScope(str(scope_sel.value)),
+                project_ids=_split_csv_urls(str(projects_in.value or "")),
+                owner_ids=_split_csv_urls(str(owners_in.value or "")),
+            ),
+        )
+        ui.notify("Personal notification preferences saved", type="positive")
+        dialog.close()
+
+    with ui.row().classes("w-full justify-end gap-2 mt-2"):
+        ui.button("Save Preferences", icon="tune", on_click=_save_prefs).props(
+            'dense size="sm" color="primary" aria-label="Save personal notification preferences"'
+        )
+
+
 def _render_notifications_button(
     pipeline: ExecutionPipeline | None,
     identity: Identity | None,
 ) -> None:
-    """Render RBAC-gated Notifications settings drawer trigger (read vs write)."""
+    """Render RBAC-gated Notifications settings drawer trigger (cluster + personal)."""
     if pipeline is None or identity is None:
         return
-    can_read = any(r in identity.roles for r in ("admin", "operator", "auditor"))
-    if not can_read:
-        return
-    can_write = "admin" in identity.roles
+    can_read_cluster = any(
+        r in identity.roles for r in ("admin", "operator", "auditor")
+    )
+    can_write_cluster = "admin" in identity.roles
+    can_scope_all = any(r in identity.roles for r in ("admin", "operator"))
 
     async def _open_notifications_dialog() -> None:
-        current = await dispatch_query(
+        current = (
+            await dispatch_query(
+                pipeline,
+                GetNotificationSettingsQuery(user_id=identity.user_id, elevate=True),
+            )
+            if can_read_cluster
+            else None
+        )
+        prefs = await dispatch_query(
             pipeline,
-            GetNotificationSettingsQuery(user_id=identity.user_id, elevate=True),
+            GetUserNotificationPreferencesQuery(
+                user_id=identity.user_id, elevate=can_scope_all
+            ),
         )
         with (
             ui.dialog() as dialog,
             ui.card().classes(
-                "w-[520px] max-w-full p-5 bg-slate-900 border border-slate-700"
+                "w-[560px] max-w-full p-5 bg-slate-900 border border-slate-700"
             ),
         ):
-            ui.label("Cluster Notification Settings (Apprise)").classes(
-                "text-base font-semibold text-slate-100"
+            if current is not None:
+                _render_cluster_routing_section(
+                    pipeline, identity, current, can_write_cluster, dialog
+                )
+                ui.separator().classes("my-3 bg-slate-700")
+            _render_personal_prefs_section(
+                pipeline, identity, prefs, can_scope_all, dialog
             )
-            ro_props = "readonly" if not can_write else ""
-            ops_crit_in = (
-                ui.input(
-                    "ops_critical URLs (comma-separated)",
-                    value=", ".join(current.ops_critical),
-                )
-                .classes("w-full")
-                .props(ro_props)
-            )
-            ops_info_in = (
-                ui.input(
-                    "ops_info URLs (comma-separated)",
-                    value=", ".join(current.ops_info),
-                )
-                .classes("w-full")
-                .props(ro_props)
-            )
-            budget_in = (
-                ui.input(
-                    "budget URLs (comma-separated)",
-                    value=", ".join(current.budget),
-                )
-                .classes("w-full")
-                .props(ro_props)
-            )
-            runs_in = (
-                ui.input(
-                    "runs_default URLs (comma-separated)",
-                    value=", ".join(current.runs_default),
-                )
-                .classes("w-full")
-                .props(ro_props)
-            )
-            cooldown_in = (
-                ui.number(
-                    "Alert Cooldown (seconds)",
-                    value=current.cooldown_seconds,
-                    min=0.0,
-                )
-                .classes("w-full")
-                .props(ro_props)
-            )
-
-            async def _save() -> None:
-                await dispatch_command(
-                    pipeline,
-                    UpdateNotificationSettingsCommand(
-                        user_id=identity.user_id,
-                        elevate=True,
-                        ops_critical=_split_csv_urls(str(ops_crit_in.value or "")),
-                        ops_info=_split_csv_urls(str(ops_info_in.value or "")),
-                        budget=_split_csv_urls(str(budget_in.value or "")),
-                        runs_default=_split_csv_urls(str(runs_in.value or "")),
-                        cooldown_seconds=float(cooldown_in.value or 0.0),
-                    ),
-                )
-                ui.notify("Notification settings updated", type="positive")
-                dialog.close()
-
-            async def _test_alert() -> None:
-                res = await dispatch_command(
-                    pipeline,
-                    SendTestNotificationCommand(
-                        user_id=identity.user_id,
-                        elevate=True,
-                        category=NotificationAlertCategory.OPS_CRITICAL,
-                    ),
-                )
-                ok = bool(isinstance(res, dict) and res.get("delivered"))
-                ui.notify(
-                    "Test alert delivered"
-                    if ok
-                    else "No targets configured or delivery failed",
-                    type="positive" if ok else "warning",
-                )
-
-            with ui.row().classes("w-full justify-end gap-2 mt-3"):
-                if can_write:
-                    ui.button(
-                        "Send Test Alert",
-                        icon="notifications_active",
-                        on_click=_test_alert,
-                    ).props(
-                        'dense outline size="sm" color="secondary" aria-label="Send test notification"'
-                    )
-                    ui.button("Save", icon="save", on_click=_save).props(
-                        'dense size="sm" color="primary" aria-label="Save notification settings"'
-                    )
+            with ui.row().classes("w-full justify-end mt-2"):
                 ui.button("Close", on_click=dialog.close).props('dense flat size="sm"')
         dialog.open()
 

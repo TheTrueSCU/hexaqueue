@@ -481,6 +481,43 @@ def test_cluster_notification_settings_endpoints_and_test_ping(
         assert len(fake_port.notifications) == 1
         assert fake_port.notifications[0].targets == ["ntfy://secret_tok@ntfy.sh/ops"]
 
+        # Per-user preferences API (non-elevated user allowed for mine/project, denied for all)
+        denied_all = client.put(
+            "/v1/cluster/notifications/preferences",
+            json={
+                "enabled": True,
+                "targets": ["ntfy://tok@ntfy.sh/alice"],
+                "ownership_scope": "all",
+            },
+            headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Elevate": "false"},
+        )
+        denied_code = denied_all.status_code
+        assert denied_code == 403
+
+        saved_prefs = client.put(
+            "/v1/cluster/notifications/preferences",
+            json={
+                "enabled": True,
+                "targets": ["ntfy://alice_tok@ntfy.sh/alice"],
+                "run_triggers": "TERMINAL",
+                "job_triggers": "FAILED,PREEMPTED",
+                "ownership_scope": "mine",
+                "owner_ids": ["github-actions"],
+            },
+            headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Elevate": "false"},
+        )
+        saved_code = saved_prefs.status_code
+        assert saved_code == 200
+        assert "alice_tok" not in saved_prefs.json()["targets"][0]
+
+        got_prefs = client.get(
+            "/v1/cluster/notifications/preferences",
+            headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Elevate": "false"},
+        )
+        got_code = got_prefs.status_code
+        assert got_code == 200
+        assert got_prefs.json()["owner_ids"] == ["github-actions"]
+
 
 @pytest.mark.asyncio
 async def test_stage_collateral_concurrent_same_sha_deduplicates(
