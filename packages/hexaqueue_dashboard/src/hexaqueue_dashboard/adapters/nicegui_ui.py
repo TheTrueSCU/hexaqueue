@@ -957,8 +957,19 @@ def mount_dashboard_ui(
         if timeline_js_path is not None and timeline_js_path.is_file()
         else None
     )
+    favicon_candidate = static_dir / "hexaqueue_dark.png" if static_dir else None
+    favicon_url = (
+        nicegui_app.add_static_file(local_file=favicon_candidate)
+        if favicon_candidate is not None and favicon_candidate.is_file()
+        else None
+    )
 
-    @ui_page(mount_path, title="Hexaqueue Operator Console", dark=True)
+    @ui_page(
+        mount_path,
+        title="Hexaqueue Operator Console",
+        dark=True,
+        favicon=favicon_url,
+    )
     async def _dashboard_page() -> None:
         ui.colors(primary="#1d4ed8", negative="#b91c1c")
         if timeline_js_url:
@@ -976,7 +987,12 @@ def mount_dashboard_ui(
 
     logs_mount_path = f"{mount_path.rstrip('/')}/logs/{{job_id}}"
 
-    @ui_page(logs_mount_path, title="Hexaqueue Live Logs", dark=True)
+    @ui_page(
+        logs_mount_path,
+        title="Hexaqueue Live Logs",
+        dark=True,
+        favicon=favicon_url,
+    )
     async def _job_logs_page(job_id: str) -> None:
         ui.colors(primary="#1d4ed8", negative="#b91c1c")
         identity = resolve_session_identity(manager)
