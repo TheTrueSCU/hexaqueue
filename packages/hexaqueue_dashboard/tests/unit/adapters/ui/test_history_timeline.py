@@ -381,3 +381,30 @@ def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
     load_more[0]()
     assert hist_state.timeline_run_limit == 20
     assert refreshed == [True]
+
+    # RenderItem JS must not reference global `echarts` (ESM-only in NiceGUI 4)
+    assert "echarts." not in tl_mod._RENDER_GANTT_ITEM_JS
+
+    # Single RUNNING lifecycle event still prepends pending segment from created_at
+    single_ev_job = JobSpec(
+        id="job-single-ev",
+        run_id="run-01",
+        name="single-ev",
+        command="echo ok",
+        created_at=base,
+        running_at=base + timedelta(seconds=20),
+        completed_at=base + timedelta(seconds=50),
+        updated_at=base + timedelta(seconds=50),
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+        lifecycle_events=[
+            JobLifecycleEvent(
+                state=JobState.RUNNING,
+                timestamp=base + timedelta(seconds=20),
+                worker_id="w-1",
+            )
+        ],
+    )
+    seg_res = tl_mod.build_job_timeline_segments(single_ev_job)
+    assert [s["kind"] for s in seg_res["segments"]] == ["pending", "running"]
+    assert seg_res["stats"]["pending_s"] == 20.0
+    assert seg_res["stats"]["run_s"] == 30.0

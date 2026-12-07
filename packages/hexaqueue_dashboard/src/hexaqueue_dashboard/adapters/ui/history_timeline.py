@@ -57,11 +57,13 @@ function(params, api) {
     var width = Math.max(4, end[0] - start[0]);
     var colors = ['#38bdf8', '#10b981', '#f59e0b'];
     var fill = colors[kind] || '#94a3b8';
-    var rectShape = echarts.graphic.clipRectByRect(
-        {x: start[0], y: start[1] - height / 2, width: width, height: height},
-        {x: params.coordSys.x, y: params.coordSys.y, width: params.coordSys.width, height: params.coordSys.height}
-    );
-    if (!rectShape) { return null; }
+    var cs = params.coordSys;
+    var x1 = Math.max(start[0], cs.x);
+    var x2 = Math.min(start[0] + width, cs.x + cs.width);
+    var y1 = Math.max(start[1] - height / 2, cs.y);
+    var y2 = Math.min(start[1] + height / 2, cs.y + cs.height);
+    if (x2 <= x1 || y2 <= y1) { return null; }
+    var rectShape = {x: x1, y: y1, width: x2 - x1, height: y2 - y1};
     var style = api.style({
         fill: fill,
         opacity: kind === 2 ? 0.85 : 0.92,
@@ -147,6 +149,21 @@ def _segments_from_events(
     segments: list[dict[str, Any]] = []
     preemptions: list[dict[str, Any]] = []
     workers: list[str] = []
+
+    if events:
+        first_kind = _classify_event_kind(events[0])
+        created_ms = _to_ms(job.created_at)
+        first_ms = _to_ms(events[0].timestamp)
+        if first_kind != "pending" and first_ms > created_ms:
+            segments.append(
+                {
+                    "kind": "pending",
+                    "start_ms": created_ms,
+                    "end_ms": first_ms,
+                    "worker_id": None,
+                    "reason": None,
+                }
+            )
 
     for idx, ev in enumerate(events):
         if ev.worker_id and ev.worker_id not in workers:
