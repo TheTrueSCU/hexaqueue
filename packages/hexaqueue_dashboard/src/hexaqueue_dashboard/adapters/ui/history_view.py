@@ -17,6 +17,10 @@ from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from nicegui import ui
 
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_dashboard.adapters.ui.history_timeline import (
+    render_history_timeline_tab,
+    timeline_default_date_window,
+)
 from hexaqueue_dashboard.adapters.ui.inspection_drawer import (
     open_job_inspection_drawer,
     open_run_inspection_drawer,
@@ -515,6 +519,11 @@ def _render_history_controls(
             on_click=lambda: on_scope_change("runs"),
             color="primary" if history_state.kind == "runs" else "grey-8",
         ).props('size="sm" aria-label="Explore runs history"')
+        ui.button(
+            "Timeline",
+            on_click=lambda: on_scope_change("timeline"),
+            color="primary" if history_state.kind == "timeline" else "grey-8",
+        ).props('size="sm" aria-label="Explore activity timeline Gantt"')
 
         ui.input(
             label="History Search",
@@ -585,7 +594,22 @@ def render_history_section(
     def _set_scope(kind: str) -> None:
         history_state.kind = kind
         history_state.page = 1
+        if (
+            kind == "timeline"
+            and not history_state.date_from
+            and not history_state.date_to
+        ):
+            history_state.date_from, history_state.date_to = (
+                timeline_default_date_window()
+            )
         _trigger_refresh()
+
+    if (
+        history_state.kind == "timeline"
+        and not history_state.date_from
+        and not history_state.date_to
+    ):
+        history_state.date_from, history_state.date_to = timeline_default_date_window()
 
     _render_history_controls(history_state, _set_scope, lambda: _render_results())
     results_box = ui.column().classes("w-full")
@@ -593,6 +617,33 @@ def render_history_section(
     def _render_results() -> None:
         results_box.clear()
         with results_box:
+            if history_state.kind == "timeline":
+                filtered_jobs = sorted(
+                    [
+                        j
+                        for j in filter_jobs(jobs, search_text=history_state.search)
+                        if matches_status_filter(
+                            resolve_job_display_status(j), history_state.status
+                        )
+                        and _within_date_bounds(
+                            j.updated_at, history_state.date_from, history_state.date_to
+                        )
+                    ],
+                    key=lambda j: str(j.created_at or ""),
+                    reverse=True,
+                )
+                render_history_timeline_tab(
+                    pipeline,
+                    identity,
+                    filtered_jobs,
+                    jobs,
+                    runs,
+                    drawer_state,
+                    on_mutated=on_mutated,
+                    on_filter_run=on_filter_run,
+                )
+                return
+
             if history_state.kind == "runs":
                 total_count, total_pages, clamped_page = _render_history_runs_table(
                     pipeline,
