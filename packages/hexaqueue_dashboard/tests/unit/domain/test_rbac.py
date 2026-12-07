@@ -47,3 +47,25 @@ def test_rbac_admin_and_ci_ownership_evaluation() -> None:
         ci, "jobs:cancel", resource_owner="hexaqueue-ci"
     )
     assert ci_on_own is True
+
+    inactive = RbacPrincipal(
+        principal_id="old",
+        hashed_secret="h",
+        roles=frozenset({"admin"}),
+        is_active=False,
+    )
+    assert evaluate_rbac_permission(inactive, "jobs:cancel") is False
+
+    scoped_any = RbacPrincipal(
+        principal_id="op",
+        hashed_secret="h",
+        permissions=frozenset({"jobs:cancel:any"}),
+    )
+    assert evaluate_rbac_permission(scoped_any, "jobs:cancel") is True
+
+    direct = RbacPrincipal(
+        principal_id="u1",
+        hashed_secret="h",
+        permissions=frozenset({"runs:read"}),
+    )
+    assert evaluate_rbac_permission(direct, "runs:read") is True

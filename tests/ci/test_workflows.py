@@ -137,6 +137,11 @@ def simulate_ci_blast_radius(
         'if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]'
         in str(verify_step["run"])
     )
+    assert "commits/${HEAD_SHA}/status" in str(verify_step["run"])
+    assert (
+        'if [ "$current_ci_status" = "success" ] || [ "$current_ci_status" = "failure" ]'
+        in str(verify_step["run"])
+    )
 
     active: set[str] = {
         "changes",
