@@ -282,7 +282,9 @@ async def test_render_history_timeline_tab_and_click_handlers(
     assert state.date_to != ""
 
 
-def test_build_history_timeline_option_caps_runs_and_adds_y_zoom() -> None:
+def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verify default max_runs cap prevents 100-run squishing and >25 jobs adds Y dataZoom."""
     base = datetime(2026, 12, 6, 10, 0, 0, tzinfo=UTC)
     jobs: list[JobSpec] = []
@@ -325,3 +327,38 @@ def test_build_history_timeline_option_caps_runs_and_adds_y_zoom() -> None:
     assert len(opt["yAxis"]["data"]) == 30
     y_zooms = [z for z in opt["dataZoom"] if z.get("yAxisIndex") == 0]
     assert len(y_zooms) == 2
+
+    # Also verify render_history_timeline_tab renders truncation banner when >10 runs
+    labels: list[str] = []
+
+    class _FakeEl:
+        def classes(self, *_a: object, **_k: object) -> _FakeEl:
+            return self
+
+        def props(self, *_a: object, **_k: object) -> _FakeEl:
+            return self
+
+        def style(self, *_a: object, **_k: object) -> _FakeEl:
+            return self
+
+        def __enter__(self) -> _FakeEl:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    monkeypatch_ui = SimpleNamespace(
+        row=lambda *_a, **_k: _FakeEl(),
+        label=lambda text="", *_a, **_k: labels.append(str(text)) or _FakeEl(),
+        button=lambda *_a, **_k: _FakeEl(),
+        echart=lambda *_a, **_k: _FakeEl(),
+    )
+    monkeypatch.setattr(tl_mod, "ui", monkeypatch_ui)
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    pipeline = create_hexaqueue_execution_pipeline(controller=controller)
+    ident = Identity(user_id="alice", roles=frozenset({"admin"}))
+    tl_mod.render_history_timeline_tab(
+        pipeline, ident, jobs, jobs, runs, DrawerUIState()
+    )
+    assert any("Showing latest 10 of 15 runs" in lbl for lbl in labels)
