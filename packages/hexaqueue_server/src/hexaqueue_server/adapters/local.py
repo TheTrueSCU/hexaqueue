@@ -313,8 +313,11 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
 
     async def _persist_job(self, job: JobSpec) -> None:
         """Write-through a job record to durable storage when configured."""
+        enriched = job.with_recorded_lifecycle()
+        if enriched is not job and job.id in self._jobs:
+            self._jobs[job.id] = enriched
         if self._storage is not None:
-            await self._storage.record_job(job)
+            await self._storage.record_job(enriched)
 
     async def _persist_node(self, node: ComputeNodeProfile) -> None:
         """Write-through a compute node profile to durable storage when configured."""

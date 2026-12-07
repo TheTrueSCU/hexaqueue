@@ -19,6 +19,33 @@ from hexaqueue_core.domain.retry import JobRetryPolicy
 from hexaqueue_core.domain.vm import VmSpec
 
 
+class JobLifecycleEvent(BaseModel):
+    """Immutable timestamped lifecycle transition event for timeline rendering.
+
+    Args:
+        state: JobState entered at this transition.
+        timestamp: UTC timestamp when the transition occurred.
+        outcome: Optional TerminalOutcome when entering DONE.
+        reason: Optional human-readable transition reason (e.g. held, preempted).
+        worker_id: Optional worker node ID associated with this transition.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    outcome: TerminalOutcome | None = Field(
+        default=None, description="Optional terminal outcome"
+    )
+    reason: str | None = Field(default=None, description="Optional transition reason")
+    state: JobState = Field(description="Lifecycle state entered")
+    timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        description="Transition timestamp in UTC",
+    )
+    worker_id: str | None = Field(
+        default=None, description="Optional associated worker ID"
+    )
+
+
 class JobSpec(BaseModel):
     """Specification of a concrete leaf job to be dispatched and executed.
 
@@ -130,6 +157,10 @@ class JobSpec(BaseModel):
         description="Optional UTC timestamp when the job reached terminal DONE state",
     )
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    lifecycle_events: list[JobLifecycleEvent] = Field(
+        default_factory=list,
+        description="Ordered lifecycle state transition events for timeline rendering",
+    )
 
     @property
     def state(self) -> JobState:
@@ -173,3 +204,35 @@ class JobSpec(BaseModel):
     def has_timeout(self) -> bool:
         """Return True when an explicit execution timeout is configured."""
         return self.timeout_seconds is not None
+
+    def with_recorded_lifecycle(self) -> Self:
+        """Append the current ``(state, outcome, reason)`` if it differs from the last event.
+
+        Returns:
+            ``JobSpec`` with updated ``lifecycle_events`` (or ``self`` if unchanged).
+        """
+        last = self.lifecycle_events[-1] if self.lifecycle_events else None
+        if (
+            last is not None
+            and last.state == self.status.state
+            and last.outcome == self.status.outcome
+            and last.reason == self.status.reason
+            and last.worker_id == self.assigned_worker_id
+        ):
+            return self
+        event = JobLifecycleEvent(
+            state=self.status.state,
+            outcome=self.status.outcome,
+            reason=self.status.reason,
+            worker_id=self.assigned_worker_id,
+            timestamp=self.updated_at,
+        )
+        return self.model_copy(
+            update={"lifecycle_events": [*self.lifecycle_events, event]}
+        )
+
+
+__all__ = [
+    "JobLifecycleEvent",
+    "JobSpec",
+]
