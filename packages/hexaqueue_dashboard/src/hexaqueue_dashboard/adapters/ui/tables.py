@@ -14,7 +14,7 @@ from typing import Any
 from nicegui import ui
 
 _RESPONSIVE_GRID_PROP = ':grid="$q.screen.lt.sm"'
-_SECONDARY_CELL_CLASS = "hidden md:table-cell"
+_SECONDARY_CELL_CLASS = "max-md:hidden"
 
 
 def _merge_css_classes(existing: object, addition: str) -> str:
@@ -33,7 +33,7 @@ def mark_secondary_columns(
     columns: list[dict[str, object]],
     secondary_names: Collection[str],
 ) -> list[dict[str, object]]:
-    """Return column definitions with ``hidden md:table-cell`` on secondary columns.
+    """Return column definitions with ``max-md:hidden`` on secondary columns.
 
     Args:
         columns: Original NiceGUI/Quasar table column definitions.
@@ -43,9 +43,9 @@ def mark_secondary_columns(
         New list of column dictionaries with responsive classes applied.
 
     Notes/Architectural Intent:
-        Keeps primary identifiers, status badges, and actions visible in narrow
-        table mode while full details remain available in Quasar mobile grid
-        cards (``< 600px``) and slide-over inspection drawers.
+        Uses ``max-md:hidden`` rather than ``hidden md:table-cell`` because
+        Quasar's ``.hidden`` utility sets ``display: none !important`` and
+        would otherwise override ``md:table-cell`` on desktop/laptop screens.
     """
     secondary_set = set(secondary_names)
     result: list[dict[str, object]] = []

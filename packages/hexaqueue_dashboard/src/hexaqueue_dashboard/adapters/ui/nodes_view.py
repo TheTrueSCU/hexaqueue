@@ -877,8 +877,12 @@ async def open_node_inspection_drawer(
     )
     with (
         host_ctx,
-        ui.dialog().props("position=right full-height") as drawer,
-        ui.card().classes("w-[520px] max-w-full h-full overflow-y-auto p-6"),
+        ui.dialog().props(
+            'position=right full-height :maximized="$q.screen.lt.sm"'
+        ) as drawer,
+        ui.card().classes(
+            "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
+        ),
     ):
         with ui.row().classes("w-full items-center justify-between"):
             ui.label(f"Node: {pulse.worker_id}").classes("text-lg font-bold")
@@ -1359,7 +1363,7 @@ def _render_notifications_button(
         with (
             ui.dialog() as dialog,
             ui.card().classes(
-                "w-[560px] max-w-full p-5 bg-slate-900 border border-slate-700"
+                "w-full sm:w-[560px] max-w-[100vw] p-4 sm:p-5 bg-slate-900 border border-slate-700"
             ),
         ):
             if current is not None:

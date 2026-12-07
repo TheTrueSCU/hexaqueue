@@ -89,7 +89,10 @@ def open_change_password_dialog(
         to `hexaqueue_cli`, enforcing password confirmation and current
         credential verification.
     """
-    with ui.dialog() as dialog, ui.card().classes("w-96 max-w-full p-6 gap-3"):
+    with (
+        ui.dialog() as dialog,
+        ui.card().classes("w-full sm:w-96 max-w-[100vw] p-4 sm:p-6 gap-3"),
+    ):
         ui.label("Change Password").classes("text-lg font-bold")
         current_input = (
             ui.input(

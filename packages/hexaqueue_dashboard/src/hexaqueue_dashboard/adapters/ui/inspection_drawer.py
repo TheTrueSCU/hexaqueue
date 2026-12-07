@@ -160,7 +160,10 @@ def open_cancel_group_dialog(
         on_confirm: Async callback executed when operator confirms cancellation.
     """
     group_label = "/".join(group_path)
-    with ui.dialog() as dialog, ui.card().classes("p-6 min-w-80"):
+    with (
+        ui.dialog() as dialog,
+        ui.card().classes("p-4 sm:p-6 w-full sm:w-96 max-w-[100vw]"),
+    ):
         ui.label(f"Cancel Group {group_label}?").classes("text-lg font-bold")
         ui.label(
             f"{active_count} active/pending job(s) under '{group_label}' in run "
@@ -202,7 +205,10 @@ def open_cancel_job_dialog(
         only the target job.
     """
     cascade_state = {"value": True}
-    with ui.dialog() as dialog, ui.card().classes("p-6 min-w-80"):
+    with (
+        ui.dialog() as dialog,
+        ui.card().classes("p-4 sm:p-6 w-full sm:w-96 max-w-[100vw]"),
+    ):
         ui.label(f"Cancel Job {job_id}?").classes("text-lg font-bold")
         ui.label(
             f"{downstream_count} active downstream dependent job(s) depend on '{job_id}'."
@@ -291,7 +297,10 @@ def open_cancel_run_dialog(
         run_id: Target pipeline run identifier.
         on_confirm: Async callback executed when operator confirms cancellation.
     """
-    with ui.dialog() as dialog, ui.card().classes("p-6 min-w-80"):
+    with (
+        ui.dialog() as dialog,
+        ui.card().classes("p-4 sm:p-6 w-full sm:w-96 max-w-[100vw]"),
+    ):
         ui.label(f"Cancel Run {run_id}?").classes("text-lg font-bold")
         ui.label(
             "All pending and running jobs in this run will be terminated."
@@ -1180,8 +1189,12 @@ async def open_job_inspection_drawer(
 
     with (
         host_ctx,
-        ui.dialog().props("position=right full-height") as drawer,
-        ui.card().classes("w-[520px] max-w-full h-full overflow-y-auto p-6") as card,
+        ui.dialog().props(
+            'position=right full-height :maximized="$q.screen.lt.sm"'
+        ) as drawer,
+        ui.card().classes(
+            "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
+        ) as card,
     ):
         _render_job_drawer_contents(
             drawer,
@@ -1241,8 +1254,12 @@ async def open_run_inspection_drawer(
 
     with (
         host_ctx,
-        ui.dialog().props("position=right full-height") as drawer,
-        ui.card().classes("w-[520px] max-w-full h-full overflow-y-auto p-6") as card,
+        ui.dialog().props(
+            'position=right full-height :maximized="$q.screen.lt.sm"'
+        ) as drawer,
+        ui.card().classes(
+            "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
+        ) as card,
     ):
         _render_run_drawer_contents(
             drawer,
@@ -1456,8 +1473,12 @@ async def open_group_inspection_drawer(
 
     with (
         host_ctx,
-        ui.dialog().props("position=right full-height") as drawer,
-        ui.card().classes("w-[520px] max-w-full h-full overflow-y-auto p-6") as card,
+        ui.dialog().props(
+            'position=right full-height :maximized="$q.screen.lt.sm"'
+        ) as drawer,
+        ui.card().classes(
+            "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
+        ) as card,
     ):
         _render_group_drawer_contents(
             drawer,

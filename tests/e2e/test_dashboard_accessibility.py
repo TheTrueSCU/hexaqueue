@@ -259,8 +259,17 @@ async def test_dashboard_ui_mobile_responsive_and_wcag(
             await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
             await page.get_by_role("button", name="Inspect job a11y-job-1").click()
             await page.mouse.move(0, 0)
-            await page.wait_for_timeout(350)
+            await page.wait_for_timeout(550)
             await expect(page.get_by_text("Scheduler Explainability")).to_be_visible()
+            drawer_card = page.locator(".q-dialog .q-card").last
+            drawer_box = await drawer_card.bounding_box()
+            assert drawer_box is not None, "Expected visible drawer card bounding box"
+            assert drawer_box["width"] <= 391, (
+                f"Mobile slide-over drawer wider than 390px: {drawer_box}"
+            )
+            assert (
+                drawer_box["x"] >= -1 and drawer_box["x"] + drawer_box["width"] <= 391
+            ), f"Mobile slide-over drawer clipped horizontally: {drawer_box}"
             await _assert_wcag_and_no_overflow(
                 page, "mobile Job Inspection Drawer", check_overflow=True
             )
@@ -292,6 +301,8 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
     await expect(page.locator("#hq-live-badge")).to_be_visible()
     await expect(page.locator("#hq-live-text")).to_contain_text("Connected")
     await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Run ID")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Owner")).to_be_visible()
 
     console_violations = await run_axe_scan(page)
     critical_console = [
@@ -396,6 +407,8 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
 
     await page.get_by_role("button", name="Switch to Jobs view").click()
     await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Run ID")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Owner")).to_be_visible()
 
     # 3. Open the Job Inspection Drawer and audit under WCAG 2.1 AA
     await page.get_by_role("button", name="Inspect job a11y-job-1").click()

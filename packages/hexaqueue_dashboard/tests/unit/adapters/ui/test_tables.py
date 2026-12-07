@@ -24,12 +24,12 @@ def test_mark_secondary_columns_adds_responsive_classes_immutably() -> None:
 
     assert "classes" not in original[1] or original[1]["classes"] == "font-mono"
     assert "classes" not in updated[0]
-    assert updated[1]["classes"] == "font-mono hidden md:table-cell"
-    assert updated[1]["headerClasses"] == "text-left hidden md:table-cell"
+    assert updated[1]["classes"] == "font-mono max-md:hidden"
+    assert updated[1]["headerClasses"] == "text-left max-md:hidden"
 
     # Idempotent if called again
     updated_twice = tables_mod.mark_secondary_columns(updated, {"owner"})
-    assert updated_twice[1]["classes"] == "font-mono hidden md:table-cell"
+    assert updated_twice[1]["classes"] == "font-mono max-md:hidden"
 
 
 def test_build_mobile_card_slot_includes_selection_badges_actions_and_click() -> None:
@@ -104,6 +104,6 @@ def test_create_responsive_table_wraps_overflow_and_sets_grid_prop(
 
     assert "w-full overflow-x-auto" in col_classes
     assert ':grid="$q.screen.lt.sm" dense flat' in table_props
-    assert table.columns[1]["classes"] == "hidden md:table-cell"
+    assert table.columns[1]["classes"] == "max-md:hidden"
     assert "item" in table.slots
     assert created_tables[0] is table
