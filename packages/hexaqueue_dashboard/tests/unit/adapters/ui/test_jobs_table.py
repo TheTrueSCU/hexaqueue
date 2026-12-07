@@ -292,3 +292,60 @@ def test_format_job_timeout_and_sort_by_timeout() -> None:
     rows = jobs_mod.build_job_rows([j_none, j_long, j_imminent])
     sorted_rows = jobs_mod.sort_job_rows(rows, "timeout", descending=False)
     assert [r["job_id"] for r in sorted_rows] == ["j-imminent", "j-long", "j-none"]
+
+
+@pytest.mark.asyncio
+async def test_jobs_table_load_more_jobs_callback(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+    fake_table: Any,
+) -> None:
+    """Verify Load More Jobs button increments history_limit and invokes on_refresh."""
+    from types import SimpleNamespace
+
+    from hexastack_auth.domain.models import Identity
+
+    from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
+    from hexaqueue_dashboard.adapters.ui.state import JobsTableUIState
+    from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
+    from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
+
+    buttons: dict[str, Any] = {}
+
+    def _cap_button(label: str = "", *_a: object, **kwargs: Any) -> Any:
+        if "on_click" in kwargs:
+            buttons[label] = kwargs["on_click"]
+        return fake_el()
+
+    fake_ui = SimpleNamespace(
+        label=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        select=lambda *_a, **_k: fake_el(),
+        input=lambda *_a, **_k: fake_el(),
+        table=fake_table,
+        button=_cap_button,
+    )
+    monkeypatch.setattr(jobs_mod, "ui", fake_ui)
+
+    ctrl = LocalSchedulerControllerAdapter(queue=InMemoryJobQueueAdapter())
+    jobs = [
+        JobSpec(id=f"j-{i}", run_id="r-1", name=f"job-{i}", command="echo ok")
+        for i in range(3)
+    ]
+    pipeline = create_hexaqueue_execution_pipeline(controller=ctrl)
+    ident = Identity(user_id="alice", roles=frozenset({"admin"}))
+    state = JobsTableUIState(history_limit=1)
+    refreshed: list[bool] = []
+    await jobs_mod.render_jobs_section(
+        pipeline,
+        ident,
+        jobs=jobs,
+        runs=[],
+        table_state=state,
+        on_refresh=lambda: refreshed.append(True),
+    )
+    load_btn = [cb for lbl, cb in buttons.items() if "Load More Jobs" in lbl]
+    assert len(load_btn) == 1
+    load_btn[0]()
+    assert state.history_limit == 51
+    assert refreshed == [True]

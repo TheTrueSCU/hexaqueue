@@ -231,7 +231,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                 "completed_at": job.completed_at or now,
                 "updated_at": now,
             }
-        )
+        ).with_recorded_lifecycle()
         self._jobs[job.id] = cancelled_job
         for cid in job.collateral_ids:
             if self._collateral_service is not None:
@@ -544,16 +544,20 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                             state=JobState.BLOCKED,
                             reason=blocked_reasons[job.id],
                         ),
+                        "updated_at": datetime.now(UTC),
                     }
-                )
+                ).with_recorded_lifecycle()
                 continue
 
             self._jobs[job.id] = job
             is_ready = dag.is_job_ready(job.id, {})
             if is_ready:
                 pending_job = job.model_copy(
-                    update={"status": JobStatus(state=JobState.PENDING)}
-                )
+                    update={
+                        "status": JobStatus(state=JobState.PENDING),
+                        "updated_at": datetime.now(UTC),
+                    }
+                ).with_recorded_lifecycle()
                 self._jobs[job.id] = pending_job
                 await self._queue.enqueue(pending_job)
                 if self._lease_coordinator is not None:
@@ -687,7 +691,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                     "running_at": current_job.running_at or now,
                     "updated_at": now,
                 }
-            )
+            ).with_recorded_lifecycle()
             self._jobs[job_id] = running_job
             await self._persist_job(running_job)
             await self._persist_run_unlocked(running_job.run_id)
@@ -704,13 +708,14 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
             current_job = self._jobs.get(job_id)
             if current_job is None or current_job.state == JobState.DONE:
                 return
+            now = datetime.now(UTC)
             pending_job = current_job.model_copy(
                 update={
                     "assigned_worker_id": None,
                     "status": JobStatus(state=JobState.PENDING, reason=reason),
-                    "updated_at": datetime.now(UTC),
+                    "updated_at": now,
                 }
-            )
+            ).with_recorded_lifecycle()
             self._jobs[job_id] = pending_job
             await self._queue.enqueue(pending_job)
             await self._persist_job(pending_job)
@@ -746,7 +751,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                     "completed_at": current_job.completed_at or now,
                     "updated_at": now,
                 }
-            )
+            ).with_recorded_lifecycle()
             self._jobs[job_id] = terminal_job
 
             # Unpin collateral bundles upon job completion
@@ -807,8 +812,11 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
 
                 if dag.is_job_ready(j_id, outcomes):
                     ready_job = stored.model_copy(
-                        update={"status": JobStatus(state=JobState.PENDING)}
-                    )
+                        update={
+                            "status": JobStatus(state=JobState.PENDING),
+                            "updated_at": datetime.now(UTC),
+                        }
+                    ).with_recorded_lifecycle()
                     self._jobs[j_id] = ready_job
                     await self._queue.enqueue(ready_job)
                     if self._lease_coordinator is not None:
@@ -820,8 +828,9 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                                 state=JobState.BLOCKED,
                                 reason="Upstream prerequisite task failed",
                             ),
+                            "updated_at": datetime.now(UTC),
                         }
-                    )
+                    ).with_recorded_lifecycle()
                     self._jobs[j_id] = blocked_job
                     outcomes[j_id] = TerminalOutcome.FAILED
                     changed = True
@@ -879,7 +888,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                 "completed_at": current.completed_at or now,
                 "updated_at": now,
             }
-        )
+        ).with_recorded_lifecycle()
         self._jobs[job_id] = cancelled_job
         if self._collateral_service and current.collateral_ids:
             for cid in current.collateral_ids:
@@ -1077,9 +1086,10 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                         "status": JobStatus(
                             state=JobState.BLOCKED,
                             reason="Administratively held",
-                        )
+                        ),
+                        "updated_at": datetime.now(UTC),
                     }
-                )
+                ).with_recorded_lifecycle()
                 self._jobs[job_id] = held_job
                 await self._persist_job(held_job)
                 await self._persist_run_unlocked(held_job.run_id)
@@ -1115,9 +1125,10 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                         "status": JobStatus(
                             state=JobState.PENDING,
                             reason=None,
-                        )
+                        ),
+                        "updated_at": datetime.now(UTC),
                     }
-                )
+                ).with_recorded_lifecycle()
                 self._jobs[job_id] = released_job
                 await self._queue.enqueue(released_job)
                 await self._persist_job(released_job)
@@ -1264,19 +1275,21 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
         for job in in_flight:
             if job.retry_count < job.retry_policy.max_retries:
                 new_retry = job.retry_count + 1
+                requeue_reason = (
+                    f"RETRY_AUTO: Worker {node_id} died, attempt "
+                    f"{new_retry}/{job.retry_policy.max_retries}"
+                )
                 requeued_job = job.model_copy(
                     update={
                         "assigned_worker_id": None,
                         "retry_count": new_retry,
                         "status": JobStatus(
-                            reason=(
-                                f"RETRY_AUTO: Worker {node_id} died, attempt "
-                                f"{new_retry}/{job.retry_policy.max_retries}"
-                            ),
+                            reason=requeue_reason,
                             state=JobState.PENDING,
                         ),
+                        "updated_at": datetime.now(UTC),
                     }
-                )
+                ).with_recorded_lifecycle()
                 self._jobs[job.id] = requeued_job
                 await self._queue.enqueue(requeued_job)
             else:
@@ -1308,7 +1321,7 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                         "completed_at": job.completed_at or now,
                         "updated_at": now,
                     }
-                )
+                ).with_recorded_lifecycle()
                 self._jobs[job.id] = failed_job
                 if self._collateral_service and job.collateral_ids:
                     for cid in job.collateral_ids:
@@ -1362,9 +1375,10 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
                     "status": JobStatus(
                         state=JobState.BLOCKED,
                         reason="BUDGET_EXHAUSTED",
-                    )
+                    ),
+                    "updated_at": datetime.now(UTC),
                 }
-            )
+            ).with_recorded_lifecycle()
             self._jobs[job.id] = blocked_job
             return PlacementDecision(
                 reason="BUDGET_EXHAUSTED",
@@ -1399,8 +1413,9 @@ class LocalSchedulerControllerAdapter(SchedulerControllerPort):
             update={
                 "assigned_worker_id": assigned_node_id,
                 "status": JobStatus(state=JobState.PROVISIONING),
+                "updated_at": datetime.now(UTC),
             }
-        )
+        ).with_recorded_lifecycle()
         self._jobs[job.id] = updated_job
 
         if self._collateral_service and job.collateral_ids:
