@@ -1136,7 +1136,7 @@ async def render_collateral_section(
                         on_mutated=on_mutated,
                     ),
                 ).props(
-                    'dense outline size="sm" color="secondary" aria-label="Configure collateral GC settings"'
+                    'outline size="sm" color="secondary" aria-label="Configure collateral GC settings"'
                 )
             purge_selected_btn = ui.button(
                 "Purge Selected (0)",
