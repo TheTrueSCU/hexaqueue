@@ -271,7 +271,7 @@ def build_collateral_rows(
     """
     rows: list[dict[str, Any]] = []
     for bundle in bundles:
-        active_job_ids = _active_jobs_for_bundle(bundle.id, jobs)
+        active_job_ids = sorted(_active_jobs_for_bundle(bundle.id, jobs))
         in_use = bundle.active_pin_count > 0 or len(active_job_ids) > 0
         cached_nodes = (
             find_worker_cache_nodes(bundle.sha256_checksum, nodes) if is_admin else []
@@ -282,7 +282,7 @@ def build_collateral_rows(
             else bundle.state.value
         )
         usage_display = (
-            ", ".join(active_job_ids)
+            "\n".join(active_job_ids)
             if active_job_ids
             else f"{bundle.active_pin_count} pin(s)"
         )
@@ -656,12 +656,36 @@ def _attach_collateral_slots(table: Any) -> None:
         """,
     )
     table.add_slot(
+        "body-cell-usage_display",
+        """
+        <q-td :props="props">
+            <div class="whitespace-pre-line font-mono text-xs">
+                {{ props.value }}
+            </div>
+        </q-td>
+        """,
+    )
+    table.add_slot(
         "body-cell-worker_caches",
         """
         <q-td :props="props">
             <div class="whitespace-pre-line font-mono text-xs">
                 {{ props.row.worker_caches_multiline }}
             </div>
+        </q-td>
+        """,
+    )
+    table.add_slot(
+        "body-selection",
+        """
+        <q-td auto-width>
+            <q-checkbox
+                dense
+                :model-value="props.selected"
+                :disable="!props.row.can_delete || props.row.in_use"
+                :aria-label="'Select collateral ' + props.row.filename"
+                @update:model-value="props.selected = $event"
+            />
         </q-td>
         """,
     )
@@ -700,6 +724,89 @@ def _attach_collateral_slots(table: Any) -> None:
         </q-td>
         """,
     )
+
+
+def filter_purgeable_selected_rows(
+    selected_rows: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Filter selected table rows to bundles eligible for deletion."""
+    return [
+        dict(r)
+        for r in selected_rows
+        if bool(r.get("can_delete")) and not bool(r.get("in_use"))
+    ]
+
+
+def _open_purge_selected_dialog(
+    pipeline: ExecutionPipeline,
+    identity: Identity,
+    selected_rows: list[dict[str, Any]],
+    *,
+    is_admin: bool,
+    on_mutated: Any,
+    on_cleared: Any = None,
+) -> None:
+    """Open a confirmation dialog before deleting selected eligible collateral."""
+    eligible = filter_purgeable_selected_rows(selected_rows)
+    if not eligible:
+        return
+    total_bytes = sum(int(r.get("size_bytes", 0)) for r in eligible)
+    size_label = _format_bytes_human(total_bytes)
+    preview_names = [str(r.get("filename", r.get("id", ""))) for r in eligible[:10]]
+    remaining = len(eligible) - len(preview_names)
+    dialog = ui.dialog()
+    with dialog, ui.card().classes("bg-slate-900 border border-slate-700 p-4 w-96"):
+        ui.label("Confirm Purge Selected Collateral").classes("text-base font-semibold")
+        ui.label(
+            f"Delete {len(eligible)} selected bundle(s) ({size_label})? This cannot be undone."
+        ).classes("text-sm text-slate-300 mt-1")
+        with ui.column().classes("w-full gap-0.5 mt-2 max-h-40 overflow-y-auto"):
+            for name in preview_names:
+                ui.label(f"• {name}").classes("text-xs font-mono text-slate-200")
+            if remaining > 0:
+                ui.label(f"… and {remaining} more").classes("text-xs text-slate-400")
+        with ui.row().classes("w-full justify-end gap-2 mt-4"):
+            ui.button("Cancel", on_click=dialog.close).props(
+                'flat color="grey-3" aria-label="Cancel purge selected collateral"'
+            )
+
+            async def _confirm_purge_selected() -> None:
+                dialog.close()
+                deleted = 0
+                reclaimed = 0
+                errors: list[str] = []
+                for row in eligible:
+                    try:
+                        await dispatch_command(
+                            pipeline,
+                            DeleteCollateralCommand(
+                                collateral_id=str(row["id"]),
+                                user_id=identity.user_id,
+                                elevate=is_admin,
+                            ),
+                        )
+                        deleted += 1
+                        reclaimed += int(row.get("size_bytes", 0))
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(f"{row.get('filename', row['id'])}: {exc}")
+                if callable(on_cleared):
+                    on_cleared()
+                if deleted > 0:
+                    ui.notify(
+                        f"Deleted {deleted} selected bundle(s) ({_format_bytes_human(reclaimed)} reclaimed)",
+                        type="positive" if not errors else "warning",
+                    )
+                if errors:
+                    ui.notify(
+                        f"Failed to delete {len(errors)} bundle(s): {errors[0]}",
+                        type="negative",
+                    )
+                await on_mutated()
+
+            ui.button(
+                "Purge Selected", color="negative", on_click=_confirm_purge_selected
+            ).props('aria-label="Confirm purge selected collateral"')
+    dialog.open()
 
 
 def _open_purge_unused_dialog(
@@ -957,6 +1064,13 @@ async def render_collateral_section(
                 ).props(
                     'dense outline size="sm" color="secondary" aria-label="Configure collateral GC settings"'
                 )
+            purge_selected_btn = ui.button(
+                "Purge Selected (0)",
+                icon="delete_sweep",
+                color="negative",
+            ).props(
+                'dense disable text-color="white" aria-label="Purge selected collateral"'
+            )
             purge_props = (
                 'dense text-color="white" aria-label="Purge unused temporary collateral"'
                 if eligible_count > 0
@@ -995,8 +1109,40 @@ async def render_collateral_section(
         columns=columns,
         rows=rows,
         row_key="id",
+        selection="multiple",
         pagination={"rowsPerPage": 15, "sortBy": "filename", "descending": False},
     ).classes("w-full mt-2")
+
+    def _sync_purge_selected_button(*_args: object) -> None:
+        eligible_sel = filter_purgeable_selected_rows(
+            getattr(table, "selected", []) or []
+        )
+        cnt = len(eligible_sel)
+        if cnt > 0:
+            sel_bytes = sum(int(r.get("size_bytes", 0)) for r in eligible_sel)
+            purge_selected_btn.set_text(
+                f"Purge Selected ({cnt}, {_format_bytes_human(sel_bytes)})"
+            )
+            purge_selected_btn.enable()
+        else:
+            purge_selected_btn.set_text("Purge Selected (0)")
+            purge_selected_btn.disable()
+
+    def _clear_selection() -> None:
+        table.selected.clear()
+        _sync_purge_selected_button()
+
+    purge_selected_btn.on_click(
+        lambda: _open_purge_selected_dialog(
+            pipeline,
+            identity,
+            list(getattr(table, "selected", []) or []),
+            is_admin=is_admin,
+            on_mutated=on_mutated,
+            on_cleared=_clear_selection,
+        )
+    )
+    table.on("selection", _sync_purge_selected_button)
 
     _attach_collateral_slots(table)
     rows_by_id = {row["id"]: row for row in rows}
@@ -1016,6 +1162,7 @@ __all__ = [
     "COLLATERAL_TABLE_COLUMNS",
     "compute_auto_removal_display",
     "compute_remaining_ttl_display",
+    "filter_purgeable_selected_rows",
     "find_worker_cache_nodes",
     "open_collateral_inspection_drawer",
     "render_collateral_section",
