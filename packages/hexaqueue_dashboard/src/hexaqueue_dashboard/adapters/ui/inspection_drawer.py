@@ -35,6 +35,7 @@ from hexaqueue_core.domain.explainability import SchedulingDecisionReport
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.ports.logging import LogChunk
+from hexaqueue_dashboard.adapters.ui.components import render_kv_strip
 from hexaqueue_dashboard.adapters.ui.logs_view import render_live_log_viewer
 from hexaqueue_dashboard.adapters.ui.state import ActiveDrawerState, DrawerUIState
 from hexaqueue_dashboard.adapters.ui.status import (
@@ -536,11 +537,23 @@ def render_drawer_explain_and_logs(
         ui.label("Scheduler Explainability").classes("text-sm font-semibold mt-4")
         if explain_report is not None:
             ui.label(explain_report.summary).classes("text-sm text-slate-100 mt-1")
-            ui.label(
-                f"Queue Position: {explain_report.queue_position}/{explain_report.queue_total} | "
-                f"Slots: {explain_report.available_slots}/{explain_report.total_slots} "
-                f"(Required: {explain_report.required_slots})"
-            ).classes("text-xs font-mono text-slate-300 mt-1")
+            render_kv_strip(
+                [
+                    (
+                        "Queue Position",
+                        f"{explain_report.queue_position}/{explain_report.queue_total}",
+                    ),
+                    (
+                        "Slots",
+                        f"{explain_report.available_slots}/{explain_report.total_slots}",
+                    ),
+                    ("Required", explain_report.required_slots),
+                ],
+                extra_classes="mt-1",
+                label_classes="text-slate-400",
+                value_classes="text-slate-200 font-semibold",
+                ui_mod=ui,
+            )
         else:
             ui.label(f"Explainability unavailable: {explain_error}").classes(
                 "text-xs text-slate-300 mt-1"
@@ -651,10 +664,20 @@ def _render_job_drawer_contents(
         f'color:#ffffff;">{display_status}</span>',
         sanitize=False,
     )
-    ui.label(f"Job ID: {job.id} | Run ID: {job.run_id} | Owner: {job.owner}").classes(
-        "font-mono text-xs text-slate-300 mt-2"
+    render_kv_strip(
+        [
+            ("Job ID", job.id),
+            ("Run ID", job.run_id),
+            ("Owner", job.owner),
+        ],
+        extra_classes="mt-2",
+        label_classes="text-slate-400",
+        value_classes="text-slate-200 font-semibold break-all",
+        ui_mod=ui,
     )
-    ui.label(f"Command: {job.command}").classes("font-mono text-xs text-slate-300")
+    ui.label(f"Command: {job.command}").classes(
+        "font-mono text-xs text-slate-300 break-all"
+    )
     timeout_display = (
         f"{job.timeout_seconds}s" if job.timeout_seconds is not None else "—"
     )
@@ -663,9 +686,16 @@ def _render_job_drawer_contents(
         if job.deadline_at is not None
         else "—"
     )
-    ui.label(
-        f"Configured Timeout: {timeout_display} | Deadline (UTC): {deadline_display}"
-    ).classes("font-mono text-xs text-slate-300")
+    render_kv_strip(
+        [
+            ("Configured Timeout", timeout_display),
+            ("Deadline (UTC)", deadline_display),
+        ],
+        extra_classes="mt-1",
+        label_classes="text-slate-400",
+        value_classes="text-slate-200",
+        ui_mod=ui,
+    )
 
     with ui.row().classes("w-full flex-wrap gap-2 mt-3"):
         if on_filter_run is not None:
@@ -1030,11 +1060,18 @@ def _render_run_drawer_contents(
         f'color:#ffffff;">{run_status}</span>',
         sanitize=False,
     )
-    ui.label(
-        f"Run ID: {run_report.run_id} | "
-        f"Completed: {run_report.completed_jobs}/{run_report.total_jobs} | "
-        f"Running: {run_report.running_jobs} | Failed: {run_report.failed_jobs}"
-    ).classes("font-mono text-xs text-slate-300 mt-2")
+    render_kv_strip(
+        [
+            ("Run ID", run_report.run_id),
+            ("Completed", f"{run_report.completed_jobs}/{run_report.total_jobs}"),
+            ("Running", run_report.running_jobs),
+            ("Failed", run_report.failed_jobs),
+        ],
+        extra_classes="mt-2",
+        label_classes="text-slate-400",
+        value_classes="text-slate-200 font-semibold break-all",
+        ui_mod=ui,
+    )
     _render_jobs_stats_card(stats)
 
     with ui.row().classes("w-full flex-wrap gap-2 mt-3"):
@@ -1273,12 +1310,20 @@ def _render_group_drawer_contents(
         f'color:#ffffff;">{group_status}</span>',
         sanitize=False,
     )
-    ui.label(
-        f"Run ID: {run_report.run_id} | Group: {group_label} | "
-        f"Completed: {metrics['completed']}/{metrics['total']} | "
-        f"Running: {metrics['running']} | Failed: {metrics['failed']} | "
-        f"Duration: {metrics['elapsed_seconds']:.1f}s"
-    ).classes("font-mono text-xs text-slate-300 mt-2")
+    render_kv_strip(
+        [
+            ("Run ID", run_report.run_id),
+            ("Group", group_label),
+            ("Completed", f"{metrics['completed']}/{metrics['total']}"),
+            ("Running", metrics["running"]),
+            ("Failed", metrics["failed"]),
+            ("Duration", f"{metrics['elapsed_seconds']:.1f}s"),
+        ],
+        extra_classes="mt-2",
+        label_classes="text-slate-400",
+        value_classes="text-slate-200 font-semibold break-all",
+        ui_mod=ui,
+    )
     _render_jobs_stats_card(metrics["stats"])
 
     with ui.row().classes("w-full flex-wrap gap-2 mt-3"):

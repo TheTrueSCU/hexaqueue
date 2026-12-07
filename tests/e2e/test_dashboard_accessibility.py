@@ -133,6 +133,31 @@ async def run_axe_scan(page: Page) -> list[dict[str, Any]]:
     return json.loads(results_json)
 
 
+async def _assert_no_horizontal_overflow(page: Page, view_name: str) -> None:
+    """Assert that the document does not overflow horizontally on the current viewport."""
+    metrics = await page.evaluate(
+        "() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })"
+    )
+    scroll_width = int(metrics["scrollWidth"])
+    inner_width = int(metrics["innerWidth"])
+    assert scroll_width <= inner_width, (
+        f"Horizontal page overflow on {view_name}: "
+        f"scrollWidth={scroll_width} > innerWidth={inner_width}"
+    )
+
+
+async def _assert_wcag_and_no_overflow(
+    page: Page, view_name: str, *, check_overflow: bool = False
+) -> None:
+    """Run axe-core WCAG 2.1 AA check and optional zero-overflow check."""
+    if check_overflow:
+        await _assert_no_horizontal_overflow(page, view_name)
+    violations = await run_axe_scan(page)
+    critical = [v for v in violations if v.get("impact") in ("critical", "serious")]
+    crit_count = len(critical)
+    assert crit_count == 0, f"Accessibility violations on {view_name}: {critical}"
+
+
 @pytest.mark.e2e
 @pytest.mark.asyncio
 async def test_dashboard_ui_wcag_accessibility(
@@ -148,6 +173,97 @@ async def test_dashboard_ui_wcag_accessibility(
         page = await browser.new_page()
         try:
             await _run_dashboard_wcag_checks(page, dashboard_server)
+        finally:
+            await browser.close()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_dashboard_ui_mobile_responsive_and_wcag(
+    dashboard_server: str,
+) -> None:
+    """Verify 390x844 mobile viewport has zero horizontal overflow and passes WCAG 2.1 AA.
+
+    Args:
+        dashboard_server: Base URL to the running `/dashboard/ui` endpoint.
+    """
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        page = await browser.new_page(viewport={"width": 390, "height": 844})
+        try:
+            await page.goto(dashboard_server)
+            await expect(page.get_by_text("Hexaqueue Operator Sign In")).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile login screen", check_overflow=True
+            )
+
+            await page.get_by_label("Username").fill("e2e-admin")
+            await page.get_by_label("Web Password / CI Token").fill("e2e-secret-pass")
+            await page.get_by_role(
+                "button", name="Sign in to Hexaqueue Dashboard"
+            ).click()
+
+            await expect(page.get_by_text("Hexaqueue Operator Console")).to_be_visible()
+            await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile Jobs view", check_overflow=True
+            )
+
+            await page.get_by_role("button", name="Switch to Runs and DAG view").click()
+            await expect(page.get_by_text("Runs & DAG Tree")).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile Runs & DAG view", check_overflow=True
+            )
+
+            await page.get_by_role(
+                "button", name="Switch to Active Nodes and Topology view"
+            ).click()
+            await expect(
+                page.get_by_text("Cluster Topology", exact=True)
+            ).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile Active Nodes & Topology view", check_overflow=True
+            )
+
+            await page.get_by_role(
+                "button", name="Switch to History Explorer view"
+            ).click()
+            await expect(
+                page.get_by_text("History Explorer", exact=True)
+            ).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile History Explorer view", check_overflow=True
+            )
+
+            await page.get_by_role(
+                "button", name="Switch to Fair-Share and Quotas view"
+            ).click()
+            await expect(
+                page.get_by_text("Fair-Share & OCI Pool Quotas")
+            ).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile Fair-Share view", check_overflow=True
+            )
+
+            await page.get_by_role(
+                "button", name="Switch to Collateral and Quarantine view"
+            ).click()
+            await expect(
+                page.get_by_text("Collateral & Quarantine", exact=True)
+            ).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile Collateral & Quarantine view", check_overflow=True
+            )
+
+            await page.get_by_role("button", name="Switch to Jobs view").click()
+            await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
+            await page.get_by_role("button", name="Inspect job a11y-job-1").click()
+            await page.mouse.move(0, 0)
+            await page.wait_for_timeout(350)
+            await expect(page.get_by_text("Scheduler Explainability")).to_be_visible()
+            await _assert_wcag_and_no_overflow(
+                page, "mobile Job Inspection Drawer", check_overflow=True
+            )
         finally:
             await browser.close()
 

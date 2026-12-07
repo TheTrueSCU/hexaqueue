@@ -18,6 +18,7 @@ from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import GetLogsQuery, ListJobsQuery
 from hexaqueue_core.ports.logging import LogChunk
+from hexaqueue_dashboard.adapters.ui.components import render_kv_strip
 from hexaqueue_dashboard.adapters.ui.status import (
     STATUS_BADGE_COLORS,
     TERMINAL_DISPLAY_STATES,
@@ -275,11 +276,19 @@ async def render_live_logs_page(
                 f'aria-label="Job status {initial_status}"'
             )
 
-    with ui.element("main").classes("w-full max-w-6xl mx-auto px-6 py-4"):
+    with ui.element("main").classes("w-full max-w-6xl mx-auto px-4 sm:px-6 py-4"):
         if job is not None:
-            ui.label(
-                f"Job: {job.name} | Run: {job.run_id} | Command: {job.command}"
-            ).classes("text-xs font-mono text-slate-300")
+            render_kv_strip(
+                [
+                    ("Job", job.name),
+                    ("Run", job.run_id),
+                    ("Command", job.command),
+                ],
+                extra_classes="mt-0",
+                label_classes="text-slate-400",
+                value_classes="text-slate-200 font-semibold break-all",
+                ui_mod=ui,
+            )
 
         async def _refresh_job_badge() -> None:
             latest = await _fetch_job()

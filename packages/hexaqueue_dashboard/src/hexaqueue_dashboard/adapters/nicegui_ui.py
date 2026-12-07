@@ -329,7 +329,7 @@ def _render_kpi_cards(
         Extracts KPI card rendering from `_render_console_panel` to avoid
         repetitive card markup and keep cognitive complexity low.
     """
-    with ui.row().classes("w-full gap-4 mt-4"):
+    with ui.row().classes("w-full flex-wrap gap-4 mt-4"):
         for label_text, aria_label, on_click in cards:
             with (
                 ui.card()
@@ -658,9 +658,11 @@ def _render_console_header(
     on_role_change: Any = None,
 ) -> None:
     """Render top navigation header with live badge, role switcher, refresh, password rotation, and sign-out."""
-    with ui.header().classes("items-center justify-between px-6"):
+    with ui.header().classes(
+        "items-center justify-between flex-wrap gap-2 px-4 sm:px-6"
+    ):
         ui.label("Hexaqueue Operator Console").classes("text-lg font-bold")
-        with ui.row().classes("items-center gap-3"):
+        with ui.row().classes("items-center flex-wrap gap-2"):
             render_live_status_widget(live_status_js_url)
             role_options = (
                 sorted(set(identity.roles) | {"user"})
@@ -710,7 +712,7 @@ def _render_filter_bar(
     on_clear_filters: Any,
 ) -> None:
     """Render persistent search, status filter, and clear-filters controls."""
-    filter_row = ui.row().classes("w-full items-center gap-3 mt-4")
+    filter_row = ui.row().classes("w-full items-center flex-wrap gap-3 mt-4")
     ui_state.filters.controls["filter_row"] = filter_row
     with filter_row:
 
@@ -733,7 +735,7 @@ def _render_filter_bar(
                 on_change=_on_search_change,
             )
             .props('clearable aria-label="Filter jobs by ID, run ID, name, or worker"')
-            .classes("w-80")
+            .classes("w-full sm:w-80")
         )
         ui_state.filters.controls["status_select"] = (
             ui.select(
@@ -743,7 +745,7 @@ def _render_filter_bar(
                 on_change=_on_status_change,
             )
             .props('aria-label="Filter jobs by status"')
-            .classes("w-48")
+            .classes("w-full sm:w-48")
         )
         ui.button(
             "Clear Filters",

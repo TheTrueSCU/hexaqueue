@@ -38,7 +38,16 @@ from hexaqueue_core.domain.cqrs import (
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
+from hexaqueue_dashboard.adapters.ui.components import (
+    action_group_row,
+    render_kv_strip,
+    toolbar_row,
+)
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
+from hexaqueue_dashboard.adapters.ui.tables import (
+    build_mobile_card_slot,
+    create_responsive_table,
+)
 
 _SCAN_BADGE_COLORS: dict[CollateralState, str] = {
     CollateralState.REGISTERED: "grey",
@@ -406,10 +415,20 @@ def _open_gc_config_dialog(
             "text-base font-semibold text-slate-100"
         )
         drift_note = " (Config Drift)" if base.config_drift else ""
-        ui.label(
-            f"Source: {base.source.value.upper()} | Precedence: {base.precedence.value} | "
-            f"Runner: {'Active' if base.runner_active else 'Stopped'}{drift_note}"
-        ).classes("font-mono text-xs text-slate-300 mt-1 mb-3")
+        render_kv_strip(
+            [
+                ("Source", base.source.value.upper()),
+                ("Precedence", base.precedence.value),
+                (
+                    "Runner",
+                    f"{'Active' if base.runner_active else 'Stopped'}{drift_note}",
+                ),
+            ],
+            extra_classes="mt-1 mb-3",
+            label_classes="text-slate-400",
+            value_classes="text-slate-200 font-semibold",
+            ui_mod=ui,
+        )
 
         enabled_switch = ui.switch(
             "Enable Background Collateral GC",
@@ -616,6 +635,66 @@ def _wire_collateral_table_events(
     table.on("delete_collateral", _on_delete)
 
 
+_COLLATERAL_SCAN_BADGE_HTML = """
+            <q-badge
+                :style="{ backgroundColor: props.row.badge_bg, color: '#ffffff', fontWeight: 700 }"
+                class="px-2 py-1 text-xs rounded"
+            >
+                {{ props.row.state }}
+                <q-tooltip v-if="props.row.has_verdict_detail">
+                    {{ props.row.verdict }}
+                </q-tooltip>
+            </q-badge>
+"""
+
+_COLLATERAL_ACTIONS_HTML = """
+                <q-btn
+                    dense flat round size="sm" icon="visibility" color="primary"
+                    :aria-label="'Inspect collateral ' + props.row.filename"
+                    @click.stop="$parent.$emit('inspect_collateral', props.row)"
+                >
+                    <q-tooltip>Inspect collateral metadata &amp; quarantine details</q-tooltip>
+                </q-btn>
+                <q-btn
+                    v-if="props.row.can_promote"
+                    dense flat round size="sm" icon="verified" color="blue-8"
+                    :aria-label="'Promote ' + props.row.filename + ' to Permanent'"
+                    @click.stop="$parent.$emit('promote_collateral', props.row)"
+                >
+                    <q-tooltip>Promote to Permanent</q-tooltip>
+                </q-btn>
+                <q-btn
+                    v-if="props.row.can_delete"
+                    :disable="props.row.in_use"
+                    dense flat round size="sm" icon="delete" color="red-8"
+                    :aria-label="'Delete collateral ' + props.row.filename"
+                    @click.stop="$parent.$emit('delete_collateral', props.row)"
+                >
+                    <q-tooltip>
+                        {{ props.row.in_use ? 'Cannot delete collateral referenced by active jobs or pinned' : 'Delete collateral' }}
+                    </q-tooltip>
+                </q-btn>
+"""
+
+_COLLATERAL_MOBILE_CARD_SLOT = build_mobile_card_slot(
+    title_expr="props.row.filename",
+    subtitle_expr="props.row.tier + ' · ' + props.row.kind",
+    badge_html=_COLLATERAL_SCAN_BADGE_HTML,
+    actions_html=_COLLATERAL_ACTIONS_HTML,
+    selectable=True,
+    select_disable_expr="!props.row.can_delete || props.row.in_use",
+    select_aria_expr="'Select collateral ' + props.row.filename",
+    exclude_fields=("filename", "kind_tier", "state", "actions"),
+)
+
+_COLLATERAL_SECONDARY_COLUMNS = (
+    "owner",
+    "ttl_remaining",
+    "auto_removal",
+    "worker_caches",
+)
+
+
 def _attach_collateral_slots(table: Any) -> None:
     """Register WCAG AA badge, multiline cache, and action slots on the table."""
     table.add_slot(
@@ -641,17 +720,9 @@ def _attach_collateral_slots(table: Any) -> None:
     )
     table.add_slot(
         "body-cell-state",
-        """
+        f"""
         <q-td :props="props">
-            <q-badge
-                :style="{ backgroundColor: props.row.badge_bg, color: '#ffffff', fontWeight: 700 }"
-                class="px-2 py-1 text-xs rounded"
-            >
-                {{ props.value }}
-                <q-tooltip v-if="props.row.has_verdict_detail">
-                    {{ props.row.verdict }}
-                </q-tooltip>
-            </q-badge>
+            {_COLLATERAL_SCAN_BADGE_HTML}
         </q-td>
         """,
     )
@@ -691,35 +762,10 @@ def _attach_collateral_slots(table: Any) -> None:
     )
     table.add_slot(
         "body-cell-actions",
-        """
+        f"""
         <q-td :props="props">
             <div class="row justify-end q-gutter-xs no-wrap">
-                <q-btn
-                    dense flat round size="sm" icon="visibility" color="primary"
-                    :aria-label="'Inspect collateral ' + props.row.filename"
-                    @click.stop="$parent.$emit('inspect_collateral', props.row)"
-                >
-                    <q-tooltip>Inspect collateral metadata &amp; quarantine details</q-tooltip>
-                </q-btn>
-                <q-btn
-                    v-if="props.row.can_promote"
-                    dense flat round size="sm" icon="verified" color="blue-8"
-                    :aria-label="'Promote ' + props.row.filename + ' to Permanent'"
-                    @click.stop="$parent.$emit('promote_collateral', props.row)"
-                >
-                    <q-tooltip>Promote to Permanent</q-tooltip>
-                </q-btn>
-                <q-btn
-                    v-if="props.row.can_delete"
-                    :disable="props.row.in_use"
-                    dense flat round size="sm" icon="delete" color="red-8"
-                    :aria-label="'Delete collateral ' + props.row.filename"
-                    @click.stop="$parent.$emit('delete_collateral', props.row)"
-                >
-                    <q-tooltip>
-                        {{ props.row.in_use ? 'Cannot delete collateral referenced by active jobs or pinned' : 'Delete collateral' }}
-                    </q-tooltip>
-                </q-btn>
+                {_COLLATERAL_ACTIONS_HTML}
             </div>
         </q-td>
         """,
@@ -894,10 +940,20 @@ def _open_gc_config_dialog(
             "text-base font-semibold text-slate-100"
         )
         drift_note = " (Config Drift)" if base.config_drift else ""
-        ui.label(
-            f"Source: {base.source.value.upper()} | Precedence: {base.precedence.value} | "
-            f"Runner: {'Active' if base.runner_active else 'Stopped'}{drift_note}"
-        ).classes("font-mono text-xs text-slate-300 mt-1 mb-3")
+        render_kv_strip(
+            [
+                ("Source", base.source.value.upper()),
+                ("Precedence", base.precedence.value),
+                (
+                    "Runner",
+                    f"{'Active' if base.runner_active else 'Stopped'}{drift_note}",
+                ),
+            ],
+            extra_classes="mt-1 mb-3",
+            label_classes="text-slate-400",
+            value_classes="text-slate-200 font-semibold",
+            ui_mod=ui,
+        )
 
         enabled_switch = ui.switch(
             "Enable Background Collateral GC",
@@ -1048,9 +1104,9 @@ async def render_collateral_section(
         if eligible_count > 0
         else "Purge Unused Temporary (0)"
     )
-    with ui.row().classes("w-full items-center justify-between mt-2"):
+    with toolbar_row(ui_mod=ui):
         ui.label(f"{len(rows)} bundle(s) registered").classes("text-xs text-slate-300")
-        with ui.row().classes("items-center gap-2"):
+        with action_group_row(ui_mod=ui):
             if is_admin:
                 ui.button(
                     "GC Settings",
@@ -1105,13 +1161,16 @@ async def render_collateral_section(
         if is_admin
         else list(COLLATERAL_TABLE_COLUMNS)
     )
-    table = ui.table(
+    table = create_responsive_table(
         columns=columns,
         rows=rows,
         row_key="id",
+        secondary_columns=_COLLATERAL_SECONDARY_COLUMNS,
         selection="multiple",
         pagination={"rowsPerPage": 15, "sortBy": "filename", "descending": False},
-    ).classes("w-full mt-2")
+        mobile_card_slot=_COLLATERAL_MOBILE_CARD_SLOT,
+        ui_mod=ui,
+    )
 
     def _sync_purge_selected_button(*_args: object) -> None:
         eligible_sel = filter_purgeable_selected_rows(

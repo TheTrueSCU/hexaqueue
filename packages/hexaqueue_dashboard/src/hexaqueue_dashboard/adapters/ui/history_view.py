@@ -17,6 +17,11 @@ from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from nicegui import ui
 
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_dashboard.adapters.ui.components import (
+    action_group_row,
+    render_kv_strip,
+    toolbar_row,
+)
 from hexaqueue_dashboard.adapters.ui.history_timeline import (
     render_history_timeline_tab,
     timeline_default_date_window,
@@ -34,6 +39,10 @@ from hexaqueue_dashboard.adapters.ui.status import (
     matches_status_filter,
     resolve_job_display_status,
     resolve_run_display_status,
+)
+from hexaqueue_dashboard.adapters.ui.tables import (
+    build_mobile_card_slot,
+    create_responsive_table,
 )
 from hexaqueue_server.domain.models import RunStatusReport
 
@@ -248,20 +257,27 @@ def _render_history_analytics(
     analytics = compute_history_analytics(records, is_runs=is_runs)
     dur_svg = build_history_duration_histogram_svg(analytics["duration_buckets"])
     out_svg = build_history_outcome_svg(analytics["outcome_counts"])
-    summary_text = (
-        f"Filtered: {analytics['total']} | "
-        f"Avg Duration: {analytics['avg_duration_s']:.1f}s | "
-        f"P95: {analytics['p95_duration_s']:.1f}s | "
-        f"Failure Rate: {analytics['failure_rate_pct']:.1f}%"
-    )
     with ui.card().classes("w-full p-3 mt-2 bg-slate-900"):
-        ui.label(summary_text).classes("text-xs font-mono text-slate-200 mb-2")
-        ui.html(
+        render_kv_strip(
+            [
+                ("Filtered", analytics["total"]),
+                ("Avg Duration", f"{analytics['avg_duration_s']:.1f}s"),
+                ("P95", f"{analytics['p95_duration_s']:.1f}s"),
+                ("Failure Rate", f"{analytics['failure_rate_pct']:.1f}%"),
+            ],
+            extra_classes="mb-2",
+            label_classes="text-slate-400",
+            value_classes="text-slate-200 font-semibold",
+            ui_mod=ui,
+        )
+        hist_html = ui.html(
             '<div class="grid grid-cols-1 md:grid-cols-2 gap-3 w-full">'
             f"{dur_svg}{out_svg}"
             "</div>",
             sanitize=False,
         )
+        if hist_html is not None and hasattr(hist_html, "classes"):
+            hist_html.classes("w-full max-w-full")
 
 
 def paginate_history_items[T](
@@ -406,11 +422,25 @@ def _render_history_runs_table(
         filtered_runs, history_state.page, history_state.page_size
     )
     history_state.page = clamped_page
-    table = ui.table(
+    run_badge_html = (
+        "<q-badge :style=\"{ backgroundColor: props.row.badge_bg, color: '#ffffff', fontWeight: 700 }\" "
+        'class="px-2 py-1 text-xs rounded">{{ props.row.status }}</q-badge>'
+    )
+    run_card_slot = build_mobile_card_slot(
+        title_expr="props.row.name || props.row.run_id",
+        subtitle_expr="props.row.run_id",
+        badge_html=run_badge_html,
+        clickable_row=True,
+        exclude_fields=("run_id", "name", "status"),
+    )
+    table = create_responsive_table(
         columns=HISTORY_RUN_COLUMNS,
         rows=build_history_run_rows(page_runs),
         row_key="run_id",
-    ).classes("w-full mt-2")
+        secondary_columns=("owner", "updated_at"),
+        mobile_card_slot=run_card_slot,
+        ui_mod=ui,
+    )
     table.add_slot("body-cell-status", _STATUS_BADGE_SLOT)
     runs_by_id = {r.run_id: r for r in runs}
 
@@ -463,11 +493,25 @@ def _render_history_jobs_table(
         filtered_jobs, history_state.page, history_state.page_size
     )
     history_state.page = clamped_page
-    table = ui.table(
+    job_badge_html = (
+        "<q-badge :style=\"{ backgroundColor: props.row.badge_bg, color: '#ffffff', fontWeight: 700 }\" "
+        'class="px-2 py-1 text-xs rounded">{{ props.row.status }}</q-badge>'
+    )
+    job_card_slot = build_mobile_card_slot(
+        title_expr="props.row.name || props.row.job_id",
+        subtitle_expr="props.row.job_id",
+        badge_html=job_badge_html,
+        clickable_row=True,
+        exclude_fields=("job_id", "name", "status"),
+    )
+    table = create_responsive_table(
         columns=HISTORY_JOB_COLUMNS,
         rows=build_job_rows(page_jobs),
         row_key="job_id",
-    ).classes("w-full mt-2")
+        secondary_columns=("run_id", "owner", "updated_at"),
+        mobile_card_slot=job_card_slot,
+        ui_mod=ui,
+    )
     table.add_slot("body-cell-status", _STATUS_BADGE_SLOT)
     jobs_by_id = {j.id: j for j in jobs}
     runs_by_id = {r.run_id: r for r in runs}
@@ -669,11 +713,11 @@ def render_history_section(
                     on_filter_run=on_filter_run,
                 )
 
-            with ui.row().classes("w-full items-center justify-between mt-3"):
+            with toolbar_row("mt-3", ui_mod=ui):
                 ui.label(
                     f"Page {clamped_page} of {total_pages} ({total_count} matching records)"
                 ).classes("text-xs text-slate-300")
-                with ui.row().classes("gap-2"):
+                with action_group_row(ui_mod=ui):
 
                     def _prev_page() -> None:
                         if history_state.page > 1:
