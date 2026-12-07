@@ -280,3 +280,48 @@ async def test_render_history_timeline_tab_and_click_handlers(
     assert "Timeline" in buttons
     assert state.date_from != ""
     assert state.date_to != ""
+
+
+def test_build_history_timeline_option_caps_runs_and_adds_y_zoom() -> None:
+    """Verify default max_runs cap prevents 100-run squishing and >25 jobs adds Y dataZoom."""
+    base = datetime(2026, 12, 6, 10, 0, 0, tzinfo=UTC)
+    jobs: list[JobSpec] = []
+    runs: list[RunStatusReport] = []
+    for r_idx in range(15):
+        rid = f"run-{r_idx:02d}"
+        t_start = base + timedelta(minutes=r_idx * 10)
+        for j_idx in range(3):
+            jobs.append(
+                JobSpec(
+                    id=f"job-{r_idx:02d}-{j_idx}",
+                    run_id=rid,
+                    name=f"step-{j_idx}",
+                    command="echo ok",
+                    created_at=t_start,
+                    running_at=t_start + timedelta(seconds=5),
+                    completed_at=t_start + timedelta(seconds=30),
+                    updated_at=t_start + timedelta(seconds=30),
+                    status=JobStatus(
+                        state=JobState.DONE, outcome=TerminalOutcome.COMPLETED
+                    ),
+                )
+            )
+        runs.append(
+            RunStatusReport(
+                run_id=rid,
+                name=rid,
+                state=RunState.DONE,
+                total_jobs=3,
+                completed_jobs=3,
+                pending_jobs=0,
+                running_jobs=0,
+                failed_jobs=0,
+                created_at=t_start,
+            )
+        )
+
+    opt = tl_mod.build_history_timeline_option(jobs, runs)
+    # Default max_runs=10 -> 10 * 3 = 30 jobs (capped from 15 runs), with vertical dataZoom
+    assert len(opt["yAxis"]["data"]) == 30
+    y_zooms = [z for z in opt["dataZoom"] if z.get("yAxisIndex") == 0]
+    assert len(y_zooms) == 2
