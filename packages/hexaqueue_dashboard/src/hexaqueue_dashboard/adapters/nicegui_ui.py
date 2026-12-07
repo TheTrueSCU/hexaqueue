@@ -957,7 +957,7 @@ def mount_dashboard_ui(
         if timeline_js_path is not None and timeline_js_path.is_file()
         else None
     )
-    favicon_candidate = static_dir / "hexaqueue_dark.jpg" if static_dir else None
+    favicon_candidate = static_dir / "hexaqueue_dark.png" if static_dir else None
     favicon_url = (
         nicegui_app.add_static_file(local_file=favicon_candidate)
         if favicon_candidate is not None and favicon_candidate.is_file()
