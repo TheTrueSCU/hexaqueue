@@ -77,6 +77,7 @@ class HistoryUIState:
     date_to: str = ""
     page: int = 1
     page_size: int = 25
+    timeline_run_limit: int = 10
 
 
 @dataclass

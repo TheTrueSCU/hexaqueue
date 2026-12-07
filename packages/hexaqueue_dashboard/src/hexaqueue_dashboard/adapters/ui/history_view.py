@@ -639,8 +639,10 @@ def render_history_section(
                     jobs,
                     runs,
                     drawer_state,
+                    history_state=history_state,
                     on_mutated=on_mutated,
                     on_filter_run=on_filter_run,
+                    on_refresh=_render_results,
                 )
                 return
 

@@ -23,7 +23,7 @@ from hexaqueue_dashboard.adapters.ui.inspection_drawer import (
     open_job_inspection_drawer,
     open_run_inspection_drawer,
 )
-from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
+from hexaqueue_dashboard.adapters.ui.state import DrawerUIState, HistoryUIState
 from hexaqueue_server.domain.models import RunStatusReport
 
 _SEGMENT_KIND_CODE: dict[str, int] = {
@@ -516,8 +516,10 @@ def render_history_timeline_tab(
     runs: list[RunStatusReport],
     drawer_state: DrawerUIState | None = None,
     *,
+    history_state: HistoryUIState | None = None,
     on_mutated: Callable[[], Awaitable[None]] | None = None,
     on_filter_run: Callable[[str], None] | None = None,
+    on_refresh: Callable[[], None] | None = None,
 ) -> None:
     """Render the History Explorer Activity Timeline / Gantt tab.
 
@@ -528,8 +530,10 @@ def render_history_timeline_tab(
         all_jobs: Full JobSpec list for slide-over context.
         runs: Available RunStatusReport history.
         drawer_state: Optional DrawerUIState for opening inspection drawers.
+        history_state: Optional HistoryUIState storing the windowed timeline run limit.
         on_mutated: Optional async callback invoked after lifecycle mutations.
         on_filter_run: Optional callback to filter the jobs table to a run ID.
+        on_refresh: Optional callback to re-render the timeline tab after loading more runs.
     """
     if not filtered_jobs:
         ui.label("No jobs match the selected timeline filters.").classes(
@@ -547,8 +551,8 @@ def render_history_timeline_tab(
     runs_by_id = {r.run_id: r for r in runs}
     jobs_by_id = {j.id: j for j in all_jobs}
     total_runs = len({j.run_id for j in filtered_jobs})
-    default_limit = 10
-    ordered_jobs, run_bands = _group_jobs_by_run(filtered_jobs, max_runs=default_limit)
+    run_limit = history_state.timeline_run_limit if history_state is not None else 10
+    ordered_jobs, run_bands = _group_jobs_by_run(filtered_jobs, max_runs=run_limit)
 
     async def _open_run(run_id: str) -> None:
         run_rep = runs_by_id.get(run_id)
@@ -564,9 +568,25 @@ def render_history_timeline_tab(
             )
 
     if total_runs > len(run_bands):
-        ui.label(
-            f"Showing latest {len(run_bands)} of {total_runs} runs ({len(ordered_jobs)} jobs) — use Run ID / date filters above to narrow."
-        ).classes("text-xs text-amber-300 mt-2")
+
+        def _load_more_timeline_runs() -> None:
+            if history_state is not None:
+                history_state.timeline_run_limit += 10
+            if on_refresh is not None:
+                on_refresh()
+
+        with ui.row().classes("w-full items-center flex-wrap gap-3 mt-2"):
+            ui.label(
+                f"Showing latest {len(run_bands)} of {total_runs} runs ({len(ordered_jobs)} jobs)"
+            ).classes("text-xs text-amber-300")
+            if history_state is not None and on_refresh is not None:
+                ui.button(
+                    f"Load More Runs (+10) — showing {len(run_bands)} of {total_runs}",
+                    on_click=_load_more_timeline_runs,
+                    icon="expand_more",
+                ).props(
+                    'dense size="sm" color="primary" aria-label="Load more timeline runs"'
+                )
 
     with ui.row().classes("w-full items-center flex-wrap gap-2 mt-2"):
         ui.label("Runs:").classes("text-xs text-slate-400")
@@ -579,7 +599,7 @@ def render_history_timeline_tab(
                 f'dense outline size="xs" color="info" aria-label="Inspect run {rid}"'
             )
 
-    option = build_history_timeline_option(filtered_jobs, runs, max_runs=default_limit)
+    option = build_history_timeline_option(filtered_jobs, runs, max_runs=run_limit)
     visible_rows = min(len(ordered_jobs), 25)
     height_px = max(300, min(720, 110 + visible_rows * 26))
 

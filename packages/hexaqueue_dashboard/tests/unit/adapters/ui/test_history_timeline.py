@@ -328,8 +328,9 @@ def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
     y_zooms = [z for z in opt["dataZoom"] if z.get("yAxisIndex") == 0]
     assert len(y_zooms) == 2
 
-    # Also verify render_history_timeline_tab renders truncation banner when >10 runs
+    # Also verify render_history_timeline_tab renders truncation banner and Load More button when >10 runs
     labels: list[str] = []
+    buttons_created: list[tuple[str, Any]] = []
 
     class _FakeEl:
         def classes(self, *_a: object, **_k: object) -> _FakeEl:
@@ -347,10 +348,14 @@ def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
         def __exit__(self, *_a: object) -> None:
             return None
 
+    def _capture_button(text: str = "", on_click: Any = None, **_k: object) -> _FakeEl:
+        buttons_created.append((str(text), on_click))
+        return _FakeEl()
+
     monkeypatch_ui = SimpleNamespace(
         row=lambda *_a, **_k: _FakeEl(),
         label=lambda text="", *_a, **_k: labels.append(str(text)) or _FakeEl(),
-        button=lambda *_a, **_k: _FakeEl(),
+        button=_capture_button,
         echart=lambda *_a, **_k: _FakeEl(),
     )
     monkeypatch.setattr(tl_mod, "ui", monkeypatch_ui)
@@ -358,7 +363,21 @@ def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
     controller = LocalSchedulerControllerAdapter(queue=queue)
     pipeline = create_hexaqueue_execution_pipeline(controller=controller)
     ident = Identity(user_id="alice", roles=frozenset({"admin"}))
+    hist_state = HistoryUIState(kind="timeline")
+    refreshed: list[bool] = []
     tl_mod.render_history_timeline_tab(
-        pipeline, ident, jobs, jobs, runs, DrawerUIState()
+        pipeline,
+        ident,
+        jobs,
+        jobs,
+        runs,
+        DrawerUIState(),
+        history_state=hist_state,
+        on_refresh=lambda: refreshed.append(True),
     )
     assert any("Showing latest 10 of 15 runs" in lbl for lbl in labels)
+    load_more = [cb for txt, cb in buttons_created if "Load More Runs" in txt]
+    assert len(load_more) == 1
+    load_more[0]()
+    assert hist_state.timeline_run_limit == 20
+    assert refreshed == [True]
