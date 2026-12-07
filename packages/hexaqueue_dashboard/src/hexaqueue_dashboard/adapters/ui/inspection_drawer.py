@@ -678,6 +678,8 @@ def _render_job_drawer_contents(
             ("Job ID", job.id),
             ("Run ID", job.run_id),
             ("Owner", job.owner),
+            ("Worker", job.assigned_worker_id or "—"),
+            ("Updated", _fmt_ts(job.updated_at)),
         ],
         extra_classes="mt-2",
         label_classes="text-slate-400",
