@@ -280,3 +280,104 @@ async def test_render_history_timeline_tab_and_click_handlers(
     assert "Timeline" in buttons
     assert state.date_from != ""
     assert state.date_to != ""
+
+
+def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify default max_runs cap prevents 100-run squishing and >25 jobs adds Y dataZoom."""
+    base = datetime(2026, 12, 6, 10, 0, 0, tzinfo=UTC)
+    jobs: list[JobSpec] = []
+    runs: list[RunStatusReport] = []
+    for r_idx in range(15):
+        rid = f"run-{r_idx:02d}"
+        t_start = base + timedelta(minutes=r_idx * 10)
+        for j_idx in range(3):
+            jobs.append(
+                JobSpec(
+                    id=f"job-{r_idx:02d}-{j_idx}",
+                    run_id=rid,
+                    name=f"step-{j_idx}",
+                    command="echo ok",
+                    created_at=t_start,
+                    running_at=t_start + timedelta(seconds=5),
+                    completed_at=t_start + timedelta(seconds=30),
+                    updated_at=t_start + timedelta(seconds=30),
+                    status=JobStatus(
+                        state=JobState.DONE, outcome=TerminalOutcome.COMPLETED
+                    ),
+                )
+            )
+        runs.append(
+            RunStatusReport(
+                run_id=rid,
+                name=rid,
+                state=RunState.DONE,
+                total_jobs=3,
+                completed_jobs=3,
+                pending_jobs=0,
+                running_jobs=0,
+                failed_jobs=0,
+                created_at=t_start,
+            )
+        )
+
+    opt = tl_mod.build_history_timeline_option(jobs, runs)
+    # Default max_runs=10 -> 10 * 3 = 30 jobs (capped from 15 runs), with vertical dataZoom
+    assert len(opt["yAxis"]["data"]) == 30
+    y_zooms = [z for z in opt["dataZoom"] if z.get("yAxisIndex") == 0]
+    assert len(y_zooms) == 2
+
+    # Also verify render_history_timeline_tab renders truncation banner and Load More button when >10 runs
+    labels: list[str] = []
+    buttons_created: list[tuple[str, Any]] = []
+
+    class _FakeEl:
+        def classes(self, *_a: object, **_k: object) -> _FakeEl:
+            return self
+
+        def props(self, *_a: object, **_k: object) -> _FakeEl:
+            return self
+
+        def style(self, *_a: object, **_k: object) -> _FakeEl:
+            return self
+
+        def __enter__(self) -> _FakeEl:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    def _capture_button(text: str = "", on_click: Any = None, **_k: object) -> _FakeEl:
+        buttons_created.append((str(text), on_click))
+        return _FakeEl()
+
+    monkeypatch_ui = SimpleNamespace(
+        row=lambda *_a, **_k: _FakeEl(),
+        label=lambda text="", *_a, **_k: labels.append(str(text)) or _FakeEl(),
+        button=_capture_button,
+        echart=lambda *_a, **_k: _FakeEl(),
+    )
+    monkeypatch.setattr(tl_mod, "ui", monkeypatch_ui)
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    pipeline = create_hexaqueue_execution_pipeline(controller=controller)
+    ident = Identity(user_id="alice", roles=frozenset({"admin"}))
+    hist_state = HistoryUIState(kind="timeline")
+    refreshed: list[bool] = []
+    tl_mod.render_history_timeline_tab(
+        pipeline,
+        ident,
+        jobs,
+        jobs,
+        runs,
+        DrawerUIState(),
+        history_state=hist_state,
+        on_refresh=lambda: refreshed.append(True),
+    )
+    assert any("Showing latest 10 of 15 runs" in lbl for lbl in labels)
+    load_more = [cb for txt, cb in buttons_created if "Load More Runs" in txt]
+    assert len(load_more) == 1
+    load_more[0]()
+    assert hist_state.timeline_run_limit == 20
+    assert refreshed == [True]
