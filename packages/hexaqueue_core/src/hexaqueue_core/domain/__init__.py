@@ -153,6 +153,7 @@ from hexaqueue_core.domain.group import (
     ResourceOverrideSpec,
 )
 from hexaqueue_core.domain.job import (
+    JobLifecycleEvent,
     JobSpec,
 )
 from hexaqueue_core.domain.lease import (
@@ -362,6 +363,7 @@ __all__ = [
     "is_dependency_satisfied",
     "JobDagEngine",
     "JobGroupSpec",
+    "JobLifecycleEvent",
     "JobPriorityCalculator",
     "JobRetryPolicy",
     "JobSpec",
