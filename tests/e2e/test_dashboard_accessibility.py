@@ -235,7 +235,7 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         "button", name="Switch to Fair-Share and Quotas view"
     ).click()
     await expect(page.get_by_text("Fair-Share & OCI Pool Quotas")).to_be_visible()
-    await expect(page.get_by_text("Pool: hq-worker-pool-a1")).to_be_visible()
+    await expect(page.get_by_text("Elastic Burst Pools")).to_be_visible()
 
     fairshare_violations = await run_axe_scan(page)
     critical_fairshare = [

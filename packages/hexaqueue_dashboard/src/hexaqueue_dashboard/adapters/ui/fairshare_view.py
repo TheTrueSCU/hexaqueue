@@ -2,8 +2,8 @@
 
 Notes/Architectural Intent:
     Queries `GetFairShareTreeQuery` through `ExecutionPipeline` and pairs it
-    with elastic OCI worker pool capacity telemetry (`hq-worker-pool-a1`)
-    using WCAG 2.1 AA high-contrast cards, tables, and `ui.tree`.
+    with elastic worker pool capacity telemetry across all configured burst
+    pools using WCAG 2.1 AA high-contrast cards, tables, and `ui.tree`.
 """
 
 from __future__ import annotations
@@ -20,7 +20,11 @@ from hexaqueue_core.domain.explainability import (
     FairShareNodeReport,
     FairShareTreeReport,
 )
-from hexaqueue_dashboard.adapters.ui.nodes_view import _is_baseline_worker
+from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+from hexaqueue_dashboard.adapters.ui.nodes_view import (
+    _is_baseline_worker,
+    build_burst_pool_rows,
+)
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
 FAIRSHARE_COLUMNS: list[dict[str, object]] = [
@@ -90,11 +94,54 @@ def build_fairshare_tree_nodes(
     ]
 
 
+def _render_elastic_pool_card(
+    pool_nodes: list[NodeTelemetryPulse],
+    stats: ClusterStatsReport,
+    scaling: ClusterScalingSnapshot | None,
+) -> None:
+    """Render the elastic burst pool capacity card across all configured pools."""
+    pool_rows = build_burst_pool_rows(scaling)
+    pool_status = (
+        "Active"
+        if pool_nodes
+        else ("Provisioning" if stats.pending_jobs > 0 else "Idle (Scaled Down)")
+    )
+    if (
+        scaling is not None
+        and scaling.scaling_status == "SCALING_UP"
+        and not pool_nodes
+    ):
+        pool_status = "Provisioning"
+
+    env_pool = os.environ.get("HEXAQUEUE_OCI_POOL_NAME", "").strip()
+    if len(pool_rows) > 1:
+        heading = f"Burst Pools ({len(pool_rows)} configured)"
+    elif len(pool_rows) == 1:
+        heading = f"Pool: {pool_rows[0]['pool_label']}"
+    elif env_pool:
+        heading = f"Pool: {env_pool}"
+    else:
+        heading = "Elastic Burst Pools"
+
+    with ui.card().classes("p-4"):
+        ui.label(heading).classes("font-semibold")
+        ui.label(f"Status: {pool_status} | Pool Workers: {len(pool_nodes)}").classes(
+            "text-xs font-mono text-slate-300 mt-1"
+        )
+        for row in pool_rows:
+            ui.label(
+                f"#{row['priority']} {row['pool_label']}: "
+                f"ready={row['ready']}/{row['desired']} | {row['circuit_state']}"
+            ).classes("text-xs font-mono text-slate-300 mt-0.5")
+
+
 async def render_fairshare_section(
     pipeline: ExecutionPipeline,
     identity: Identity,
     nodes: list[NodeTelemetryPulse],
     stats: ClusterStatsReport,
+    *,
+    scaling: ClusterScalingSnapshot | None = None,
 ) -> None:
     """Render Fair-Share hierarchy and elastic OCI worker pool quota panel.
 
@@ -103,26 +150,15 @@ async def render_fairshare_section(
         identity: Verified caller Identity.
         nodes: Active worker NodeTelemetryPulse records.
         stats: Aggregate ClusterStatsReport metrics.
+        scaling: Optional ClusterScalingSnapshot with multi-pool state.
     """
     ui.label("Fair-Share & OCI Pool Quotas").classes("text-lg font-semibold mt-4")
 
     baseline_nodes = [n for n in nodes if _is_baseline_worker(n.worker_id)]
     pool_nodes = [n for n in nodes if not _is_baseline_worker(n.worker_id)]
-    pool_name = (
-        os.environ.get("HEXAQUEUE_OCI_POOL_NAME", "").strip() or "hq-worker-pool-a1"
-    )
-    pool_status = (
-        "Active"
-        if pool_nodes
-        else ("Provisioning" if stats.pending_jobs > 0 else "Idle (Scaled Down)")
-    )
     baseline_status = "Active" if baseline_nodes else "Offline"
     with ui.row().classes("w-full gap-4 mt-2"):
-        with ui.card().classes("p-4"):
-            ui.label(f"Pool: {pool_name}").classes("font-semibold")
-            ui.label(
-                f"Status: {pool_status} | Pool Workers: {len(pool_nodes)}"
-            ).classes("text-xs font-mono text-slate-300 mt-1")
+        _render_elastic_pool_card(pool_nodes, stats, scaling)
         with ui.card().classes("p-4"):
             ui.label("Baseline Capacity").classes("font-semibold")
             ui.label(

@@ -161,6 +161,8 @@ class ClusterScalingSnapshot(BaseModel):
         pool_id: Primary burst pool identifier, if configured.
         pool_ids: Ordered list of configured burst pool identifiers.
         pool_state: Latest InstancePoolState for the active/primary pool.
+        pool_states: Per-pool InstancePoolState snapshots keyed by pool_id.
+        pool_decisions: Latest AutoscalerDecision per pool_id.
         csp_lifecycle_state: Human-readable CSP pool lifecycle state.
         scale_up_started_at: Epoch seconds when current unfulfilled scale-up began.
         scale_up_elapsed_seconds: Elapsed wait seconds since scale-up began.
@@ -213,12 +215,19 @@ class ClusterScalingSnapshot(BaseModel):
     pool_circuits: dict[str, dict[str, Any]] = Field(
         default_factory=dict, description="Per-pool circuit-breaker status map"
     )
+    pool_decisions: dict[str, AutoscalerDecision] = Field(
+        default_factory=dict, description="Latest AutoscalerDecision per pool_id"
+    )
     pool_id: str | None = Field(default=None, description="Primary pool identifier")
     pool_ids: list[str] = Field(
         default_factory=list, description="Ordered configured pool identifiers"
     )
     pool_state: InstancePoolState | None = Field(
         default=None, description="Latest InstancePoolState snapshot"
+    )
+    pool_states: dict[str, InstancePoolState] = Field(
+        default_factory=dict,
+        description="Per-pool InstancePoolState snapshots keyed by pool_id",
     )
     recommended_max_nodes: int | None = Field(
         default=None, ge=0, description="Budget-paced maximum node recommendation"
