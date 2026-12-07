@@ -381,3 +381,73 @@ def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
     load_more[0]()
     assert hist_state.timeline_run_limit == 20
     assert refreshed == [True]
+
+    # RenderItem JS must not reference global `echarts` (ESM-only in NiceGUI 4)
+    assert "echarts." not in tl_mod._RENDER_GANTT_ITEM_JS
+
+    # Single RUNNING lifecycle event still prepends pending segment from created_at
+    single_ev_job = JobSpec(
+        id="job-single-ev",
+        run_id="run-01",
+        name="single-ev",
+        command="echo ok",
+        created_at=base,
+        running_at=base + timedelta(seconds=20),
+        completed_at=base + timedelta(seconds=50),
+        updated_at=base + timedelta(seconds=50),
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+        lifecycle_events=[
+            JobLifecycleEvent(
+                state=JobState.RUNNING,
+                timestamp=base + timedelta(seconds=20),
+                worker_id="w-1",
+            )
+        ],
+    )
+    seg_res = tl_mod.build_job_timeline_segments(single_ev_job)
+    assert [s["kind"] for s in seg_res["segments"]] == ["pending", "running"]
+    assert seg_res["stats"]["pending_s"] == 20.0
+    assert seg_res["stats"]["run_s"] == 30.0
+
+
+def test_dashboard_static_js_syntax_and_unit_tests() -> None:
+    """Verify standalone dashboard JS files pass `node --check` and `node --test`."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from hexaqual.infra.workspace import get_package_directory, get_repo_root
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node binary not available in PATH")
+
+    pkg_dir = get_package_directory(
+        "hexaqueue_dashboard", get_repo_root(Path(__file__))
+    )
+    static_src = pkg_dir / "src" / "hexaqueue_dashboard" / "adapters" / "static"
+    js_test = (
+        pkg_dir
+        / "tests"
+        / "unit"
+        / "adapters"
+        / "static"
+        / "test_history_timeline.test.js"
+    )
+
+    for js_file in sorted(static_src.glob("*.js")):
+        check = subprocess.run(
+            [node, "--check", str(js_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert check.returncode == 0, f"JS syntax error in {js_file}: {check.stderr}"
+
+    res = subprocess.run(
+        [node, "--test", str(js_test)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"JS unit tests failed:\n{res.stdout}\n{res.stderr}"

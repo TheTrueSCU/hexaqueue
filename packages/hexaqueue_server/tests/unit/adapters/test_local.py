@@ -1822,3 +1822,42 @@ async def test_submit_run_appends_jobs_to_shared_github_action_run() -> None:
     assert report2.total_jobs == 2
     run_jobs = [j for j in await controller.list_jobs() if j.run_id == run_id]
     assert sorted(j.id for j in run_jobs) == ["job-pkg-a-0", "job-pkg-b-0"]
+
+
+@pytest.mark.asyncio
+async def test_local_controller_records_full_multi_hop_lifecycle_events() -> None:
+    """Verify LocalSchedulerControllerAdapter records full multi-hop lifecycle_events."""
+    storage = InMemorySchedulerStorageAdapter()
+    queue = InMemoryJobQueueAdapter()
+    ctrl = LocalSchedulerControllerAdapter(queue=queue, storage=storage)
+
+    run_spec = RunSpec(id="run-multihop", name="multihop-run")
+    job_spec = JobSpec(
+        id="job-multihop-1",
+        run_id="run-multihop",
+        name="multihop-job",
+        command="echo ok",
+    )
+    await ctrl.submit_run(RunSubmission(run_spec=run_spec, jobs=[job_spec]))
+    await ctrl.hold_job("job-multihop-1")
+    await ctrl.release_job("job-multihop-1")
+    await ctrl.mark_job_running("job-multihop-1", "worker-a")
+    await ctrl.mark_job_pending("job-multihop-1", reason="Preempted by priority")
+    await ctrl.mark_job_running("job-multihop-1", "worker-b")
+    await ctrl.update_job_outcome(
+        "job-multihop-1", TerminalOutcome.COMPLETED, reason="Succeeded"
+    )
+
+    stored = await ctrl.get_job("job-multihop-1")
+    states = [ev.state for ev in stored.lifecycle_events]
+    assert states == [
+        JobState.PENDING,
+        JobState.BLOCKED,
+        JobState.PENDING,
+        JobState.RUNNING,
+        JobState.PENDING,
+        JobState.RUNNING,
+        JobState.DONE,
+    ]
+    assert stored.lifecycle_events[-1].outcome == TerminalOutcome.COMPLETED
+    assert stored.lifecycle_events[-1].worker_id == "worker-b"
