@@ -288,8 +288,16 @@ async def test_dashboard_ui_responsive_matrix(
             ):
                 await page.get_by_role("button", name=btn_name).click()
                 await expect(
-                    page.get_by_text(expected_heading, exact=exact)
+                    page.get_by_text(expected_heading, exact=exact).last
                 ).to_be_visible()
+                if expected_heading == "History Explorer":
+                    timeline_btn = page.get_by_role(
+                        "button", name="Explore activity timeline Gantt"
+                    )
+                    if vp_width < 640:
+                        await expect(timeline_btn).to_be_hidden()
+                    else:
+                        await expect(timeline_btn).to_be_visible()
                 await _assert_wcag_and_layout(
                     page, f"{tag} {expected_heading}", vp_width
                 )

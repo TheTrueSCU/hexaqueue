@@ -1444,31 +1444,32 @@ def render_burst_pool_status_bar(
 
     with ui.card().classes("w-full bg-slate-900 border border-slate-700 p-3 mt-2"):
         with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
-            with ui.row().classes("items-center gap-2 flex-wrap"):
-                ui.label(pool_heading).classes("text-sm font-semibold text-slate-100")
-                status_text = scaling.scaling_status.replace("_", " ")
-                if scaling.scale_up_elapsed_seconds is not None:
-                    status_text = (
-                        f"{status_text} ({scaling.scale_up_elapsed_seconds:.0f}s / "
-                        f"{scaling.scale_up_grace_seconds:.0f}s)"
-                    )
-                ui.label(status_text).classes(
-                    f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(scaling.scaling_status)}"
-                )
-                circuit_label = f"Circuit: {circuit_state}"
-                if circuit_state == "OPEN" and retry_after > 0:
-                    circuit_label = f"{circuit_label} (retry {retry_after:.0f}s)"
-                if trip_count > 0:
-                    circuit_label = f"{circuit_label} · trips={trip_count}"
-                ui.label(circuit_label).classes(
-                    f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(circuit_state)}"
-                )
-                _render_intake_badge(scaling)
+            ui.label(pool_heading).classes("text-sm font-semibold text-slate-100")
 
             with action_group_row(ui_mod=ui):
                 _render_notifications_button(pipeline, identity)
                 _render_intake_toggle_button(pipeline, identity, scaling, on_reconciled)
                 _render_reconcile_button(pipeline, identity, on_reconciled)
+
+        with ui.row().classes("w-full items-center flex-wrap gap-1.5 mt-1.5"):
+            status_text = scaling.scaling_status.replace("_", " ")
+            if scaling.scale_up_elapsed_seconds is not None:
+                status_text = (
+                    f"{status_text} ({scaling.scale_up_elapsed_seconds:.0f}s / "
+                    f"{scaling.scale_up_grace_seconds:.0f}s)"
+                )
+            ui.label(status_text).classes(
+                f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(scaling.scaling_status)}"
+            )
+            circuit_label = f"Circuit: {circuit_state}"
+            if circuit_state == "OPEN" and retry_after > 0:
+                circuit_label = f"{circuit_label} (retry {retry_after:.0f}s)"
+            if trip_count > 0:
+                circuit_label = f"{circuit_label} · trips={trip_count}"
+            ui.label(circuit_label).classes(
+                f"text-xs font-mono px-2 py-0.5 rounded {_scaling_badge_classes(circuit_state)}"
+            )
+            _render_intake_badge(scaling)
 
         render_kv_strip(
             [
