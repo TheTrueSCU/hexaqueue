@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/branding/hexaqueue_wm_dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/branding/hexaqueue_wm_light.png">
+    <img alt="Hexaqueue — Multi-Cloud & Local Job Queuing" src="docs/assets/branding/hexaqueue_wm_light.png" width="280">
+  </picture>
+</p>
+
 # ⚡ Hexaqueue
 
 > **Cloud-Agnostic HPC Batch Scheduler and Distributed Job Orchestrator**
