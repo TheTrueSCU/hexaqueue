@@ -623,16 +623,22 @@ jobs:
           done
 
           if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]; then
-            gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
-              -f state="pending" \
-              -f context="ci-success" \
-              -f description="Async Hexaqueue mutation run in progress" || true
-            echo "⏳ Async CI enabled with active cluster and dispatched mutation run: deferring ci-success Commit Status to ci-finalize.yml."
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              {
-                echo "> [!NOTE]"
-                echo "> **Async Mutation Run In Progress** — \`ci-finalize.yml\` will post the final \`ci-success\` Commit Status and update the PR duration summary once the Hexaqueue cluster run completes."
-              } >> "$GITHUB_STEP_SUMMARY"
+            current_ci_status=$(gh api "repos/${{ github.repository }}/commits/${HEAD_SHA}/status" \
+              --jq '[.statuses[] | select(.context == "ci-success")] | .[0].state // ""' 2>/dev/null || true)
+            if [ "$current_ci_status" = "success" ] || [ "$current_ci_status" = "failure" ]; then
+              echo "ℹ️ ci-success Commit Status is already finalized (${current_ci_status}); skipping pending overwrite."
+            else
+              gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
+                -f state="pending" \
+                -f context="ci-success" \
+                -f description="Async Hexaqueue mutation run in progress" || true
+              echo "⏳ Async CI enabled with active cluster and dispatched mutation run: deferring ci-success Commit Status to ci-finalize.yml."
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                {
+                  echo "> [!NOTE]"
+                  echo "> **Async Mutation Run In Progress** — \`ci-finalize.yml\` will post the final \`ci-success\` Commit Status and update the PR duration summary once the Hexaqueue cluster run completes."
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
             fi
           else
             gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
