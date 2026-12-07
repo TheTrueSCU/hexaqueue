@@ -47,52 +47,13 @@ _TERMINAL_OUTCOME_COLORS: dict[str, str] = {
     "PREEMPTED": "#c084fc",
 }
 
-_RENDER_GANTT_ITEM_JS = """
-function(params, api) {
-    var categoryIndex = api.value(0);
-    var start = api.coord([api.value(1), categoryIndex]);
-    var end = api.coord([api.value(2), categoryIndex]);
-    var kind = api.value(3);
-    var height = api.size([0, 1])[1] * 0.56;
-    var width = Math.max(4, end[0] - start[0]);
-    var colors = ['#38bdf8', '#10b981', '#f59e0b'];
-    var fill = colors[kind] || '#94a3b8';
-    var cs = params.coordSys;
-    var x1 = Math.max(start[0], cs.x);
-    var x2 = Math.min(start[0] + width, cs.x + cs.width);
-    var y1 = Math.max(start[1] - height / 2, cs.y);
-    var y2 = Math.min(start[1] + height / 2, cs.y + cs.height);
-    if (x2 <= x1 || y2 <= y1) { return null; }
-    var rectShape = {x: x1, y: y1, width: x2 - x1, height: y2 - y1};
-    var style = api.style({
-        fill: fill,
-        opacity: kind === 2 ? 0.85 : 0.92,
-        stroke: kind === 2 ? '#fef3c7' : 'none',
-        lineWidth: kind === 2 ? 1.5 : 0,
-        lineDash: kind === 2 ? [4, 2] : null
-    });
-    return {type: 'rect', shape: rectShape, style: style};
-}
-""".strip()
+_RENDER_GANTT_ITEM_JS = (
+    "function(params, api) { return window.hqRenderGanttItem(params, api); }"
+)
 
-_TOOLTIP_FORMATTER_JS = """
-function(params) {
-    var d = params.data || {};
-    var m = d.meta || {};
-    if (!m.job_id) {
-        return m.run_id ? ('<b>Run:</b> ' + m.run_id) : '';
-    }
-    var workers = (m.workers && m.workers.length) ? m.workers.join(', ') : 'unassigned';
-    return [
-        '<b>' + m.job_name + '</b> (' + m.job_id + ')',
-        'Run: ' + m.run_id,
-        'Worker(s): ' + workers,
-        'Pending: ' + m.pending_s + 's | Running: ' + m.run_s + 's',
-        'Holds: ' + m.hold_count + ' (' + m.hold_s + 's) | Preemptions: ' + m.preempt_count,
-        'Outcome: ' + (m.outcome || m.state)
-    ].join('<br/>');
-}
-""".strip()
+_TOOLTIP_FORMATTER_JS = (
+    "function(params) { return window.hqFormatGanttTooltip(params); }"
+)
 
 
 def timeline_default_date_window(now: datetime | None = None) -> tuple[str, str]:
