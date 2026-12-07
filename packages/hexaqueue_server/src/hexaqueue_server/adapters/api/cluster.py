@@ -24,7 +24,7 @@ from fastapi import (
 from hexastack_core.ports.container import ContainerPort
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_fastapi.adapters.dependencies import get_pipeline
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hexaqueue_collateral.domain.models import IngestionRequest
 from hexaqueue_collateral.infra.gc import CollateralGcRunner
@@ -49,6 +49,7 @@ from hexaqueue_core.domain.cqrs import (
     GetFairShareTreeQuery,
     GetNotificationSettingsQuery,
     GetQueueStatsQuery,
+    GetUserNotificationPreferencesQuery,
     ListCollateralQuery,
     PinCollateralCommand,
     PromoteCollateralCommand,
@@ -61,11 +62,15 @@ from hexaqueue_core.domain.cqrs import (
     SettleBudgetCommand,
     UnpinCollateralCommand,
     UpdateNotificationSettingsCommand,
+    UpdateUserNotificationPreferencesCommand,
 )
 from hexaqueue_core.domain.explainability import FairShareTreeReport
 from hexaqueue_core.domain.notification import (
     NotificationAlertCategory,
+    NotificationOwnershipScope,
     NotificationRoutingConfig,
+    NotificationTrigger,
+    UserNotificationPreferences,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.settings import (
@@ -187,6 +192,59 @@ class NotificationSettingsUpdateRequest(BaseModel):
     cooldown_seconds: float = Field(
         default=300.0, ge=0.0, description="Deduplication cooldown in seconds"
     )
+    run_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.ERRORS,
+        description="Default lifecycle triggers for runs_default run-level alerts",
+    )
+    job_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.NONE,
+        description="Default lifecycle triggers for runs_default job-level alerts",
+    )
+    ops_info_enabled: bool = Field(
+        default=True,
+        description="Whether informational operational alerts (ops_info) are dispatched",
+    )
+
+    @field_validator("run_triggers", "job_triggers", mode="before")
+    @classmethod
+    def _parse_triggers(cls, value: Any) -> NotificationTrigger:
+        return NotificationTrigger.parse(value)
+
+
+class UserNotificationPreferencesUpdateRequest(BaseModel):
+    """Request payload for updating personal notification filter preferences."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    enabled: bool = Field(default=True, description="Enable personal notifications")
+    targets: list[str] = Field(
+        default_factory=list, description="Personal Apprise destination URIs"
+    )
+    run_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.TERMINAL,
+        description="Bitwise lifecycle triggers for run-level alerts",
+    )
+    job_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.NONE,
+        description="Bitwise lifecycle triggers for job-level alerts",
+    )
+    ownership_scope: NotificationOwnershipScope = Field(
+        default=NotificationOwnershipScope.MINE,
+        description="Ownership scope filter (mine, project, all)",
+    )
+    project_ids: list[str] = Field(
+        default_factory=list,
+        description="Project IDs matched when ownership_scope is 'project'",
+    )
+    owner_ids: list[str] = Field(
+        default_factory=list,
+        description="Explicit owner IDs to follow in addition to user_id",
+    )
+
+    @field_validator("run_triggers", "job_triggers", mode="before")
+    @classmethod
+    def _parse_triggers(cls, value: Any) -> NotificationTrigger:
+        return NotificationTrigger.parse(value)
 
 
 class NotificationTestRequest(BaseModel):
@@ -412,6 +470,26 @@ async def _persist_notification_settings(
         body.model_dump(mode="json"),
         env_defaults=_env_defaults_for_namespace(SettingNamespace.NOTIFICATIONS),
         updated_by=actor_id,
+    )
+
+
+async def _persist_user_notification_preferences(
+    request: Request,
+    prefs: UserNotificationPreferencesUpdateRequest,
+    user_id: str,
+) -> None:
+    """Persist per-user notification preferences under ``notifications:user:<user_id>``."""
+    di: ContainerPort | None = getattr(request.app.state, "container", None)
+    if di is None or ClusterSettingsPort not in di:
+        return
+    settings_port = di.resolve(ClusterSettingsPort)
+    payload = prefs.model_dump(mode="json")
+    payload["user_id"] = user_id
+    await settings_port.save_namespace(
+        f"notifications:user:{user_id}",
+        payload,
+        env_defaults={},
+        updated_by=user_id,
     )
 
 
@@ -927,9 +1005,52 @@ def create_cluster_router() -> APIRouter:
             budget=body.budget,
             runs_default=body.runs_default,
             cooldown_seconds=body.cooldown_seconds,
+            run_triggers=body.run_triggers,
+            job_triggers=body.job_triggers,
+            ops_info_enabled=body.ops_info_enabled,
         )
         result: NotificationRoutingConfig = _dispatch(pipeline, cmd)
         await _persist_notification_settings(request, body, user_id)
+        return result
+
+    @router.get(
+        "/cluster/notifications/preferences",
+        response_model=UserNotificationPreferences,
+        summary="Get caller's personal notification filter preferences (secrets masked)",
+    )
+    def get_user_notification_preferences(
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> UserNotificationPreferences:
+        user_id, is_elevated = auth
+        qry = GetUserNotificationPreferencesQuery(user_id=user_id, elevate=is_elevated)
+        return _dispatch(pipeline, qry)
+
+    @router.put(
+        "/cluster/notifications/preferences",
+        response_model=UserNotificationPreferences,
+        summary="Update and persist caller's personal notification filter preferences",
+    )
+    async def update_user_notification_preferences(
+        request: Request,
+        body: UserNotificationPreferencesUpdateRequest,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> UserNotificationPreferences:
+        user_id, is_elevated = auth
+        cmd = UpdateUserNotificationPreferencesCommand(
+            user_id=user_id,
+            elevate=is_elevated,
+            enabled=body.enabled,
+            targets=body.targets,
+            run_triggers=body.run_triggers,
+            job_triggers=body.job_triggers,
+            ownership_scope=body.ownership_scope,
+            project_ids=body.project_ids,
+            owner_ids=body.owner_ids,
+        )
+        result: UserNotificationPreferences = _dispatch(pipeline, cmd)
+        await _persist_user_notification_preferences(request, body, user_id)
         return result
 
     @router.post(

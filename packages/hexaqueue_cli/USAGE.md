@@ -369,10 +369,14 @@ Usage: hq cluster notify [OPTIONS] COMMAND [ARGS]...
 │ --help        <bool>  Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ status  Display active Apprise notification routing settings (secrets        │
-│         masked).                                                             │
-│ set     Update and persist category-routed Apprise notification settings.    │
-│ test    Send a synthetic test alert to configured Apprise channels.          │
+│ status      Display active Apprise notification routing settings (secrets    │
+│             masked).                                                         │
+│ set         Update and persist category-routed Apprise notification          │
+│             settings.                                                        │
+│ test        Send a synthetic test alert to configured Apprise channels.      │
+│ prefs-show  Display personal notification filter preferences (secrets        │
+│             masked).                                                         │
+│ prefs-set   Update and persist personal notification filter preferences.     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

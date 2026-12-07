@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from enum import IntFlag, StrEnum, auto
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from hexastack_core.ports.notification import NotificationPriority
@@ -254,6 +254,119 @@ def _mask_apprise_url(url: str) -> str:
     return urlunsplit((parsed.scheme, netloc, path, "", ""))
 
 
+class NotificationOwnershipScope(StrEnum):
+    """Ownership scope controlling whose runs/jobs trigger user notifications."""
+
+    MINE = "mine"
+    PROJECT = "project"
+    ALL = "all"
+
+
+class UserNotificationPreferences(BaseModel):
+    """Per-user notification filter and delivery preferences.
+
+    Args:
+        user_id: Authenticated user identity owning these preferences.
+        enabled: Master toggle for this user's personal notifications.
+        targets: Personal Apprise destination URIs (e.g. ``ntfy://...``, ``slack://...``).
+        run_triggers: Bitwise lifecycle triggers for run-level alerts (``NONE`` disables run alerts).
+        job_triggers: Bitwise lifecycle triggers for job-level alerts (``NONE`` disables job alerts).
+        ownership_scope: Ownership filter (``mine``, ``project``, ``all``).
+        project_ids: Project/team identifiers matched when ``ownership_scope == "project"``.
+        owner_ids: Optional explicit owner identities to follow in addition to ``user_id``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    user_id: str = Field(min_length=1, description="User identity")
+    enabled: bool = Field(default=True, description="Enable personal notifications")
+    targets: list[str] = Field(
+        default_factory=list,
+        description="Personal Apprise destination URIs",
+    )
+    run_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.TERMINAL,
+        description="Bitwise lifecycle triggers for run-level alerts (NONE to disable)",
+    )
+    job_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.NONE,
+        description="Bitwise lifecycle triggers for job-level alerts (NONE to disable)",
+    )
+    ownership_scope: NotificationOwnershipScope = Field(
+        default=NotificationOwnershipScope.MINE,
+        description="Ownership scope filter (mine, project, all)",
+    )
+    project_ids: list[str] = Field(
+        default_factory=list,
+        description="Project IDs matched when ownership_scope is 'project'",
+    )
+    owner_ids: list[str] = Field(
+        default_factory=list,
+        description="Explicit owner IDs to follow (e.g. teammates or CI actors)",
+    )
+
+    @field_validator("run_triggers", "job_triggers", mode="before")
+    @classmethod
+    def _validate_triggers(cls, value: Any) -> NotificationTrigger:
+        """Coerce strings, ints, and lists into a validated NotificationTrigger flag."""
+        return NotificationTrigger.parse(value)
+
+    @field_validator("targets", "project_ids", "owner_ids")
+    @classmethod
+    def _strip_items(cls, value: list[str]) -> list[str]:
+        """Strip whitespace and reject empty items."""
+        return [item.strip() for item in value if item.strip()]
+
+    def masked(self) -> UserNotificationPreferences:
+        """Return a copy with credentials/tokens masked in all personal target URLs."""
+        return self.model_copy(
+            update={"targets": [_mask_apprise_url(u) for u in self.targets]}
+        )
+
+    def matches_event(
+        self,
+        *,
+        entity_kind: Literal["run", "job", "step"],
+        trigger: NotificationTrigger,
+        owner_id: str | None = None,
+        project_id: str | None = None,
+    ) -> bool:
+        """Evaluate whether a lifecycle event matches this user's filter criteria.
+
+        Args:
+            entity_kind: Source entity type (``"run"``, ``"job"``, or ``"step"``).
+            trigger: Fired lifecycle trigger.
+            owner_id: Owner identity associated with the run/job.
+            project_id: Optional project/team identifier associated with the run/job.
+
+        Returns:
+            True if the event passes enabled, per-entity trigger, and ownership filters.
+        """
+        if not self.enabled or not self.targets:
+            return False
+        if entity_kind == "run":
+            if not self.run_triggers.matches(trigger):
+                return False
+        elif entity_kind == "job":
+            if not self.job_triggers.matches(trigger):
+                return False
+        else:
+            if not (
+                self.run_triggers.matches(trigger) or self.job_triggers.matches(trigger)
+            ):
+                return False
+
+        if self.ownership_scope == NotificationOwnershipScope.ALL:
+            return True
+        if owner_id == self.user_id or (
+            owner_id is not None and owner_id in self.owner_ids
+        ):
+            return True
+        if self.ownership_scope == NotificationOwnershipScope.PROJECT:
+            return project_id is not None and project_id in self.project_ids
+        return False
+
+
 class NotificationRoutingConfig(BaseModel):
     """Category-routed Apprise notification targets and deduplication settings.
 
@@ -263,6 +376,9 @@ class NotificationRoutingConfig(BaseModel):
         budget: Apprise URLs for budget/daily-cap threshold and throttling alerts.
         runs_default: Fallback Apprise URLs for run/job submissions omitting explicit policies.
         cooldown_seconds: Minimum interval in seconds before repeating identical ops alerts.
+        run_triggers: Default lifecycle triggers for ``runs_default`` run-level alerts.
+        job_triggers: Default lifecycle triggers for ``runs_default`` job-level alerts.
+        ops_info_enabled: Whether ``ops_info`` operational alerts are dispatched.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -288,6 +404,24 @@ class NotificationRoutingConfig(BaseModel):
         ge=0.0,
         description="Deduplication cooldown window in seconds for operational alerts",
     )
+    run_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.ERRORS,
+        description="Default lifecycle triggers for runs_default run-level alerts",
+    )
+    job_triggers: NotificationTrigger = Field(
+        default=NotificationTrigger.NONE,
+        description="Default lifecycle triggers for runs_default job-level alerts",
+    )
+    ops_info_enabled: bool = Field(
+        default=True,
+        description="Whether informational operational alerts (ops_info) are dispatched",
+    )
+
+    @field_validator("run_triggers", "job_triggers", mode="before")
+    @classmethod
+    def _validate_default_triggers(cls, value: Any) -> NotificationTrigger:
+        """Coerce strings, ints, and lists into a validated NotificationTrigger flag."""
+        return NotificationTrigger.parse(value)
 
     @classmethod
     def from_env(cls) -> NotificationRoutingConfig:
@@ -310,12 +444,20 @@ class NotificationRoutingConfig(BaseModel):
             cooldown = max(0.0, float(raw_cooldown))
         except ValueError:
             cooldown = 300.0
+        raw_run_triggers = os.environ.get("HEXAQUEUE_NOTIFY_RUN_TRIGGERS", "ERRORS")
+        raw_job_triggers = os.environ.get("HEXAQUEUE_NOTIFY_JOB_TRIGGERS", "NONE")
+        raw_ops_info = (
+            os.environ.get("HEXAQUEUE_NOTIFY_OPS_INFO_ENABLED", "true").strip().lower()
+        )
         return cls(
             ops_critical=ops_urls,
             ops_info=ops_urls,
             budget=budget_urls,
             runs_default=runs_urls,
             cooldown_seconds=cooldown,
+            run_triggers=NotificationTrigger.parse(raw_run_triggers),
+            job_triggers=NotificationTrigger.parse(raw_job_triggers),
+            ops_info_enabled=raw_ops_info not in ("0", "false", "no", "off"),
         )
 
     def targets_for_category(self, category: NotificationAlertCategory) -> list[str]:
@@ -336,13 +478,18 @@ class NotificationRoutingConfig(BaseModel):
             budget=[_mask_apprise_url(u) for u in self.budget],
             runs_default=[_mask_apprise_url(u) for u in self.runs_default],
             cooldown_seconds=self.cooldown_seconds,
+            run_triggers=self.run_triggers,
+            job_triggers=self.job_triggers,
+            ops_info_enabled=self.ops_info_enabled,
         )
 
 
 __all__ = [
     "map_lifecycle_to_trigger",
     "NotificationAlertCategory",
+    "NotificationOwnershipScope",
     "NotificationPolicy",
     "NotificationRoutingConfig",
     "NotificationTrigger",
+    "UserNotificationPreferences",
 ]

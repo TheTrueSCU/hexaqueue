@@ -60,6 +60,7 @@ from hexaqueue_core.domain.cqrs import (
     GetNotificationSettingsQuery,
     GetQueueStatsQuery,
     GetRunStatusQuery,
+    GetUserNotificationPreferencesQuery,
     HeartbeatNodeCommand,
     HoldJobCommand,
     ListComputeNodesQuery,
@@ -82,6 +83,7 @@ from hexaqueue_core.domain.cqrs import (
     SubmitRunCommand,
     SubmitSuiteCommand,
     UpdateNotificationSettingsCommand,
+    UpdateUserNotificationPreferencesCommand,
 )
 from hexaqueue_core.domain.credentials import (
     AwsCredentialsConfig,
@@ -180,9 +182,11 @@ from hexaqueue_core.domain.node import (
 )
 from hexaqueue_core.domain.notification import (
     NotificationAlertCategory,
+    NotificationOwnershipScope,
     NotificationPolicy,
     NotificationRoutingConfig,
     NotificationTrigger,
+    UserNotificationPreferences,
     map_lifecycle_to_trigger,
 )
 from hexaqueue_core.domain.pool import (
@@ -343,6 +347,7 @@ __all__ = [
     "GetNotificationSettingsQuery",
     "GetQueueStatsQuery",
     "GetRunStatusQuery",
+    "GetUserNotificationPreferencesQuery",
     "GpuAllocation",
     "GpuAllocationError",
     "GpuDevice",
@@ -387,6 +392,7 @@ __all__ = [
     "NodesReport",
     "NodeTelemetryPulse",
     "NotificationAlertCategory",
+    "NotificationOwnershipScope",
     "NotificationPolicy",
     "NotificationRoutingConfig",
     "NotificationTrigger",
@@ -453,6 +459,8 @@ __all__ = [
     "TestSpec",
     "TriggerCondition",
     "UpdateNotificationSettingsCommand",
+    "UpdateUserNotificationPreferencesCommand",
+    "UserNotificationPreferences",
     "VariableInterpolationError",
     "VmSpec",
     "WorkerRegistration",

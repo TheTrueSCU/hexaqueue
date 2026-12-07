@@ -320,3 +320,121 @@ def test_notification_routing_config_env_masking_and_ops_dedup(
         )
         is False
     )
+
+
+def test_per_target_circuit_breaker_backoff_half_open_and_isolation() -> None:
+    """Verify per-target circuit breaker backoff (5m -> 15m -> 60m), HALF_OPEN probe, and isolation."""
+    from hexaqueue_core.domain.notification import (
+        NotificationAlertCategory,
+        NotificationOwnershipScope,
+        NotificationRoutingConfig,
+        UserNotificationPreferences,
+    )
+
+    mock_port = MagicMock(spec=NotificationPort)
+    # Fail only on ntfy-info target (simulating 429), succeed on slack & critical
+    fail_targets = {"ntfy://ntfy.sh/hexaqueue-info-test"}
+
+    def _notify_side_effect(**kwargs: object) -> bool:
+        targets = kwargs.get("targets")
+        if not isinstance(targets, list):
+            return True
+        return not any(t in fail_targets for t in targets)
+
+    mock_port.notify.side_effect = _notify_side_effect
+    now = [1000.0]
+    routing = NotificationRoutingConfig(
+        ops_info=["ntfy://ntfy.sh/hexaqueue-info-test", "slack://info-chan"],
+        ops_critical=["ntfy://ntfy.sh/hexaqueue-crit-test"],
+        cooldown_seconds=0.0,
+    )
+    dispatcher = NotificationDispatcher(
+        notification_port=mock_port,
+        routing=routing,
+        clock=lambda: now[0],
+        circuit_base_cooldown=300.0,
+        circuit_max_cooldown=3600.0,
+    )
+
+    # First ops_info delivery: ntfy fails (opens ntfy circuit for 300s), slack succeeds!
+    res1 = dispatcher.dispatch_ops_alert(
+        NotificationAlertCategory.OPS_INFO, "k1", "Info", "Body"
+    )
+    assert res1 is True
+    assert mock_port.notify.call_count == 2
+
+    # Second ops_info within 300s: ntfy is skipped (OPEN), slack still delivers!
+    now[0] = 1100.0
+    res2 = dispatcher.dispatch_ops_alert(
+        NotificationAlertCategory.OPS_INFO, "k2", "Info 2", "Body"
+    )
+    assert res2 is True
+    assert mock_port.notify.call_count == 3
+
+    # Critical alert on separate topic is completely isolated and succeeds
+    res_crit = dispatcher.dispatch_ops_alert(
+        NotificationAlertCategory.OPS_CRITICAL, "c1", "Crit", "Body"
+    )
+    assert res_crit is True
+    assert mock_port.notify.call_count == 4
+
+    # At t=1300s (300s elapsed), HALF_OPEN single probe runs for ntfy; still failing -> 900s (15m)
+    now[0] = 1300.0
+    dispatcher.dispatch_ops_alert(
+        NotificationAlertCategory.OPS_INFO, "k3", "Info 3", "Body"
+    )
+    assert mock_port.notify.call_count == 6  # both ntfy probe + slack
+
+    # At t=1600s (only 300s after 2nd failure), ntfy is still OPEN (needs 900s)
+    now[0] = 1600.0
+    dispatcher.dispatch_ops_alert(
+        NotificationAlertCategory.OPS_INFO, "k4", "Info 4", "Body"
+    )
+    assert mock_port.notify.call_count == 7  # only slack
+
+    # Quota resets! At t=2200s (900s elapsed), HALF_OPEN probe succeeds and closes circuit
+    fail_targets.clear()
+    now[0] = 2200.0
+    dispatcher.dispatch_ops_alert(
+        NotificationAlertCategory.OPS_INFO, "k5", "Info 5", "Body"
+    )
+    assert mock_port.notify.call_count == 9  # ntfy probe succeeded + slack
+    states = dispatcher.circuit_states()
+    ntfy_state = next(v for k, v in states.items() if "ntfy.sh" in k)
+    assert ntfy_state["state"] == "closed"
+
+    # Verify ops_info_enabled=False suppresses OPS_INFO completely
+    dispatcher.update_routing(
+        NotificationRoutingConfig(
+            ops_info=["slack://info-chan"],
+            ops_info_enabled=False,
+            runs_default=["slack://runs"],
+            run_triggers=NotificationTrigger.ERRORS,
+            job_triggers=NotificationTrigger.NONE,
+        )
+    )
+    suppressed_info = dispatcher.dispatch_ops_alert(
+        NotificationAlertCategory.OPS_INFO, "k6", "Info 6", "Body"
+    )
+    assert suppressed_info is False
+
+    # Verify per-user preferences filtering in dispatcher
+    dispatcher.set_user_preferences(
+        UserNotificationPreferences(
+            user_id="alice",
+            targets=["slack://alice-dm"],
+            run_triggers=NotificationTrigger.TERMINAL,
+            job_triggers=NotificationTrigger.FAILED | NotificationTrigger.PREEMPTED,
+            ownership_scope=NotificationOwnershipScope.MINE,
+        )
+    )
+    job = JobSpec(id="j-1", run_id="r-1", name="task", command="echo", owner="alice")
+    run = RunSpec(id="r-1", name="run", jobs=[job], owner="alice")
+    # Job COMPLETED is suppressed, Job PREEMPTED delivers to alice
+    res_job_ok = dispatcher.dispatch_job_event(job, NotificationTrigger.COMPLETED)
+    assert res_job_ok == []
+    res_job_preempt = dispatcher.dispatch_job_event(job, NotificationTrigger.PREEMPTED)
+    assert res_job_preempt == [True]
+    # Run failed delivers to both default runs_default and alice's DM
+    res_run = dispatcher.dispatch_run_event(run, NotificationTrigger.FAILED)
+    assert res_run == [True, True]

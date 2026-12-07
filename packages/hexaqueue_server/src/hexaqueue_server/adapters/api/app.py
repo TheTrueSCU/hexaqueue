@@ -27,7 +27,10 @@ from hexaqueue_collateral.infra.gc import CollateralGcRunner
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.adapters.security.audit import InMemoryBoundaryAuditLoggerAdapter
 from hexaqueue_core.adapters.security.spiffe import PolicySpiffeAuthorizerAdapter
-from hexaqueue_core.domain.notification import NotificationRoutingConfig
+from hexaqueue_core.domain.notification import (
+    NotificationRoutingConfig,
+    UserNotificationPreferences,
+)
 from hexaqueue_core.domain.security import SpiffeAuthorizationPolicy
 from hexaqueue_core.domain.settings import SettingNamespace, SettingSource
 from hexaqueue_core.infra.notification import NotificationDispatcher
@@ -331,6 +334,10 @@ async def _hydrate_notification_settings(di: ContainerPort) -> None:
         dispatcher.update_routing(
             NotificationRoutingConfig.model_validate(resolved.values)
         )
+    for record in await settings_port.list_records():
+        if record.namespace.startswith("notifications:user:") and record.values:
+            prefs = UserNotificationPreferences.model_validate(record.values)
+            dispatcher.set_user_preferences(prefs)
 
 
 async def _hydrate_collateral_gc_settings(

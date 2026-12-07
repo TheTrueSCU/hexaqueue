@@ -184,3 +184,74 @@ def test_map_lifecycle_to_trigger_for_run() -> None:
 
     t_block = map_lifecycle_to_trigger(RunState.BLOCKED)
     assert t_block is None
+
+
+def test_user_notification_preferences_filtering_and_masking() -> None:
+    """Verify UserNotificationPreferences per-entity triggers, ownership scope, and masking."""
+    from hexaqueue_core.domain.notification import (
+        NotificationOwnershipScope,
+        UserNotificationPreferences,
+    )
+
+    prefs = UserNotificationPreferences(
+        user_id="alice",
+        targets=["ntfy://secret_tok@ntfy.sh/alice-alerts"],
+        run_triggers="TERMINAL",
+        job_triggers="FAILED,PREEMPTED",
+        ownership_scope=NotificationOwnershipScope.MINE,
+        owner_ids=["github-actions"],
+    )
+    masked = prefs.masked()
+    assert "secret_tok" not in masked.targets[0]
+
+    # Matches own terminal run (COMPLETED, FAILED, CANCELLED, etc.)
+    matched_run_ok = prefs.matches_event(
+        entity_kind="run", trigger=NotificationTrigger.COMPLETED, owner_id="alice"
+    )
+    assert matched_run_ok is True
+
+    # Matches followed owner_id (e.g. github-actions)
+    matched_ci_run = prefs.matches_event(
+        entity_kind="run",
+        trigger=NotificationTrigger.FAILED,
+        owner_id="github-actions",
+    )
+    assert matched_ci_run is True
+
+    # Job alerts ONLY fire on FAILED or PREEMPTED, NOT COMPLETED
+    matched_job_preempt = prefs.matches_event(
+        entity_kind="job", trigger=NotificationTrigger.PREEMPTED, owner_id="alice"
+    )
+    assert matched_job_preempt is True
+    suppressed_job_ok = prefs.matches_event(
+        entity_kind="job", trigger=NotificationTrigger.COMPLETED, owner_id="alice"
+    )
+    assert suppressed_job_ok is False
+
+    # Suppresses other owner's run when MINE
+    suppressed_other = prefs.matches_event(
+        entity_kind="run", trigger=NotificationTrigger.FAILED, owner_id="bob"
+    )
+    assert suppressed_other is False
+
+    # Project scope matches project_ids
+    proj_prefs = prefs.model_copy(
+        update={
+            "ownership_scope": NotificationOwnershipScope.PROJECT,
+            "project_ids": ["ml-team"],
+        }
+    )
+    matched_proj = proj_prefs.matches_event(
+        entity_kind="job",
+        trigger=NotificationTrigger.FAILED,
+        owner_id="bob",
+        project_id="ml-team",
+    )
+    assert matched_proj is True
+
+    # Disabled suppresses everything
+    disabled = prefs.model_copy(update={"enabled": False})
+    matched_disabled = disabled.matches_event(
+        entity_kind="run", trigger=NotificationTrigger.FAILED, owner_id="alice"
+    )
+    assert matched_disabled is False

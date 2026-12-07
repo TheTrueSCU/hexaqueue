@@ -1103,6 +1103,51 @@ def test_cluster_notify_status_set_test_commands() -> None:
         assert test_res.exit_code == 0
         assert "delivered" in test_res.output
 
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={
+            "user_id": "alice",
+            "enabled": True,
+            "targets": ["ntfy://********/alice"],
+            "run_triggers": 120,
+            "job_triggers": 48,
+            "ownership_scope": "mine",
+            "project_ids": [],
+            "owner_ids": ["github-actions"],
+        },
+    ) as mock_prefs_req:
+        prefs_show = runner.invoke(
+            app, ["cluster", "notify", "prefs-show", "--format", "json"]
+        )
+        assert prefs_show.exit_code == 0
+        assert "github-actions" in prefs_show.output
+
+        prefs_set = runner.invoke(
+            app,
+            [
+                "cluster",
+                "notify",
+                "prefs-set",
+                "--targets",
+                "ntfy://tok@ntfy.sh/alice",
+                "--run-triggers",
+                "TERMINAL",
+                "--job-triggers",
+                "FAILED,PREEMPTED",
+                "--scope",
+                "mine",
+                "--owners",
+                "github-actions",
+            ],
+        )
+        assert prefs_set.exit_code == 0
+        assert "updated" in prefs_set.output
+        assert mock_prefs_req.call_args.kwargs["payload"]["run_triggers"] == "TERMINAL"
+        assert (
+            mock_prefs_req.call_args.kwargs["payload"]["job_triggers"]
+            == "FAILED,PREEMPTED"
+        )
+
 
 def test_cluster_pool_cmd_remote_failure() -> None:
     """Verify 'hq cluster pool' propagates exit code when remote SSH command fails."""

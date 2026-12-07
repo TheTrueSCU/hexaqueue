@@ -14,7 +14,8 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from hexastack_core.ports.logging import LoggingPort
 from hexastack_core.ports.notification import (
@@ -28,8 +29,20 @@ from hexaqueue_core.domain.notification import (
     NotificationPolicy,
     NotificationRoutingConfig,
     NotificationTrigger,
+    UserNotificationPreferences,
+    _mask_apprise_url,
 )
 from hexaqueue_core.domain.run import RunSpec
+
+
+@dataclass
+class _TargetCircuitState:
+    """Per-target delivery circuit breaker state."""
+
+    state: Literal["closed", "open", "half_open"] = "closed"
+    failure_count: int = 0
+    next_probe_at: float = 0.0
+    probe_in_flight: bool = False
 
 
 class NotificationDispatcher:
@@ -47,6 +60,8 @@ class NotificationDispatcher:
         routing: NotificationRoutingConfig | None = None,
         clock: Callable[[], float] = time.monotonic,
         logger: LoggingPort | None = None,
+        circuit_base_cooldown: float = 300.0,
+        circuit_max_cooldown: float = 3600.0,
     ) -> None:
         """Initialize notification dispatcher.
 
@@ -57,14 +72,25 @@ class NotificationDispatcher:
             routing: Category-routed Apprise configuration and deduplication cooldown.
             clock: Monotonic clock callable for operational alert deduplication.
             logger: Optional DI LoggingPort for delivery diagnostics.
+            circuit_base_cooldown: Initial circuit-open cooldown in seconds (default 300s / 5m).
+            circuit_max_cooldown: Maximum capped circuit-open cooldown in seconds (default 3600s / 60m).
         """
         self._port = notification_port
         self._default_policies = list(default_policies or [])
+        self._default_job_policies = list(default_policies or [])
         self._routing = routing or NotificationRoutingConfig()
         self._clock = clock
         self._logger = logger
+        self._circuit_base_cooldown = max(0.0, circuit_base_cooldown)
+        self._circuit_max_cooldown = max(
+            self._circuit_base_cooldown, circuit_max_cooldown
+        )
         self._dedup_lock = threading.Lock()
         self._last_ops_alerts: dict[tuple[NotificationAlertCategory, str], float] = {}
+        self._circuit_lock = threading.Lock()
+        self._circuits: dict[str, _TargetCircuitState] = {}
+        self._user_prefs_lock = threading.Lock()
+        self._user_preferences: dict[str, UserNotificationPreferences] = {}
 
     @property
     def is_enabled(self) -> bool:
@@ -82,17 +108,58 @@ class NotificationDispatcher:
         return self._routing
 
     def update_routing(self, routing: NotificationRoutingConfig) -> None:
-        """Update active routing configuration and default run fallback policy at runtime."""
+        """Update active routing configuration and default run/job fallback policies at runtime."""
         self._routing = routing
-        if routing.runs_default:
+        if routing.runs_default and routing.run_triggers != NotificationTrigger.NONE:
             self._default_policies = [
                 NotificationPolicy(
                     targets=list(routing.runs_default),
-                    triggers=NotificationTrigger.TERMINAL,
+                    triggers=routing.run_triggers,
                 )
             ]
         else:
             self._default_policies = []
+        if routing.runs_default and routing.job_triggers != NotificationTrigger.NONE:
+            self._default_job_policies = [
+                NotificationPolicy(
+                    targets=list(routing.runs_default),
+                    triggers=routing.job_triggers,
+                )
+            ]
+        else:
+            self._default_job_policies = []
+
+    def set_user_preferences(self, prefs: UserNotificationPreferences) -> None:
+        """Register or update per-user notification filter preferences at runtime."""
+        with self._user_prefs_lock:
+            self._user_preferences[prefs.user_id] = prefs
+
+    def get_user_preferences(self, user_id: str) -> UserNotificationPreferences | None:
+        """Return registered notification preferences for ``user_id``, if any."""
+        with self._user_prefs_lock:
+            return self._user_preferences.get(user_id)
+
+    def remove_user_preferences(self, user_id: str) -> bool:
+        """Remove registered notification preferences for ``user_id``."""
+        with self._user_prefs_lock:
+            return self._user_preferences.pop(user_id, None) is not None
+
+    def list_user_preferences(self) -> list[UserNotificationPreferences]:
+        """Return all registered per-user notification preferences."""
+        with self._user_prefs_lock:
+            return list(self._user_preferences.values())
+
+    def circuit_states(self) -> dict[str, dict[str, Any]]:
+        """Return masked per-target circuit breaker states for diagnostics."""
+        with self._circuit_lock:
+            return {
+                ("__default__" if key == "__default__" else _mask_apprise_url(key)): {
+                    "state": entry.state,
+                    "failure_count": entry.failure_count,
+                    "next_probe_at": entry.next_probe_at,
+                }
+                for key, entry in self._circuits.items()
+            }
 
     def dispatch_ops_alert(
         self,
@@ -119,6 +186,11 @@ class NotificationDispatcher:
         """
         if self._port is None:
             return False
+        if (
+            category == NotificationAlertCategory.OPS_INFO
+            and not self._routing.ops_info_enabled
+        ):
+            return False
         targets = self._routing.targets_for_category(category)
         if not targets:
             return False
@@ -133,22 +205,13 @@ class NotificationDispatcher:
                     return False
                 self._last_ops_alerts[key] = now
 
-        try:
-            return bool(
-                self._port.notify(
-                    title=title,
-                    body=body,
-                    priority=priority,
-                    tags=list(tags or [category.value, "hexaqueue"]),
-                    targets=targets,
-                )
-            )
-        except Exception as exc:  # noqa: BLE001
-            if self._logger is not None:
-                self._logger.debug(
-                    f"Operational alert delivery failed ({category}): {exc}"
-                )
-            return False
+        return self._deliver_notification(
+            title=title,
+            body=body,
+            priority=priority,
+            tags=list(tags or [category.value, "hexaqueue"]),
+            targets=targets,
+        )
 
     async def async_dispatch_ops_alert(
         self,
@@ -190,7 +253,7 @@ class NotificationDispatcher:
         if not self._port:
             return []
 
-        policies = job.notifications or self._default_policies
+        policies = job.notifications or self._default_job_policies
         results: list[bool] = []
         context = dict(details or {})
 
@@ -212,6 +275,16 @@ class NotificationDispatcher:
             )
             results.append(delivered)
 
+        results.extend(
+            self._dispatch_user_filtered_event(
+                entity_kind="job",
+                trigger=trigger,
+                owner_id=job.owner,
+                title=f"[Hexaqueue] Job {job.name} ({job.id}): {trigger.name}",
+                body=self._format_job_body(job, trigger, context, None),
+                tags=[trigger.name.lower(), "job", "hexaqueue"],
+            )
+        )
         return results
 
     def dispatch_run_event(
@@ -255,6 +328,16 @@ class NotificationDispatcher:
             )
             results.append(delivered)
 
+        results.extend(
+            self._dispatch_user_filtered_event(
+                entity_kind="run",
+                trigger=trigger,
+                owner_id=run.owner,
+                title=f"[Hexaqueue] Run {run.name} ({run.id}): {trigger.name}",
+                body=self._format_run_body(run, trigger, context, None),
+                tags=[trigger.name.lower(), "run", "hexaqueue"],
+            )
+        )
         return results
 
     def dispatch_step_event(
@@ -379,6 +462,123 @@ class NotificationDispatcher:
             self.dispatch_step_event, workflow_id, step_name, trigger, policies, details
         )
 
+    def _dispatch_user_filtered_event(
+        self,
+        *,
+        entity_kind: Literal["run", "job", "step"],
+        trigger: NotificationTrigger,
+        owner_id: str | None,
+        title: str,
+        body: str,
+        tags: list[str],
+    ) -> list[bool]:
+        """Evaluate registered per-user preferences and deliver matching alerts."""
+        with self._user_prefs_lock:
+            all_prefs = list(self._user_preferences.values())
+        if not all_prefs:
+            return []
+        priority = (
+            NotificationPriority.HIGH
+            if trigger in NotificationTrigger.ERRORS
+            else NotificationPriority.NORMAL
+        )
+        results: list[bool] = []
+        for prefs in all_prefs:
+            if not prefs.matches_event(
+                entity_kind=entity_kind,
+                trigger=trigger,
+                owner_id=owner_id,
+            ):
+                continue
+            delivered = self._deliver_notification(
+                title=title,
+                body=body,
+                priority=priority,
+                tags=tags,
+                targets=prefs.targets,
+            )
+            results.append(delivered)
+        return results
+
+    def _allow_target(self, target_key: str, now: float) -> bool:
+        """Check and update per-target circuit breaker before a delivery attempt."""
+        with self._circuit_lock:
+            entry = self._circuits.get(target_key)
+            if entry is None or entry.state == "closed":
+                return True
+            if entry.state == "open":
+                if now >= entry.next_probe_at:
+                    entry.state = "half_open"
+                    entry.probe_in_flight = True
+                    return True
+                return False
+            if entry.probe_in_flight:
+                return False
+            entry.probe_in_flight = True
+            return True
+
+    def _record_target_success(self, target_key: str) -> None:
+        """Close the per-target circuit breaker after a successful delivery."""
+        with self._circuit_lock:
+            entry = self._circuits.get(target_key)
+            if entry is not None:
+                entry.state = "closed"
+                entry.failure_count = 0
+                entry.next_probe_at = 0.0
+                entry.probe_in_flight = False
+
+    def _record_target_failure(self, target_key: str, now: float) -> None:
+        """Open the per-target circuit breaker with bounded exponential backoff."""
+        with self._circuit_lock:
+            entry = self._circuits.setdefault(target_key, _TargetCircuitState())
+            entry.failure_count += 1
+            entry.state = "open"
+            entry.probe_in_flight = False
+            cooldown = min(
+                self._circuit_max_cooldown,
+                self._circuit_base_cooldown * (3.0 ** (entry.failure_count - 1)),
+            )
+            entry.next_probe_at = now + cooldown
+
+    def _deliver_single_target(
+        self,
+        *,
+        target_key: str,
+        targets_arg: list[str] | None,
+        title: str,
+        body: str,
+        priority: NotificationPriority,
+        tags: list[str],
+    ) -> bool:
+        """Deliver to a single target (or default port) guarded by its circuit breaker."""
+        if self._port is None:
+            return False
+        now = self._clock()
+        if not self._allow_target(target_key, now):
+            return False
+        try:
+            ok = bool(
+                self._port.notify(
+                    title=title,
+                    body=body,
+                    priority=priority,
+                    tags=tags,
+                    targets=targets_arg,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            if self._logger is not None:
+                self._logger.debug(
+                    f"Notification delivery failed ({target_key}): {exc}"
+                )
+            self._record_target_failure(target_key, now)
+            return False
+        if ok:
+            self._record_target_success(target_key)
+        else:
+            self._record_target_failure(target_key, now)
+        return ok
+
     def _deliver_notification(
         self,
         title: str,
@@ -387,7 +587,7 @@ class NotificationDispatcher:
         tags: list[str],
         targets: list[str],
     ) -> bool:
-        """Deliver notification payload to underlying NotificationPort.
+        """Deliver notification payload to underlying NotificationPort with per-target isolation.
 
         Args:
             title: Headline or alert summary.
@@ -397,24 +597,38 @@ class NotificationDispatcher:
             targets: Destination URLs for ad-hoc routing.
 
         Returns:
-            True if delivered successfully, False otherwise.
+            True if delivered to at least one target, False otherwise.
 
         Notes/Architectural Intent:
-            Passes ad-hoc destination targets directly to `NotificationPort.notify(..., targets=...)`
-            without mutating adapter singleton state.
+            Passes each destination target individually to `NotificationPort.notify(..., targets=[target])`
+            guarded by a per-target circuit breaker so rate-limits (e.g. HTTP 429 on ntfy.sh)
+            on one topic never suppress other targets or categories.
         """
         if self._port is None:
             return False
 
-        return bool(
-            self._port.notify(
+        if not targets:
+            return self._deliver_single_target(
+                target_key="__default__",
+                targets_arg=None,
                 title=title,
                 body=body,
                 priority=priority,
                 tags=tags,
-                targets=targets or None,
             )
-        )
+
+        any_delivered = False
+        for target in targets:
+            if self._deliver_single_target(
+                target_key=target,
+                targets_arg=[target],
+                title=title,
+                body=body,
+                priority=priority,
+                tags=tags,
+            ):
+                any_delivered = True
+        return any_delivered
 
     def _calculate_priority(
         self,
