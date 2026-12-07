@@ -46,6 +46,7 @@ from hexaqueue_core.domain.notification import (
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_dashboard.adapters.ui.components import (
     action_group_row,
+    configure_responsive_drawer,
     render_kv_strip,
 )
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
@@ -877,9 +878,7 @@ async def open_node_inspection_drawer(
     )
     with (
         host_ctx,
-        ui.dialog().props(
-            'position=right full-height :maximized="$q.screen.lt.sm"'
-        ) as drawer,
+        configure_responsive_drawer(ui.dialog()) as drawer,
         ui.card().classes(
             "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
         ),

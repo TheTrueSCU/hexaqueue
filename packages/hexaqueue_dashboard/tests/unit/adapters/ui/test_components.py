@@ -70,3 +70,24 @@ def test_render_kv_strip_renders_pairs_and_skips_empty(monkeypatch) -> None:
     comp_mod.render_kv_strip([("Desired", 2), ("Ready", "1")])
     assert labels == ["Desired:", "2", "Ready:", "1"]
     assert any("flex-wrap" in cls for cls in row_classes)
+
+
+def test_configure_responsive_drawer_adds_props_and_class() -> None:
+    """Verify configure_responsive_drawer attaches position/full-height and hq-mobile-dialog."""
+    props_seen: list[str] = []
+    classes_seen: list[str] = []
+
+    class _FakeDialog:
+        def props(self, p: str):
+            props_seen.append(p)
+            return self
+
+        def classes(self, c: str):
+            classes_seen.append(c)
+            return self
+
+    dlg = _FakeDialog()
+    res = comp_mod.configure_responsive_drawer(dlg)
+    assert res is dlg
+    assert props_seen == ["position=right full-height"]
+    assert classes_seen == ["hq-mobile-dialog"]

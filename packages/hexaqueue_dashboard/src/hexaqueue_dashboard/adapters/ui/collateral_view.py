@@ -40,6 +40,7 @@ from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_dashboard.adapters.ui.components import (
     action_group_row,
+    configure_responsive_drawer,
     render_kv_strip,
     toolbar_row,
 )
@@ -526,9 +527,7 @@ def open_collateral_inspection_drawer(
     )
     with (
         host_ctx,
-        ui.dialog().props(
-            'position=right full-height :maximized="$q.screen.lt.sm"'
-        ) as drawer,
+        configure_responsive_drawer(ui.dialog()) as drawer,
         ui.card().classes(
             "w-full sm:w-[480px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
         ),

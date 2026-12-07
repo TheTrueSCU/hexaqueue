@@ -35,7 +35,10 @@ from hexaqueue_core.domain.explainability import SchedulingDecisionReport
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.ports.logging import LogChunk
-from hexaqueue_dashboard.adapters.ui.components import render_kv_strip
+from hexaqueue_dashboard.adapters.ui.components import (
+    configure_responsive_drawer,
+    render_kv_strip,
+)
 from hexaqueue_dashboard.adapters.ui.logs_view import render_live_log_viewer
 from hexaqueue_dashboard.adapters.ui.state import ActiveDrawerState, DrawerUIState
 from hexaqueue_dashboard.adapters.ui.status import (
@@ -1191,9 +1194,7 @@ async def open_job_inspection_drawer(
 
     with (
         host_ctx,
-        ui.dialog().props(
-            'position=right full-height :maximized="$q.screen.lt.sm"'
-        ) as drawer,
+        configure_responsive_drawer(ui.dialog()) as drawer,
         ui.card().classes(
             "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
         ) as card,
@@ -1256,9 +1257,7 @@ async def open_run_inspection_drawer(
 
     with (
         host_ctx,
-        ui.dialog().props(
-            'position=right full-height :maximized="$q.screen.lt.sm"'
-        ) as drawer,
+        configure_responsive_drawer(ui.dialog()) as drawer,
         ui.card().classes(
             "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
         ) as card,
@@ -1475,9 +1474,7 @@ async def open_group_inspection_drawer(
 
     with (
         host_ctx,
-        ui.dialog().props(
-            'position=right full-height :maximized="$q.screen.lt.sm"'
-        ) as drawer,
+        configure_responsive_drawer(ui.dialog()) as drawer,
         ui.card().classes(
             "w-full sm:w-[520px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
         ) as card,
