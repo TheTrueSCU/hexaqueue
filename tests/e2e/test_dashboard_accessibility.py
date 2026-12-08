@@ -142,6 +142,10 @@ async def _assert_layout_geometry_invariants(
     page: Page, view_name: str, viewport_width: int
 ) -> None:
     """Assert zero horizontal overflow, zero clipped controls, and WCAG 2.5.8 target size."""
+    if viewport_width < 768:
+        await page.wait_for_function(
+            "() => document.querySelectorAll('.hq-responsive-table:not(.q-table--grid)').length === 0"
+        )
     report = await page.evaluate(
         """(vpWidth) => {
             const scrollWidth = document.documentElement.scrollWidth;
