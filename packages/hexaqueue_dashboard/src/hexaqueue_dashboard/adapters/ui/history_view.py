@@ -567,7 +567,9 @@ def _render_history_controls(
             "Timeline",
             on_click=lambda: on_scope_change("timeline"),
             color="primary" if history_state.kind == "timeline" else "grey-8",
-        ).props('size="sm" aria-label="Explore activity timeline Gantt"')
+        ).props('size="sm" aria-label="Explore activity timeline Gantt"').classes(
+            "max-sm:hidden"
+        )
 
         ui.input(
             label="History Search",

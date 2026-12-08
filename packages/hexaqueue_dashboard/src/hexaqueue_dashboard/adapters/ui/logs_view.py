@@ -169,7 +169,7 @@ def render_live_log_viewer(
                     icon="open_in_new",
                     on_click=lambda: ui.navigate.to(full_page_url, new_tab=True),
                 ).props(
-                    'flat dense size=sm color="grey-3" '
+                    'flat size=sm color="grey-3" '
                     'aria-label="Open dedicated live log page"'
                 )
 
@@ -199,9 +199,9 @@ def render_live_log_viewer(
             "Refresh Logs",
             icon="refresh",
             on_click=_refresh_logs,
-        ).props(
-            'flat dense size=sm color="grey-3" aria-label="Refresh job logs"'
-        ).classes("mt-1")
+        ).props('flat size=sm color="grey-3" aria-label="Refresh job logs"').classes(
+            "mt-1"
+        )
 
         if hasattr(ui, "timer") and not is_terminal:
             timer = ui.timer(2.0, _refresh_logs, active=effective_live_tail)

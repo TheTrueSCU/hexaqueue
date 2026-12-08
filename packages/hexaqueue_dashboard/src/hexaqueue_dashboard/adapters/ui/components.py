@@ -88,8 +88,29 @@ def render_kv_strip(
                 active_ui.label(str(val)).classes(value_classes)
 
 
+def configure_responsive_drawer(dialog: Any) -> Any:
+    """Configure a NiceGUI right-side ``ui.dialog`` to maximize on ``< 600px`` phones.
+
+    Args:
+        dialog: NiceGUI ``ui.dialog`` instance.
+
+    Returns:
+        The configured dialog instance.
+
+    Notes/Architectural Intent:
+        Tags the dialog with ``hq-mobile-dialog`` so ``static/responsive_layout.js``
+        can toggle Quasar's ``maximized`` prop reactively via ``matchMedia``.
+    """
+    if hasattr(dialog, "props"):
+        dialog = dialog.props("position=right full-height")
+    if hasattr(dialog, "classes"):
+        dialog = dialog.classes("hq-mobile-dialog")
+    return dialog
+
+
 __all__ = [
     "action_group_row",
+    "configure_responsive_drawer",
     "render_kv_strip",
     "toolbar_row",
 ]

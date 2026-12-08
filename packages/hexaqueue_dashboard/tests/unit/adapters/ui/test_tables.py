@@ -24,12 +24,12 @@ def test_mark_secondary_columns_adds_responsive_classes_immutably() -> None:
 
     assert "classes" not in original[1] or original[1]["classes"] == "font-mono"
     assert "classes" not in updated[0]
-    assert updated[1]["classes"] == "font-mono hidden md:table-cell"
-    assert updated[1]["headerClasses"] == "text-left hidden md:table-cell"
+    assert updated[1]["classes"] == "font-mono max-lg:hidden"
+    assert updated[1]["headerClasses"] == "text-left max-lg:hidden"
 
     # Idempotent if called again
     updated_twice = tables_mod.mark_secondary_columns(updated, {"owner"})
-    assert updated_twice[1]["classes"] == "font-mono hidden md:table-cell"
+    assert updated_twice[1]["classes"] == "font-mono max-lg:hidden"
 
 
 def test_build_mobile_card_slot_includes_selection_badges_actions_and_click() -> None:
@@ -63,6 +63,7 @@ def test_create_responsive_table_wraps_overflow_and_sets_grid_prop(
 ) -> None:
     """Verify create_responsive_table wraps table in overflow-x-auto and sets :grid."""
     col_classes: list[str] = []
+    table_classes: list[str] = []
     table_props: list[str] = []
     created_tables: list[object] = []
 
@@ -72,6 +73,10 @@ def test_create_responsive_table_wraps_overflow_and_sets_grid_prop(
             return self
 
     class _RecordingTable(fake_table):
+        def classes(self, cls: str = "", *_args: object):
+            table_classes.append(cls)
+            return self
+
         def props(self, prop_str: str = "", *_args: object):
             table_props.append(prop_str)
             return self
@@ -103,7 +108,8 @@ def test_create_responsive_table_wraps_overflow_and_sets_grid_prop(
     )
 
     assert "w-full overflow-x-auto" in col_classes
-    assert ':grid="$q.screen.lt.sm" dense flat' in table_props
-    assert table.columns[1]["classes"] == "hidden md:table-cell"
+    assert "hq-responsive-table" in table_classes[0]
+    assert "dense flat" in table_props
+    assert table.columns[1]["classes"] == "max-lg:hidden"
     assert "item" in table.slots
     assert created_tables[0] is table

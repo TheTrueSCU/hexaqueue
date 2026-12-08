@@ -13,8 +13,8 @@ from typing import Any
 
 from nicegui import ui
 
-_RESPONSIVE_GRID_PROP = ':grid="$q.screen.lt.sm"'
-_SECONDARY_CELL_CLASS = "hidden md:table-cell"
+_RESPONSIVE_TABLE_CLASS = "hq-responsive-table"
+_SECONDARY_CELL_CLASS = "max-lg:hidden"
 
 
 def _merge_css_classes(existing: object, addition: str) -> str:
@@ -33,19 +33,19 @@ def mark_secondary_columns(
     columns: list[dict[str, object]],
     secondary_names: Collection[str],
 ) -> list[dict[str, object]]:
-    """Return column definitions with ``hidden md:table-cell`` on secondary columns.
+    """Return column definitions with ``max-lg:hidden`` on secondary columns.
 
     Args:
         columns: Original NiceGUI/Quasar table column definitions.
-        secondary_names: Column ``name`` values to hide on narrow ``sm`` tables.
+        secondary_names: Column ``name`` values to hide on narrow ``sm``/``md`` tables.
 
     Returns:
         New list of column dictionaries with responsive classes applied.
 
     Notes/Architectural Intent:
-        Keeps primary identifiers, status badges, and actions visible in narrow
-        table mode while full details remain available in Quasar mobile grid
-        cards (``< 600px``) and slide-over inspection drawers.
+        Uses ``max-lg:hidden`` rather than ``hidden lg:table-cell`` because
+        Quasar's ``.hidden`` utility sets ``display: none !important`` and
+        would otherwise override ``lg:table-cell`` on desktop/laptop screens.
     """
     secondary_set = set(secondary_names)
     result: list[dict[str, object]] = []
@@ -135,8 +135,8 @@ def build_mobile_card_slot(
                 </div>"""
 
     return f"""
-        <div class="q-pa-xs col-xs-12 col-sm-6">
-            <q-card flat bordered class="bg-slate-900 border-slate-700 text-slate-100 p-3 w-full{cursor_cls}"{click_attr}>
+        <div class="q-pa-xs col-xs-12 col-sm-6 max-w-full min-w-0">
+            <q-card flat bordered class="bg-slate-900 border-slate-700 text-slate-100 p-3 w-full max-w-full overflow-hidden{cursor_cls}"{click_attr}>
                 <div class="flex items-start justify-between gap-2">
                     <div class="flex items-start gap-2 min-w-0">{checkbox_block}
                         <div class="min-w-0">
@@ -151,7 +151,7 @@ def build_mobile_card_slot(
                     <template v-for="col in props.cols" :key="col.name">
                         <div v-if="![{excluded_js}].includes(col.name)" class="min-w-0">
                             <div class="text-slate-400 text-[11px]">{{{{ col.label }}}}</div>
-                            <div class="font-mono text-slate-100 break-words whitespace-pre-line">{{{{ col.value }}}}</div>
+                            <div class="font-mono text-slate-100 break-all whitespace-pre-line">{{{{ col.value }}}}</div>
                         </div>
                     </template>
                 </div>{actions_block}
@@ -212,9 +212,7 @@ def create_responsive_table(
         table_kwargs["selection"] = selection
 
     active_ui = ui if ui_mod is None else ui_mod
-    combined_props = (
-        f"{_RESPONSIVE_GRID_PROP} {props}".strip() if props else _RESPONSIVE_GRID_PROP
-    )
+    combined_classes = _merge_css_classes(classes, _RESPONSIVE_TABLE_CLASS)
     wrapper_fn = getattr(active_ui, "column", None) or getattr(active_ui, "row", None)
     if wrapper_fn is not None:
         with wrapper_fn().classes("w-full overflow-x-auto"):
@@ -222,9 +220,9 @@ def create_responsive_table(
     else:
         table = active_ui.table(**table_kwargs)
     if hasattr(table, "classes"):
-        table = table.classes(classes)
-    if hasattr(table, "props"):
-        table = table.props(combined_props)
+        table = table.classes(combined_classes)
+    if props and hasattr(table, "props"):
+        table = table.props(props)
     if mobile_card_slot and hasattr(table, "add_slot"):
         table.add_slot("item", mobile_card_slot)
     return table

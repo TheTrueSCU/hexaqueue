@@ -133,25 +133,61 @@ async def run_axe_scan(page: Page) -> list[dict[str, Any]]:
     return json.loads(results_json)
 
 
-async def _assert_no_horizontal_overflow(page: Page, view_name: str) -> None:
-    """Assert that the document does not overflow horizontally on the current viewport."""
-    metrics = await page.evaluate(
-        "() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })"
+async def _assert_layout_geometry_invariants(
+    page: Page, view_name: str, viewport_width: int
+) -> None:
+    """Assert zero horizontal overflow, zero clipped controls, and WCAG 2.5.8 target size."""
+    report = await page.evaluate(
+        """(vpWidth) => {
+            const scrollWidth = document.documentElement.scrollWidth;
+            const innerWidth = window.innerWidth;
+            const clipped = [];
+            const undersized = [];
+            const controls = document.querySelectorAll('button, [role="button"]');
+            for (const el of controls) {
+                if (el.getAttribute('aria-hidden') === 'true') continue;
+                const style = window.getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden') continue;
+                const r = el.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0) continue;
+                if (r.left < -1 || r.right > vpWidth + 1) {
+                    clipped.push({
+                        label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
+                        left: r.left,
+                        right: r.right,
+                    });
+                }
+                if (r.width < 24 || r.height < 24) {
+                    undersized.push({
+                        label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
+                        width: r.width,
+                        height: r.height,
+                    });
+                }
+            }
+            return { scrollWidth, innerWidth, clipped, undersized };
+        }""",
+        viewport_width,
     )
-    scroll_width = int(metrics["scrollWidth"])
-    inner_width = int(metrics["innerWidth"])
+    scroll_width = int(report["scrollWidth"])
+    inner_width = int(report["innerWidth"])
     assert scroll_width <= inner_width, (
         f"Horizontal page overflow on {view_name}: "
         f"scrollWidth={scroll_width} > innerWidth={inner_width}"
     )
+    assert report["clipped"] == [], (
+        f"Controls clipped outside {viewport_width}px on {view_name}: {report['clipped']}"
+    )
+    assert report["undersized"] == [], (
+        f"Interactive controls below 24x24px WCAG 2.5.8 target size on {view_name}: {report['undersized']}"
+    )
 
 
-async def _assert_wcag_and_no_overflow(
-    page: Page, view_name: str, *, check_overflow: bool = False
+async def _assert_wcag_and_layout(
+    page: Page, view_name: str, viewport_width: int
 ) -> None:
-    """Run axe-core WCAG 2.1 AA check and optional zero-overflow check."""
-    if check_overflow:
-        await _assert_no_horizontal_overflow(page, view_name)
+    """Run DOM layout geometry invariants and axe-core WCAG 2.1 AA audit."""
+    await _assert_layout_geometry_invariants(page, view_name, viewport_width)
     violations = await run_axe_scan(page)
     critical = [v for v in violations if v.get("impact") in ("critical", "serious")]
     crit_count = len(critical)
@@ -179,23 +215,35 @@ async def test_dashboard_ui_wcag_accessibility(
 
 @pytest.mark.e2e
 @pytest.mark.asyncio
-async def test_dashboard_ui_mobile_responsive_and_wcag(
+@pytest.mark.parametrize(
+    "viewport",
+    [(390, 844), (667, 375), (768, 1024), (1280, 720)],
+    ids=[
+        "mobile-portrait",
+        "mobile-landscape-sm",
+        "tablet-md",
+        "laptop-lg",
+    ],
+)
+async def test_dashboard_ui_responsive_matrix(
     dashboard_server: str,
+    viewport: tuple[int, int],
 ) -> None:
-    """Verify 390x844 mobile viewport has zero horizontal overflow and passes WCAG 2.1 AA.
+    """Verify responsive layout, breakpoint column rules, drawer bounds, and WCAG 2.1 AA across 4 viewports.
 
     Args:
         dashboard_server: Base URL to the running `/dashboard/ui` endpoint.
+        viewport: ``(width, height)`` viewport tuple.
     """
+    vp_width, vp_height = viewport
+    tag = f"{vp_width}x{vp_height}"
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
-        page = await browser.new_page(viewport={"width": 390, "height": 844})
+        page = await browser.new_page(viewport={"width": vp_width, "height": vp_height})
         try:
             await page.goto(dashboard_server)
             await expect(page.get_by_text("Hexaqueue Operator Sign In")).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile login screen", check_overflow=True
-            )
+            await _assert_wcag_and_layout(page, f"{tag} login screen", vp_width)
 
             await page.get_by_label("Username").fill("e2e-admin")
             await page.get_by_label("Web Password / CI Token").fill("e2e-secret-pass")
@@ -205,64 +253,74 @@ async def test_dashboard_ui_mobile_responsive_and_wcag(
 
             await expect(page.get_by_text("Hexaqueue Operator Console")).to_be_visible()
             await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile Jobs view", check_overflow=True
-            )
 
-            await page.get_by_role("button", name="Switch to Runs and DAG view").click()
-            await expect(page.get_by_text("Runs & DAG Tree")).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile Runs & DAG view", check_overflow=True
-            )
+            if vp_width < 768:
+                await expect(page.locator(".q-table__grid-content")).to_be_visible()
+            elif vp_width < 1024:
+                await expect(
+                    page.get_by_role("columnheader", name="Name")
+                ).to_be_visible()
+                await expect(page.locator("th", has_text="Owner")).to_be_hidden()
+            else:
+                await expect(
+                    page.get_by_role("columnheader", name="Run ID")
+                ).to_be_visible()
+                await expect(
+                    page.get_by_role("columnheader", name="Owner")
+                ).to_be_visible()
 
-            await page.get_by_role(
-                "button", name="Switch to Active Nodes and Topology view"
-            ).click()
-            await expect(
-                page.get_by_text("Cluster Topology", exact=True)
-            ).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile Active Nodes & Topology view", check_overflow=True
-            )
+            await _assert_wcag_and_layout(page, f"{tag} Jobs view", vp_width)
 
-            await page.get_by_role(
-                "button", name="Switch to History Explorer view"
-            ).click()
-            await expect(
-                page.get_by_text("History Explorer", exact=True)
-            ).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile History Explorer view", check_overflow=True
-            )
-
-            await page.get_by_role(
-                "button", name="Switch to Fair-Share and Quotas view"
-            ).click()
-            await expect(
-                page.get_by_text("Fair-Share & OCI Pool Quotas")
-            ).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile Fair-Share view", check_overflow=True
-            )
-
-            await page.get_by_role(
-                "button", name="Switch to Collateral and Quarantine view"
-            ).click()
-            await expect(
-                page.get_by_text("Collateral & Quarantine", exact=True)
-            ).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile Collateral & Quarantine view", check_overflow=True
-            )
+            for btn_name, expected_heading, exact in (
+                ("Switch to Runs and DAG view", "Runs & DAG Tree", False),
+                ("Switch to Active Nodes and Topology view", "Cluster Topology", True),
+                ("Switch to History Explorer view", "History Explorer", True),
+                (
+                    "Switch to Fair-Share and Quotas view",
+                    "Fair-Share & OCI Pool Quotas",
+                    False,
+                ),
+                (
+                    "Switch to Collateral and Quarantine view",
+                    "Collateral & Quarantine",
+                    True,
+                ),
+            ):
+                await page.get_by_role("button", name=btn_name).click()
+                await expect(
+                    page.get_by_text(expected_heading, exact=exact).last
+                ).to_be_visible()
+                if expected_heading == "History Explorer":
+                    timeline_btn = page.get_by_role(
+                        "button", name="Explore activity timeline Gantt"
+                    )
+                    if vp_width < 640:
+                        await expect(timeline_btn).to_be_hidden()
+                    else:
+                        await expect(timeline_btn).to_be_visible()
+                await _assert_wcag_and_layout(
+                    page, f"{tag} {expected_heading}", vp_width
+                )
 
             await page.get_by_role("button", name="Switch to Jobs view").click()
             await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
             await page.get_by_role("button", name="Inspect job a11y-job-1").click()
             await page.mouse.move(0, 0)
-            await page.wait_for_timeout(350)
+            await page.wait_for_timeout(550)
             await expect(page.get_by_text("Scheduler Explainability")).to_be_visible()
-            await _assert_wcag_and_no_overflow(
-                page, "mobile Job Inspection Drawer", check_overflow=True
+            drawer_card = page.locator(".q-dialog .q-card").last
+            drawer_box = await drawer_card.bounding_box()
+            assert drawer_box is not None, "Expected visible drawer card bounding box"
+            max_drawer_w = vp_width + 1 if vp_width < 640 else 525
+            assert drawer_box["width"] <= max_drawer_w, (
+                f"{tag} slide-over drawer wider than {max_drawer_w}px: {drawer_box}"
+            )
+            assert (
+                drawer_box["x"] >= -1
+                and drawer_box["x"] + drawer_box["width"] <= vp_width + 1
+            ), f"{tag} slide-over drawer clipped horizontally: {drawer_box}"
+            await _assert_wcag_and_layout(
+                page, f"{tag} Job Inspection Drawer", vp_width
             )
         finally:
             await browser.close()
@@ -292,6 +350,8 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
     await expect(page.locator("#hq-live-badge")).to_be_visible()
     await expect(page.locator("#hq-live-text")).to_contain_text("Connected")
     await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Run ID")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Owner")).to_be_visible()
 
     console_violations = await run_axe_scan(page)
     critical_console = [
@@ -335,7 +395,7 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
 
     # 2d. Switch to History Explorer view and audit under WCAG 2.1 AA
     await page.get_by_role("button", name="Switch to History Explorer view").click()
-    await expect(page.get_by_text("History Explorer", exact=True)).to_be_visible()
+    await expect(page.get_by_text("History Explorer", exact=True).last).to_be_visible()
 
     history_violations = await run_axe_scan(page)
     critical_history = [
@@ -396,6 +456,8 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
 
     await page.get_by_role("button", name="Switch to Jobs view").click()
     await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Run ID")).to_be_visible()
+    await expect(page.get_by_role("columnheader", name="Owner")).to_be_visible()
 
     # 3. Open the Job Inspection Drawer and audit under WCAG 2.1 AA
     await page.get_by_role("button", name="Inspect job a11y-job-1").click()

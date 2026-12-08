@@ -40,6 +40,7 @@ from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_dashboard.adapters.ui.components import (
     action_group_row,
+    configure_responsive_drawer,
     render_kv_strip,
     toolbar_row,
 )
@@ -349,7 +350,12 @@ def _open_delete_dialog(
 ) -> None:
     """Open a confirmation dialog before deleting a collateral bundle."""
     dialog = ui.dialog()
-    with dialog, ui.card().classes("bg-slate-900 border border-slate-700 p-4 w-96"):
+    with (
+        dialog,
+        ui.card().classes(
+            "bg-slate-900 border border-slate-700 p-4 w-full sm:w-96 max-w-[100vw]"
+        ),
+    ):
         ui.label("Confirm Collateral Deletion").classes("text-base font-semibold")
         ui.label(
             f"Delete '{row['filename']}' ({row['id']})? This cannot be undone."
@@ -408,7 +414,7 @@ def _open_gc_config_dialog(
     with (
         dialog,
         ui.card().classes(
-            "bg-slate-900 border border-slate-700 p-5 w-[460px] max-w-full"
+            "bg-slate-900 border border-slate-700 p-4 sm:p-5 w-full sm:w-[460px] max-w-[100vw]"
         ),
     ):
         ui.label("Collateral Garbage Collection Settings").classes(
@@ -521,8 +527,10 @@ def open_collateral_inspection_drawer(
     )
     with (
         host_ctx,
-        ui.dialog().props("position=right full-height") as drawer,
-        ui.card().classes("w-[480px] max-w-full h-full overflow-y-auto p-6"),
+        configure_responsive_drawer(ui.dialog()) as drawer,
+        ui.card().classes(
+            "w-full sm:w-[480px] max-w-[100vw] h-full overflow-y-auto p-4 sm:p-6"
+        ),
     ):
         with ui.row().classes("w-full items-center justify-between"):
             ui.label(f"Collateral: {row['filename']}").classes("text-lg font-semibold")
@@ -801,7 +809,12 @@ def _open_purge_selected_dialog(
     preview_names = [str(r.get("filename", r.get("id", ""))) for r in eligible[:10]]
     remaining = len(eligible) - len(preview_names)
     dialog = ui.dialog()
-    with dialog, ui.card().classes("bg-slate-900 border border-slate-700 p-4 w-96"):
+    with (
+        dialog,
+        ui.card().classes(
+            "bg-slate-900 border border-slate-700 p-4 w-full sm:w-96 max-w-[100vw]"
+        ),
+    ):
         ui.label("Confirm Purge Selected Collateral").classes("text-base font-semibold")
         ui.label(
             f"Delete {len(eligible)} selected bundle(s) ({size_label})? This cannot be undone."
@@ -868,7 +881,12 @@ def _open_purge_unused_dialog(
     dialog = ui.dialog()
     size_label = _format_bytes_human(reclaimable_bytes)
     scope_label = "all owners" if is_admin else "your account"
-    with dialog, ui.card().classes("bg-slate-900 border border-slate-700 p-4 w-96"):
+    with (
+        dialog,
+        ui.card().classes(
+            "bg-slate-900 border border-slate-700 p-4 w-full sm:w-96 max-w-[100vw]"
+        ),
+    ):
         ui.label("Confirm Unused Temporary Purge").classes("text-base font-semibold")
         ui.label(
             f"Purge {eligible_count} unused TEMPORARY bundle(s) ({size_label}) "
@@ -933,7 +951,7 @@ def _open_gc_config_dialog(
     with (
         dialog,
         ui.card().classes(
-            "bg-slate-900 border border-slate-700 p-5 w-[460px] max-w-full"
+            "bg-slate-900 border border-slate-700 p-4 sm:p-5 w-full sm:w-[460px] max-w-[100vw]"
         ),
     ):
         ui.label("Collateral Garbage Collection Settings").classes(
@@ -1118,7 +1136,7 @@ async def render_collateral_section(
                         on_mutated=on_mutated,
                     ),
                 ).props(
-                    'dense outline size="sm" color="secondary" aria-label="Configure collateral GC settings"'
+                    'outline size="sm" color="secondary" aria-label="Configure collateral GC settings"'
                 )
             purge_selected_btn = ui.button(
                 "Purge Selected (0)",

@@ -957,6 +957,12 @@ def mount_dashboard_ui(
         if timeline_js_path is not None and timeline_js_path.is_file()
         else None
     )
+    responsive_js_path = static_dir / "responsive_layout.js" if static_dir else None
+    responsive_js_url = (
+        nicegui_app.add_static_file(local_file=responsive_js_path)
+        if responsive_js_path is not None and responsive_js_path.is_file()
+        else None
+    )
     favicon_candidate = static_dir / "hexaqueue_dark.png" if static_dir else None
     favicon_url = (
         nicegui_app.add_static_file(local_file=favicon_candidate)
@@ -974,6 +980,8 @@ def mount_dashboard_ui(
         ui.colors(primary="#1d4ed8", negative="#b91c1c")
         if timeline_js_url:
             ui.add_head_html(f'<script src="{timeline_js_url}"></script>')
+        if responsive_js_url:
+            ui.add_head_html(f'<script defer src="{responsive_js_url}"></script>')
         identity = resolve_session_identity(manager)
         if identity is None:
             render_login_panel(manager, live_status_js_url=live_status_js_url)
