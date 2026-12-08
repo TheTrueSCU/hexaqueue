@@ -30,6 +30,7 @@ from hexaqueue_cli.commands.cluster import (
     _probe_health,
     _probe_host_reachability,
     _probe_single_candidate,
+    _resolve_admin_target,
     _resolve_cluster_endpoint,
     _resolve_tunnel_target,
     _stop_active_tunnels,
@@ -1517,6 +1518,8 @@ def test_cluster_intake_and_notify_prefs_tables() -> None:
         side_effect=RuntimeError("boom"),
     ):
         assert runner.invoke(app, ["cluster", "intake", "status"]).exit_code == 1
+        assert runner.invoke(app, ["cluster", "intake", "pause"]).exit_code == 1
+        assert runner.invoke(app, ["cluster", "intake", "resume"]).exit_code == 1
         assert runner.invoke(app, ["cluster", "notify", "prefs-show"]).exit_code == 1
         assert (
             runner.invoke(
@@ -1524,3 +1527,43 @@ def test_cluster_intake_and_notify_prefs_tables() -> None:
             ).exit_code
             == 1
         )
+        assert runner.invoke(app, ["cluster", "notify", "status"]).exit_code == 1
+        assert (
+            runner.invoke(
+                app, ["cluster", "notify", "test", "--category", "system"]
+            ).exit_code
+            == 1
+        )
+
+
+def test_resolve_admin_target_variants(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify _resolve_admin_target resolves host, user, and key from args/env/profile."""
+    monkeypatch.setenv("HEXAQUEUE_CLUSTER_HOST", "10.0.0.5")
+    monkeypatch.setenv("HEXAQUEUE_ADMIN_SSH_KEY", "~/.ssh/id_test")
+    h, u, k = _resolve_admin_target(profile=None, host=None, user=None, key=None)
+    assert h == "10.0.0.5"
+    assert u == "ubuntu"
+    assert k == "~/.ssh/id_test"
+
+    h2, u2, k2 = _resolve_admin_target(
+        profile=None, host="10.0.0.9", user="ops", key="/tmp/k"
+    )
+    assert (h2, u2, k2) == ("10.0.0.9", "ops", "/tmp/k")
+
+    monkeypatch.delenv("HEXAQUEUE_CLUSTER_HOST", raising=False)
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster.load_project_config",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.resolve_runner_config",
+            return_value=MagicMock(host=None, ssh_user=None, ssh_key=None),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster._auto_select_online_host",
+            return_value=None,
+        ),
+        pytest.raises(typer.Exit),
+    ):
+        _resolve_admin_target(profile=None, host=None, user=None, key=None)
