@@ -7,7 +7,10 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
+from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -19,6 +22,7 @@ from hexaqueue_cli.commands.cluster import (
     _auto_select_online_host,
     _build_ssh_remote_sync_cmd,
     _build_ssh_tunnel_cmd,
+    _cluster_api_request,
     _discover_candidates,
     _find_ssh_tunnel_pids,
     _parse_ssh_config_hosts,
@@ -26,6 +30,7 @@ from hexaqueue_cli.commands.cluster import (
     _probe_health,
     _probe_host_reachability,
     _probe_single_candidate,
+    _resolve_admin_target,
     _resolve_cluster_endpoint,
     _resolve_tunnel_target,
     _stop_active_tunnels,
@@ -957,7 +962,7 @@ def test_cluster_journal_cmd_success() -> None:
         mock_run.assert_called_once()
         args = mock_run.call_args[0][0]
         assert "ubuntu@1.2.3.4" in args
-        assert "sudo journalctl -u hexaqueue.service -n 20  --no-pager" in args
+        assert "sudo journalctl -u hexaqueue.service -n 20 --no-pager" in args
 
 
 def test_cluster_pool_cmd_remote_success() -> None:
@@ -1174,3 +1179,467 @@ def test_cluster_pool_cmd_keyboard_interrupt() -> None:
     ):
         result = runner.invoke(app, ["cluster", "pool"])
         assert result.exit_code == 130
+
+
+def test_cluster_status_degraded_503_renders_readiness() -> None:
+    """Verify 'hq cluster status' renders degraded 503 readiness payload and exits 1."""
+    payload = {
+        "status": "degraded",
+        "capacity_state": "AT_CAPACITY",
+        "active_workers": 2,
+        "pending_slices": 10,
+        "active_leases": 2,
+        "budget_strategy": "LINEAR_CREDIT_PACING",
+        "pool_circuit": {"state": "OPEN", "trip_count": 3, "retry_after_seconds": 45.0},
+    }
+    with patch(
+        "hexaqueue_cli.commands.cluster._probe_health",
+        return_value=(False, payload, 12.5),
+    ):
+        result = runner.invoke(app, ["cluster", "status"])
+        assert result.exit_code == 1
+        assert "DEGRADED" in result.output
+        assert "AT_CAPACITY" in result.output
+        assert "LINEAR_CREDIT_PACING" in result.output
+
+
+def test_cluster_journal_unit_filters_and_non_tty() -> None:
+    """Verify 'hq cluster journal' supports --unit, --since, --until, --grep, --no-tty."""
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run") as mock_run,
+    ):
+        mock_run.return_value = MagicMock(returncode=0)
+        result = runner.invoke(
+            app,
+            [
+                "cluster",
+                "journal",
+                "--unit",
+                "worker",
+                "--since",
+                "1 hour ago",
+                "--until",
+                "now",
+                "--grep",
+                "ERR",
+                "--no-tty",
+                "--no-follow",
+            ],
+        )
+        assert result.exit_code == 0
+        args = mock_run.call_args[0][0]
+        assert "-T" in args
+        remote_cmd = args[-1]
+        assert "hexaqueue-worker.service" in remote_cmd
+        assert "--since '1 hour ago'" in remote_cmd
+        assert "--until now" in remote_cmd
+        assert "--grep ERR" in remote_cmd
+
+
+def test_cluster_tunnel_status_and_keepalive() -> None:
+    """Verify 'hq cluster tunnel --status' and '--keepalive' hermetic behavior."""
+    with patch(
+        "hexaqueue_cli.commands.cluster._probe_health",
+        return_value=(True, {"status": "ok"}, 5.0),
+    ):
+        res_status = runner.invoke(app, ["cluster", "tunnel", "--status"])
+        assert res_status.exit_code == 0
+        assert "ACTIVE" in res_status.output
+
+        res_keepalive = runner.invoke(app, ["cluster", "tunnel", "--keepalive"])
+        assert res_keepalive.exit_code == 0
+        assert "keepalive healthy" in res_keepalive.output
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._probe_health",
+        return_value=(False, None, 0.0),
+    ):
+        res_inactive = runner.invoke(app, ["cluster", "tunnel", "--status"])
+        assert res_inactive.exit_code == 1
+        assert "INACTIVE" in res_inactive.output
+
+
+def test_cluster_budget_show_and_set_rbac() -> None:
+    """Verify 'hq cluster budget show/set' enforces Mode 1 RBAC fail-closed gating."""
+    sample_budget = {
+        "configured": True,
+        "strategy": "LINEAR_CREDIT_PACING",
+        "spendable_remaining_usd": 120.5,
+        "daily_cap_usd": 5.0,
+        "daily_allowance_usd": 4.2,
+        "recommended_max_nodes": 2,
+    }
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value=sample_budget,
+    ):
+        res_show = runner.invoke(app, ["cluster", "budget", "show", "--format", "json"])
+        assert res_show.exit_code == 0
+        assert "LINEAR_CREDIT_PACING" in res_show.output
+
+    res_no_admin = runner.invoke(
+        app, ["cluster", "budget", "set", "--strategy", "FREE_TIER_ONLY"]
+    )
+    assert res_no_admin.exit_code == 1
+    assert "--admin" in res_no_admin.output
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        side_effect=RuntimeError("HTTP 403 Forbidden"),
+    ):
+        res_403 = runner.invoke(
+            app, ["cluster", "budget", "set", "--strategy", "FREE_TIER_ONLY", "--admin"]
+        )
+        assert res_403.exit_code == 1
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={**sample_budget, "strategy": "FREE_TIER_ONLY"},
+    ) as mock_req:
+        res_ok = runner.invoke(
+            app,
+            [
+                "cluster",
+                "budget",
+                "set",
+                "--strategy",
+                "FREE_TIER_ONLY",
+                "--daily-cap",
+                "1.0",
+                "--admin",
+            ],
+        )
+        assert res_ok.exit_code == 0
+        assert "FREE_TIER_ONLY" in res_ok.output
+        mock_req.assert_called_once()
+
+
+def test_cluster_service_restart_safety_and_ssh_boundary() -> None:
+    """Verify 'hq cluster service restart' enforces Mode 2 admin SSH boundary."""
+    res_bad_target = runner.invoke(
+        app, ["cluster", "service", "restart", "invalid", "--admin"]
+    )
+    assert res_bad_target.exit_code == 1
+
+    res_no_admin = runner.invoke(app, ["cluster", "service", "restart", "worker"])
+    assert res_no_admin.exit_code == 1
+    assert "--admin" in res_no_admin.output
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._resolve_admin_target",
+        return_value=("1.2.3.4", "hexaqueue-ci", None),
+    ):
+        res_tunnel_user = runner.invoke(
+            app, ["cluster", "service", "restart", "worker", "--admin"]
+        )
+        assert res_tunnel_user.exit_code == 1
+        assert "hexaqueue-ci" in res_tunnel_user.output
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run,
+    ):
+        res_ok = runner.invoke(
+            app, ["cluster", "service", "restart", "worker", "--admin", "--no-wait"]
+        )
+        assert res_ok.exit_code == 0
+        args = mock_run.call_args[0][0]
+        assert "sudo systemctl restart hexaqueue-worker.service" in args
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=0)),
+        patch(
+            "hexaqueue_cli.commands.cluster._poll_health",
+            return_value=(True, {"status": "ok"}, 8.0),
+        ),
+    ):
+        res_ctrl = runner.invoke(
+            app, ["cluster", "service", "restart", "controller", "--admin", "--wait"]
+        )
+        assert res_ctrl.exit_code == 0
+        assert "Controller ready" in res_ctrl.output
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=1, stderr="boom")),
+    ):
+        res_fail = runner.invoke(
+            app, ["cluster", "service", "restart", "worker", "--admin"]
+        )
+        assert res_fail.exit_code == 1
+
+
+def test_cluster_budget_yaml_and_optional_fields() -> None:
+    """Verify YAML/JSON output and optional budget fields for budget show/set."""
+    sample_budget = {
+        "configured": True,
+        "strategy": "LINEAR_CREDIT_PACING",
+        "spendable_remaining_usd": 120.5,
+    }
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value=sample_budget,
+    ):
+        res_yaml = runner.invoke(app, ["cluster", "budget", "show", "--format", "yaml"])
+        assert res_yaml.exit_code == 0
+        assert "LINEAR_CREDIT_PACING" in res_yaml.output
+
+        res_set_json = runner.invoke(
+            app,
+            [
+                "cluster",
+                "budget",
+                "set",
+                "--strategy",
+                "LINEAR_CREDIT_PACING",
+                "--total-credits",
+                "300",
+                "--reserve-credits",
+                "20",
+                "--hourly-cost",
+                "0.5",
+                "--admin",
+                "--format",
+                "json",
+            ],
+        )
+        assert res_set_json.exit_code == 0
+
+        res_set_yaml = runner.invoke(
+            app,
+            [
+                "cluster",
+                "budget",
+                "set",
+                "--strategy",
+                "FREE_TIER_ONLY",
+                "--admin",
+                "--format",
+                "yaml",
+            ],
+        )
+        assert res_set_yaml.exit_code == 0
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        side_effect=RuntimeError("conn refused"),
+    ):
+        res_show_err = runner.invoke(app, ["cluster", "budget", "show"])
+        assert res_show_err.exit_code == 1
+
+
+def test_cluster_probe_health_503_and_404_fallback() -> None:
+    """Verify _probe_health handles HTTP 503 degraded and 404 /health fallback."""
+    err_503 = urllib.error.HTTPError(
+        url="http://127.0.0.1:8000/health/ready",
+        code=503,
+        msg="Service Unavailable",
+        hdrs=Message(),
+        fp=io.BytesIO(b'{"status": "degraded", "capacity_state": "AT_CAPACITY"}'),
+    )
+    with patch("urllib.request.urlopen", side_effect=err_503):
+        ok, payload, _ = _probe_health("http://127.0.0.1:8000/health/ready")
+        assert ok is False
+        assert payload is not None
+        assert payload["capacity_state"] == "AT_CAPACITY"
+
+    err_404 = urllib.error.HTTPError(
+        url="http://127.0.0.1:8000/health/ready",
+        code=404,
+        msg="Not Found",
+        hdrs=Message(),
+        fp=io.BytesIO(b""),
+    )
+    ok_resp = MagicMock()
+    ok_resp.status = 200
+    ok_resp.read.return_value = b'{"status": "ok"}'
+    ok_resp.__enter__ = MagicMock(return_value=ok_resp)
+    ok_resp.__exit__ = MagicMock(return_value=False)
+    with patch("urllib.request.urlopen", side_effect=[err_404, ok_resp]):
+        ok, payload, _ = _probe_health("http://127.0.0.1:8000/health/ready")
+        assert ok is True
+        assert payload == {"status": "ok"}
+
+    with patch("urllib.request.urlopen", return_value=ok_resp):
+        res = _cluster_api_request(
+            "POST",
+            "http://127.0.0.1:8000",
+            "/v1/test",
+            token="tok",
+            admin_token="adm",
+            payload={"a": 1},
+        )
+        assert res == {"status": "ok"}
+
+
+def test_cluster_intake_and_notify_prefs_tables() -> None:
+    """Verify intake and notify prefs commands render tables and handle errors."""
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={
+            "intake_paused": False,
+            "user_id": "u1",
+            "enabled": True,
+            "run_triggers": 1,
+            "job_triggers": 0,
+            "ownership_scope": "mine",
+            "project_ids": ["p1"],
+            "owner_ids": [],
+            "targets": ["ntfy://***"],
+        },
+    ):
+        assert runner.invoke(app, ["cluster", "intake", "status"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "intake", "pause"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "intake", "resume"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "notify", "prefs-show"]).exit_code == 0
+        assert (
+            runner.invoke(
+                app, ["cluster", "notify", "prefs-set", "--enabled", "--scope", "mine"]
+            ).exit_code
+            == 0
+        )
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={
+            "enabled": True,
+            "targets": ["ntfy://t"],
+            "categories": ["system"],
+            "cooldown_seconds": 60,
+            "delivered": True,
+            "target_count": 1,
+        },
+    ):
+        assert runner.invoke(app, ["cluster", "notify", "status"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "notify", "test"]).exit_code == 0
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={"delivered": False, "target_count": 0},
+    ):
+        assert runner.invoke(app, ["cluster", "notify", "test"]).exit_code == 0
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        side_effect=RuntimeError("boom"),
+    ):
+        assert runner.invoke(app, ["cluster", "intake", "status"]).exit_code == 1
+        assert runner.invoke(app, ["cluster", "intake", "pause"]).exit_code == 1
+        assert runner.invoke(app, ["cluster", "intake", "resume"]).exit_code == 1
+        assert runner.invoke(app, ["cluster", "notify", "prefs-show"]).exit_code == 1
+        assert (
+            runner.invoke(
+                app, ["cluster", "notify", "prefs-set", "--enabled", "--scope", "mine"]
+            ).exit_code
+            == 1
+        )
+        assert runner.invoke(app, ["cluster", "notify", "status"]).exit_code == 1
+        assert runner.invoke(app, ["cluster", "notify", "test"]).exit_code == 1
+
+
+def test_cluster_tunnel_restart_path() -> None:
+    """Verify 'hq cluster tunnel --restart' tears down and re-establishes tunnel."""
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_tunnel_target",
+            return_value=("1.2.3.4", "hexaqueue-ci", None, 22, 8000),
+        ),
+        patch("hexaqueue_cli.commands.cluster._stop_active_tunnels") as mock_stop,
+        patch(
+            "hexaqueue_cli.commands.cluster._probe_health",
+            return_value=(False, None, 0.0),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=0, stderr="")),
+        patch(
+            "hexaqueue_cli.commands.cluster._poll_health",
+            return_value=(True, {"status": "ok"}, 4.2),
+        ),
+    ):
+        res = runner.invoke(app, ["cluster", "tunnel", "--restart"])
+        assert res.exit_code == 0
+        mock_stop.assert_called_once()
+
+
+def test_resolve_admin_target_variants() -> None:
+    """Verify _resolve_admin_target resolves host, user, and key from args/env/profile."""
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster.load_project_config",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.resolve_runner_config",
+            return_value=MagicMock(
+                host=None, ssh_user=None, ssh_key=None, admin_user=None
+            ),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.discover_and_merge_env",
+            return_value={
+                "HEXAQUEUE_CLUSTER_HOST": "10.0.0.5",
+                "HEXAQUEUE_SSH_KEY": "~/.ssh/id_test",
+            },
+        ),
+    ):
+        h, u, k = _resolve_admin_target(profile=None, host=None, user=None, key=None)
+    assert (h, u, k) == ("10.0.0.5", "ubuntu", "~/.ssh/id_test")
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster.load_project_config",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.resolve_runner_config",
+            return_value=MagicMock(
+                host=None, ssh_user=None, ssh_key=None, admin_user=None
+            ),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.discover_and_merge_env",
+            return_value={},
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster._auto_select_online_host",
+            return_value={"host": "10.0.0.7", "key": "/tmp/auto_k"},
+        ),
+    ):
+        h2, u2, k2 = _resolve_admin_target(profile=None, host=None, user=None, key=None)
+    assert (h2, u2, k2) == ("10.0.0.7", "ubuntu", "/tmp/auto_k")
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster.load_project_config",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.resolve_runner_config",
+            return_value=MagicMock(
+                host=None, ssh_user=None, ssh_key=None, admin_user=None
+            ),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.discover_and_merge_env",
+            return_value={},
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster._auto_select_online_host",
+            return_value=None,
+        ),
+        pytest.raises(typer.Exit),
+    ):
+        _resolve_admin_target(profile=None, host=None, user=None, key=None)
