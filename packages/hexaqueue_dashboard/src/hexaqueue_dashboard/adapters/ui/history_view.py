@@ -14,14 +14,16 @@ from typing import Any
 
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from nicegui import ui
-
-from hexaqueue_core.domain.job import JobSpec
-from hexaqueue_dashboard.adapters.ui.components import (
+from hexastack_ui.adapters.nicegui import (
     action_group_row,
+    build_mobile_card_slot,
+    create_responsive_table,
     render_kv_strip,
     toolbar_row,
 )
+from nicegui import ui
+
+from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_dashboard.adapters.ui.history_timeline import (
     render_history_timeline_tab,
     timeline_default_date_window,
@@ -39,10 +41,6 @@ from hexaqueue_dashboard.adapters.ui.status import (
     matches_status_filter,
     resolve_job_display_status,
     resolve_run_display_status,
-)
-from hexaqueue_dashboard.adapters.ui.tables import (
-    build_mobile_card_slot,
-    create_responsive_table,
 )
 from hexaqueue_server.domain.models import RunStatusReport
 

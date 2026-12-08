@@ -529,3 +529,46 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         f"Accessibility violations in Cancel Group dialog: {critical_cancel_group}"
     )
     await page.get_by_role("button", name="Dismiss cancel group dialog").click()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_dashboard_pwa_manifest_and_service_worker(
+    dashboard_server: str,
+) -> None:
+    """Verify dashboard PWA manifest, icon assets, and pass-through service worker."""
+    base_url = dashboard_server.removesuffix("/dashboard/ui")
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        page = await browser.new_page()
+        try:
+            manifest_resp = await page.request.get(
+                f"{base_url}/dashboard/manifest.webmanifest"
+            )
+            assert manifest_resp.status == 200
+            assert "application/manifest+json" in manifest_resp.headers.get(
+                "content-type", ""
+            )
+            manifest = await manifest_resp.json()
+            assert manifest["name"] == "Hexaqueue Operator Console"
+            assert manifest["short_name"] == "Hexaqueue"
+            assert manifest["start_url"] == "/dashboard/ui"
+            assert manifest["scope"] == "/dashboard/"
+            assert manifest["display"] == "standalone"
+            assert len(manifest["icons"]) >= 1
+            for icon in manifest["icons"]:
+                icon_resp = await page.request.get(f"{base_url}{icon['src']}")
+                assert icon_resp.status == 200
+
+            sw_resp = await page.request.get(f"{base_url}/dashboard/sw.js")
+            assert sw_resp.status == 200
+            assert "javascript" in sw_resp.headers.get("content-type", "")
+
+            await page.goto(dashboard_server)
+            await expect(page.get_by_text("Hexaqueue Operator Sign In")).to_be_visible()
+            sw_active = await page.evaluate(
+                "async () => { const reg = await navigator.serviceWorker.ready; return Boolean(reg && reg.active); }"
+            )
+            assert sw_active is True
+        finally:
+            await browser.close()
