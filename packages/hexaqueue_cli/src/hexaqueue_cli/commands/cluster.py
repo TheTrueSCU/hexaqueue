@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import typer
+import yaml
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -74,16 +76,17 @@ def _probe_host_reachability(
 def _probe_health(
     url: str, timeout: float = 3.0
 ) -> tuple[bool, dict[str, Any] | None, float]:
-    """Execute a single HTTP GET health probe against target URL.
+    """Execute a single HTTP GET health/readiness probe against target URL.
 
     Args:
-        url: Controller base URL or health endpoint.
+        url: Controller base URL or health/readiness endpoint.
         timeout: Network timeout in seconds.
 
     Returns:
-        Tuple of (is_healthy, payload_dict_or_none, elapsed_time_ms).
+        Tuple of (is_healthy_or_ready, payload_dict_or_none, elapsed_time_ms).
     """
     stripped = url.rstrip("/")
+    is_readiness = stripped.endswith("/health/ready")
     health_url = (
         url if stripped.endswith(("/health", "/health/ready")) else f"{stripped}/health"
     )
@@ -99,6 +102,16 @@ def _probe_health(
             if resp.status == 200:
                 payload = json.loads(resp.read().decode("utf-8"))
                 return True, payload, elapsed_ms
+    except urllib.error.HTTPError as exc:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        if is_readiness and exc.code == 503:
+            with contextlib.suppress(Exception):
+                payload = json.loads(exc.read().decode("utf-8"))
+                return False, payload, elapsed_ms
+            return False, None, elapsed_ms
+        if is_readiness and exc.code == 404:
+            base_url = stripped.removesuffix("/health/ready")
+            return _probe_health(f"{base_url}/health", timeout=timeout)
     except Exception:
         pass
     return False, None, 0.0
@@ -203,6 +216,14 @@ def _build_ssh_tunnel_cmd(
         "ConnectTimeout=10",
         "-o",
         "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        "-o",
+        "ControlMaster=auto",
+        "-o",
+        f"ControlPath={Path.home() / '.hexaqueue' / f'cluster-tunnel-{port}.sock'}",
+        "-o",
+        "ControlPersist=yes",
         "-p",
         str(ssh_port),
         "-L",
@@ -303,28 +324,28 @@ def status_cmd(
     server_url, host = _resolve_cluster_endpoint(profile, url)
     resolved_fmt = resolve_format(format_type)
 
-    ok, payload, latency = _probe_health(server_url)
+    is_ready, payload, latency = _probe_health(f"{server_url.rstrip('/')}/health/ready")
+    reachable = is_ready or (payload is not None)
 
     if resolved_fmt in ("json", "yaml"):
         result: dict[str, Any] = {
             "server_url": server_url,
             "host": host,
             "profile": profile,
-            "healthy": ok,
-            "latency_ms": round(latency, 2) if ok else None,
+            "reachable": reachable,
+            "healthy": is_ready,
+            "latency_ms": round(latency, 2) if reachable else None,
             "payload": payload,
         }
         if resolved_fmt == "json":
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
         else:
-            import yaml
-
             sys.stdout.write(yaml.safe_dump(result, sort_keys=False))
-        if not ok:
+        if not is_ready:
             raise typer.Exit(code=1)
         return
 
-    if not ok:
+    if not reachable:
         panel_content = (
             f"[bold red]✖ Hexaqueue Controller Unreachable[/]\n\n"
             f"[bold]Target URL:[/] {server_url}\n"
@@ -339,24 +360,52 @@ def status_cmd(
         )
         raise typer.Exit(code=1)
 
-    table = Table(title="Hexaqueue Cluster Controller Health", border_style="green")
-    table.add_column("Property", style="bold cyan")
-    table.add_column("Value", style="green")
+    _render_status_table(server_url, host, is_ready, latency, payload)
+    if not is_ready:
+        raise typer.Exit(code=1)
 
-    table.add_row("Status", "● ONLINE (Healthy)")
+
+def _render_status_table(
+    server_url: str,
+    host: str | None,
+    is_ready: bool,
+    latency: float,
+    payload: dict[str, Any] | None,
+) -> None:
+    """Render Rich status table from controller ``/health/ready`` payload."""
+    border = "green" if is_ready else "yellow"
+    status_label = "● ONLINE (Ready)" if is_ready else "▲ DEGRADED (503)"
+    table = Table(title="Hexaqueue Cluster Controller Health", border_style=border)
+    table.add_column("Property", style="bold cyan")
+    table.add_column("Value", style=border)
+
+    table.add_row("Status", status_label)
     table.add_row("Server URL", server_url)
     if host:
         table.add_row("Remote Host", host)
     table.add_row("Latency", f"{latency:.2f} ms")
     if payload:
-        if "cores" in payload:
-            table.add_row("Worker Cores", str(payload["cores"]))
-        if "provider" in payload:
-            table.add_row("CSP Provider", str(payload["provider"]))
-        if "timestamp" in payload:
-            table.add_row("Timestamp", str(payload["timestamp"]))
-        if "correlation_id" in payload:
-            table.add_row("Correlation ID", str(payload["correlation_id"]))
+        for key, label in (
+            ("capacity_state", "Capacity State"),
+            ("active_workers", "Active Workers"),
+            ("pending_slices", "Pending Slices"),
+            ("active_leases", "Active Leases"),
+            ("budget_strategy", "Budget Strategy"),
+            ("cores", "Worker Cores"),
+            ("provider", "CSP Provider"),
+            ("timestamp", "Timestamp"),
+            ("correlation_id", "Correlation ID"),
+        ):
+            if key in payload:
+                table.add_row(label, str(payload[key]))
+        circuit = payload.get("pool_circuit")
+        if isinstance(circuit, dict):
+            table.add_row(
+                "Pool Circuit",
+                f"{circuit.get('state', 'UNKNOWN')} "
+                f"(trips={circuit.get('trip_count', 0)}, "
+                f"retry_after={circuit.get('retry_after_seconds', 0.0)}s)",
+            )
 
     console.print(table)
 
@@ -550,8 +599,17 @@ def tunnel_cmd(
     stop: bool = typer.Option(
         False, "--stop", help="Terminate active SSH tunnel on local port"
     ),
+    status_only: bool = typer.Option(
+        False, "--status", help="Inspect whether the cluster SSH tunnel is active"
+    ),
+    restart: bool = typer.Option(
+        False, "--restart", help="Restart the active SSH tunnel on local port"
+    ),
+    keepalive: bool = typer.Option(
+        False, "--keepalive", help="Probe tunnel health and restart if stale"
+    ),
 ) -> None:
-    """Establish or terminate a secure SSH port-forwarding tunnel to the remote cluster.
+    """Establish, inspect, or terminate a secure SSH port-forwarding tunnel to the remote cluster.
 
     Args:
         profile: Runner profile specifying target host and keys.
@@ -562,17 +620,44 @@ def tunnel_cmd(
         key: Path to SSH private key identity file.
         ssh_port: Remote SSH server port.
         stop: Terminate active SSH tunnel on local port.
+        status_only: Report active/inactive tunnel status without mutating state.
+        restart: Stop any existing tunnel and establish a fresh one.
+        keepalive: Probe tunnel health and restart automatically if unreachable.
 
     Raises:
         typer.Exit: With code 1 if tunnel establishment or teardown fails.
 
     Notes/Architectural Intent:
         Enforces zero-trust isolation: rather than exposing port 8000 to the public internet,
-        this command establishes an encrypted SSH tunnel directly to the controller daemon.
+        this command establishes an encrypted ControlMaster SSH tunnel directly to the controller.
     """
+    if status_only:
+        healthy, _, latency = _probe_health(f"http://127.0.0.1:{port}")
+        if healthy:
+            console.print(
+                f"[green]ACTIVE[/green] (url: http://127.0.0.1:{port}, latency={latency:.2f} ms)"
+            )
+        else:
+            console.print(f"[yellow]INACTIVE[/yellow] (port: {port})")
+            raise typer.Exit(code=1)
+        return
+
     if stop:
         _stop_active_tunnels(port)
         return
+
+    if keepalive:
+        healthy, _, latency = _probe_health(f"http://127.0.0.1:{port}")
+        if healthy:
+            console.print(
+                f"[bold green]✓[/] Tunnel keepalive healthy on port [cyan]{port}[/] ({latency:.2f} ms)."
+            )
+            return
+        _stop_active_tunnels(port)
+    elif restart:
+        _stop_active_tunnels(port)
+
+    (Path.home() / ".hexaqueue").mkdir(parents=True, exist_ok=True)
 
     target_host, target_user, target_key, target_ssh_port, target_remote_port = (
         _resolve_tunnel_target(
@@ -1028,6 +1113,21 @@ def discover_cmd(
     _render_discovered_table(probed)
 
 
+_SYSTEMD_UNIT_ALIASES: dict[str, str] = {
+    "controller": "hexaqueue.service",
+    "worker": "hexaqueue-worker.service",
+    "dashboard": "hexaqueue-dashboard.service",
+}
+
+
+def _resolve_systemd_unit(unit: str) -> str:
+    """Resolve short service alias (controller/worker/dashboard) to systemd unit."""
+    normalized = unit.strip()
+    if not normalized:
+        raise ValueError("Systemd unit must not be empty.")
+    return _SYSTEMD_UNIT_ALIASES.get(normalized.lower(), normalized)
+
+
 @app.command("journal")
 def journal_cmd(
     profile: str | None = typer.Option(
@@ -1042,22 +1142,46 @@ def journal_cmd(
     key: str | None = typer.Option(
         None, "--key", "-i", help="Path to SSH private key identity file"
     ),
+    unit: str = typer.Option(
+        "controller",
+        "--unit",
+        help="Target service alias (controller|worker|dashboard) or systemd unit",
+    ),
     lines: int = typer.Option(
         50, "-n", "--lines", help="Number of journal log lines to display"
     ),
     follow: bool = typer.Option(
         True, "-f/--no-follow", help="Continuously follow journal stream"
     ),
+    since: str | None = typer.Option(
+        None, "--since", help="Show entries since timestamp (e.g. '1 hour ago')"
+    ),
+    until: str | None = typer.Option(
+        None, "--until", help="Show entries until timestamp"
+    ),
+    grep: str | None = typer.Option(
+        None, "--grep", help="Filter journal entries matching pattern"
+    ),
+    no_tty: bool = typer.Option(
+        False,
+        "--no-tty",
+        help="Disable pseudo-TTY allocation (auto-enabled when non-TTY)",
+    ),
 ) -> None:
-    """Stream systemd journal logs from the Hexaqueue controller daemon over SSH.
+    """Stream systemd journal logs from a Hexaqueue service over SSH.
 
     Args:
         profile: Runner profile specifying target host and keys.
         host: Target remote cluster host IP or hostname.
         user: Administrative SSH user.
         key: Path to SSH private key identity file.
+        unit: Service alias (controller, worker, dashboard) or systemd unit name.
         lines: Historical lines to fetch.
         follow: Whether to follow logs in real time.
+        since: Optional journalctl ``--since`` filter.
+        until: Optional journalctl ``--until`` filter.
+        grep: Optional journalctl ``--grep`` pattern.
+        no_tty: Force disabling pseudo-TTY allocation.
 
     Notes/Architectural Intent:
         Enables rapid debugging of host-level daemon failures, systemd restarts,
@@ -1066,14 +1190,30 @@ def journal_cmd(
     target_host, target_user, target_key = _resolve_admin_target(
         profile=profile, host=host, user=user, key=key
     )
-    follow_flag = "-f" if follow else ""
-    remote_cmd = (
-        f"sudo journalctl -u hexaqueue.service -n {lines} {follow_flag} --no-pager"
-    )
+    resolved_unit = _resolve_systemd_unit(unit)
+    cmd_parts = [
+        "sudo",
+        "journalctl",
+        "-u",
+        shlex.quote(resolved_unit),
+        "-n",
+        str(lines),
+        "--no-pager",
+    ]
+    if follow:
+        cmd_parts.append("-f")
+    if since:
+        cmd_parts.extend(["--since", shlex.quote(since)])
+    if until:
+        cmd_parts.extend(["--until", shlex.quote(until)])
+    if grep:
+        cmd_parts.extend(["--grep", shlex.quote(grep)])
+    remote_cmd = " ".join(cmd_parts)
 
+    use_tty = follow and not no_tty and sys.stdout.isatty()
     ssh_cmd = [
         "ssh",
-        "-t",
+        "-t" if use_tty else "-T",
         "-o",
         "StrictHostKeyChecking=accept-new",
     ]
@@ -1186,6 +1326,7 @@ def _cluster_api_request(
     path: str,
     *,
     token: str | None = None,
+    admin_token: str | None = None,
     payload: dict[str, Any] | None = None,
     timeout: float = 5.0,
 ) -> dict[str, Any]:
@@ -1196,6 +1337,8 @@ def _cluster_api_request(
     headers: dict[str, str] = {"User-Agent": "hexaqueue-cli"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    if admin_token:
+        headers["X-Hexaqueue-Admin-Token"] = admin_token
     data: bytes | None = None
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -1617,8 +1760,292 @@ def notify_prefs_set_cmd(
     console.print("[green]Personal notification preferences updated.[/]")
 
 
+budget_app = typer.Typer(
+    name="budget",
+    help="Inspect or update burst-pool credit pacing budget strategy",
+    no_args_is_help=True,
+)
+app.add_typer(budget_app, name="budget")
+
+service_app = typer.Typer(
+    name="service",
+    help="Manage remote cluster systemd services over operator SSH",
+    no_args_is_help=True,
+)
+app.add_typer(service_app, name="service")
+
+
+def _render_budget_table(data: dict[str, Any]) -> None:
+    """Render Rich summary table for ``/v1/budget/strategy`` payload."""
+    table = Table(title="Hexaqueue Cluster Budget Strategy", border_style="cyan")
+    table.add_column("Property", style="bold cyan")
+    table.add_column("Value", style="green")
+    for key, label in (
+        ("strategy", "Strategy"),
+        ("configured", "Configured"),
+        ("spendable_remaining_usd", "Spendable Remaining (USD)"),
+        ("daily_cap_usd", "Daily Cap (USD)"),
+        ("daily_allowance_usd", "Daily Allowance (USD)"),
+        ("recommended_max_nodes", "Recommended Max Nodes"),
+        ("total_credits_usd", "Total Credits (USD)"),
+        ("spent_credits_usd", "Spent Credits (USD)"),
+        ("reserve_credits_usd", "Reserve Credits (USD)"),
+        ("hourly_cost_per_node_usd", "Hourly Cost/Node (USD)"),
+        ("is_expired", "Expired"),
+    ):
+        if key in data and data[key] is not None:
+            table.add_row(label, str(data[key]))
+    console.print(table)
+
+
+@budget_app.command("show")
+def budget_show_cmd(
+    profile: str | None = typer.Option(
+        None, "--profile", "-p", help="Active runner profile name"
+    ),
+    url: str | None = typer.Option(
+        None, "--url", "-u", help="Explicit Hexaqueue controller URL override"
+    ),
+    token: str | None = typer.Option(
+        None, "--token", envvar="HEXAQUEUE_CI_TOKEN", help="Bearer auth token"
+    ),
+    format_type: str = format_option(),
+) -> None:
+    """Inspect active cluster burst-pool budget strategy and remaining credits.
+
+    Args:
+        profile: Active runner profile name.
+        url: Explicit controller URL override.
+        token: Optional bearer authentication token.
+        format_type: Output serialization format.
+
+    Raises:
+        typer.Exit: With code 1 if the controller rejects or fails the request.
+    """
+    server_url, _ = _resolve_cluster_endpoint(profile, url)
+    resolved_fmt = resolve_format(format_type)
+    try:
+        data = _cluster_api_request(
+            "GET",
+            server_url,
+            "/v1/budget/strategy",
+            token=token,
+            admin_token=os.environ.get("HEXAQUEUE_ADMIN_TOKEN"),
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to fetch budget strategy:[/] {exc}")
+        raise typer.Exit(code=1) from None
+
+    if resolved_fmt == "json":
+        sys.stdout.write(json.dumps(data, indent=2) + "\n")
+        return
+    if resolved_fmt == "yaml":
+        sys.stdout.write(yaml.safe_dump(data, sort_keys=False))
+        return
+    _render_budget_table(data)
+
+
+@budget_app.command("set")
+def budget_set_cmd(
+    strategy: str = typer.Option(
+        ...,
+        "--strategy",
+        help="Target budget strategy mode (e.g. LINEAR_CREDIT_PACING, FREE_TIER_ONLY)",
+    ),
+    daily_cap_usd: float | None = typer.Option(
+        None, "--daily-cap", help="Optional daily USD spend cap"
+    ),
+    total_credits_usd: float | None = typer.Option(
+        None, "--total-credits", help="Optional total credit allocation in USD"
+    ),
+    reserve_credits_usd: float | None = typer.Option(
+        None, "--reserve-credits", help="Optional safety reserve credits in USD"
+    ),
+    hourly_cost_per_node_usd: float | None = typer.Option(
+        None, "--hourly-cost", help="Optional hourly USD cost per node"
+    ),
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Explicitly assert Mode 1 administrative elevation (required)",
+    ),
+    profile: str | None = typer.Option(
+        None, "--profile", "-p", help="Active runner profile name"
+    ),
+    url: str | None = typer.Option(
+        None, "--url", "-u", help="Explicit Hexaqueue controller URL override"
+    ),
+    token: str | None = typer.Option(
+        None, "--token", envvar="HEXAQUEUE_CI_TOKEN", help="Bearer auth token"
+    ),
+    format_type: str = format_option(),
+) -> None:
+    """Update the active cluster burst-pool budget strategy (admin required).
+
+    Args:
+        strategy: Target budget strategy mode.
+        daily_cap_usd: Optional daily spend cap in USD.
+        total_credits_usd: Optional total credit allocation in USD.
+        reserve_credits_usd: Optional safety reserve credits in USD.
+        hourly_cost_per_node_usd: Optional hourly USD cost per burst node.
+        admin: Required Mode 1 elevation flag.
+        profile: Active runner profile name.
+        url: Explicit controller URL override.
+        token: Optional bearer authentication token.
+        format_type: Output serialization format.
+
+    Raises:
+        typer.Exit: With code 1 if ``--admin`` is omitted or server denies access (403).
+    """
+    if not admin:
+        console.print(
+            "[bold red]Permission denied:[/] updating cluster budget strategy requires --admin elevation."
+        )
+        raise typer.Exit(code=1)
+
+    server_url, _ = _resolve_cluster_endpoint(profile, url)
+    resolved_fmt = resolve_format(format_type)
+    payload: dict[str, Any] = {"strategy": strategy}
+    if daily_cap_usd is not None:
+        payload["daily_cap_usd"] = daily_cap_usd
+    if total_credits_usd is not None:
+        payload["total_credits_usd"] = total_credits_usd
+    if reserve_credits_usd is not None:
+        payload["reserve_credits_usd"] = reserve_credits_usd
+    if hourly_cost_per_node_usd is not None:
+        payload["hourly_cost_per_node_usd"] = hourly_cost_per_node_usd
+
+    try:
+        data = _cluster_api_request(
+            "PUT",
+            server_url,
+            "/v1/budget/strategy",
+            token=token,
+            admin_token=os.environ.get("HEXAQUEUE_ADMIN_TOKEN"),
+            payload=payload,
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to update budget strategy:[/] {exc}")
+        raise typer.Exit(code=1) from None
+
+    if resolved_fmt == "json":
+        sys.stdout.write(json.dumps(data, indent=2) + "\n")
+        return
+    if resolved_fmt == "yaml":
+        sys.stdout.write(yaml.safe_dump(data, sort_keys=False))
+        return
+    _render_budget_table(data)
+
+
+@service_app.command("restart")
+def service_restart_cmd(
+    target: str = typer.Argument(
+        ...,
+        help="Managed service to restart: controller | worker | dashboard",
+    ),
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Explicitly confirm destructive host systemd restart (required)",
+    ),
+    wait: bool = typer.Option(
+        True,
+        "--wait/--no-wait",
+        help="Wait for /health/ready after restarting controller",
+    ),
+    profile: str | None = typer.Option(
+        None, "--profile", "-p", help="Runner profile specifying target host and keys"
+    ),
+    host: str | None = typer.Option(
+        None, "--host", "-h", help="Target remote cluster host IP or hostname"
+    ),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Administrative SSH user (default: ubuntu)"
+    ),
+    key: str | None = typer.Option(
+        None, "--key", "-i", help="Path to operator SSH private key"
+    ),
+    url: str | None = typer.Option(
+        None, "--url", help="Controller URL for post-restart /health/ready check"
+    ),
+) -> None:
+    """Restart a managed systemd service on the cluster host via operator SSH.
+
+    Args:
+        target: Service alias (``controller``, ``worker``, or ``dashboard``).
+        admin: Required safety confirmation flag for host-level restart.
+        wait: Whether to poll ``/health/ready`` after restarting ``controller``.
+        profile: Runner profile specifying target host and keys.
+        host: Target remote cluster host IP or hostname.
+        user: Administrative SSH user (must not be zero-trust tunnel user).
+        key: Path to operator SSH private key.
+        url: Optional controller URL for readiness polling.
+
+    Raises:
+        typer.Exit: With code 1 if validation, SSH authorization, or restart fails.
+    """
+    normalized = target.strip().lower()
+    if normalized not in _SYSTEMD_UNIT_ALIASES:
+        console.print(
+            f"[bold red]Invalid service target '{target}'.[/] Choose one of: controller, worker, dashboard."
+        )
+        raise typer.Exit(code=1)
+    if not admin:
+        console.print(
+            "[bold red]Safety gate:[/] restarting remote systemd services requires --admin."
+        )
+        raise typer.Exit(code=1)
+
+    target_host, target_user, target_key = _resolve_admin_target(
+        profile=profile, host=host, user=user, key=key
+    )
+    if target_user == "hexaqueue-ci":
+        console.print(
+            "[bold red]SSH boundary violation:[/] zero-trust tunnel user 'hexaqueue-ci' cannot run host systemd commands."
+        )
+        raise typer.Exit(code=1)
+
+    unit = _SYSTEMD_UNIT_ALIASES[normalized]
+    ssh_cmd = [
+        "ssh",
+        "-T",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+    ]
+    if target_key:
+        key_path = Path(target_key).expanduser()
+        if key_path.exists():
+            ssh_cmd.extend(["-i", str(key_path)])
+    ssh_cmd.extend(
+        [f"{target_user}@{target_host}", f"sudo systemctl restart {shlex.quote(unit)}"]
+    )
+
+    proc = subprocess.run(ssh_cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        console.print(
+            f"[bold red]Failed to restart {unit}:[/] {proc.stderr.strip() or f'exit {proc.returncode}'}"
+        )
+        raise typer.Exit(code=proc.returncode or 1)
+
+    console.print(f"[green]Restarted {unit} on {target_user}@{target_host}.[/]")
+    if wait and normalized == "controller":
+        server_url, _ = _resolve_cluster_endpoint(profile, url)
+        ok, _, elapsed_ms = _poll_health(
+            f"{server_url.rstrip('/')}/health/ready", timeout_seconds=15.0
+        )
+        if not ok:
+            console.print(
+                f"[bold red]✖ {unit} restarted, but /health/ready did not recover in time.[/]"
+            )
+            raise typer.Exit(code=1)
+        console.print(f"[green]Controller ready ({elapsed_ms:.2f} ms).[/]")
+
+
 __all__ = [
     "app",
+    "budget_app",
+    "budget_set_cmd",
+    "budget_show_cmd",
     "discover_cmd",
     "intake_app",
     "intake_pause_cmd",
@@ -1633,6 +2060,8 @@ __all__ = [
     "notify_test_cmd",
     "ping_cmd",
     "pool_cmd",
+    "service_app",
+    "service_restart_cmd",
     "status_cmd",
     "sync_cmd",
     "tunnel_cmd",
