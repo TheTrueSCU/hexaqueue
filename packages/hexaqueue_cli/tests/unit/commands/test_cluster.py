@@ -957,7 +957,7 @@ def test_cluster_journal_cmd_success() -> None:
         mock_run.assert_called_once()
         args = mock_run.call_args[0][0]
         assert "ubuntu@1.2.3.4" in args
-        assert "sudo journalctl -u hexaqueue.service -n 20  --no-pager" in args
+        assert "sudo journalctl -u hexaqueue.service -n 20 --no-pager" in args
 
 
 def test_cluster_pool_cmd_remote_success() -> None:
@@ -1174,3 +1174,176 @@ def test_cluster_pool_cmd_keyboard_interrupt() -> None:
     ):
         result = runner.invoke(app, ["cluster", "pool"])
         assert result.exit_code == 130
+
+
+def test_cluster_status_degraded_503_renders_readiness() -> None:
+    """Verify 'hq cluster status' renders degraded 503 readiness payload and exits 1."""
+    payload = {
+        "status": "degraded",
+        "capacity_state": "AT_CAPACITY",
+        "active_workers": 2,
+        "pending_slices": 10,
+        "active_leases": 2,
+        "budget_strategy": "LINEAR_CREDIT_PACING",
+        "pool_circuit": {"state": "OPEN", "trip_count": 3, "retry_after_seconds": 45.0},
+    }
+    with patch(
+        "hexaqueue_cli.commands.cluster._probe_health",
+        return_value=(False, payload, 12.5),
+    ):
+        result = runner.invoke(app, ["cluster", "status"])
+        assert result.exit_code == 1
+        assert "DEGRADED" in result.output
+        assert "AT_CAPACITY" in result.output
+        assert "LINEAR_CREDIT_PACING" in result.output
+
+
+def test_cluster_journal_unit_filters_and_non_tty() -> None:
+    """Verify 'hq cluster journal' supports --unit, --since, --until, --grep, --no-tty."""
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run") as mock_run,
+    ):
+        mock_run.return_value = MagicMock(returncode=0)
+        result = runner.invoke(
+            app,
+            [
+                "cluster",
+                "journal",
+                "--unit",
+                "worker",
+                "--since",
+                "1 hour ago",
+                "--until",
+                "now",
+                "--grep",
+                "ERR",
+                "--no-tty",
+                "--no-follow",
+            ],
+        )
+        assert result.exit_code == 0
+        args = mock_run.call_args[0][0]
+        assert "-T" in args
+        remote_cmd = args[-1]
+        assert "hexaqueue-worker.service" in remote_cmd
+        assert "--since '1 hour ago'" in remote_cmd
+        assert "--until now" in remote_cmd
+        assert "--grep ERR" in remote_cmd
+
+
+def test_cluster_tunnel_status_and_keepalive() -> None:
+    """Verify 'hq cluster tunnel --status' and '--keepalive' hermetic behavior."""
+    with patch(
+        "hexaqueue_cli.commands.cluster._probe_health",
+        return_value=(True, {"status": "ok"}, 5.0),
+    ):
+        res_status = runner.invoke(app, ["cluster", "tunnel", "--status"])
+        assert res_status.exit_code == 0
+        assert "ACTIVE" in res_status.output
+
+        res_keepalive = runner.invoke(app, ["cluster", "tunnel", "--keepalive"])
+        assert res_keepalive.exit_code == 0
+        assert "keepalive healthy" in res_keepalive.output
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._probe_health",
+        return_value=(False, None, 0.0),
+    ):
+        res_inactive = runner.invoke(app, ["cluster", "tunnel", "--status"])
+        assert res_inactive.exit_code == 1
+        assert "INACTIVE" in res_inactive.output
+
+
+def test_cluster_budget_show_and_set_rbac() -> None:
+    """Verify 'hq cluster budget show/set' enforces Mode 1 RBAC fail-closed gating."""
+    sample_budget = {
+        "configured": True,
+        "strategy": "LINEAR_CREDIT_PACING",
+        "spendable_remaining_usd": 120.5,
+        "daily_cap_usd": 5.0,
+        "daily_allowance_usd": 4.2,
+        "recommended_max_nodes": 2,
+    }
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value=sample_budget,
+    ):
+        res_show = runner.invoke(app, ["cluster", "budget", "show", "--format", "json"])
+        assert res_show.exit_code == 0
+        assert "LINEAR_CREDIT_PACING" in res_show.output
+
+    res_no_admin = runner.invoke(
+        app, ["cluster", "budget", "set", "--strategy", "FREE_TIER_ONLY"]
+    )
+    assert res_no_admin.exit_code == 1
+    assert "--admin" in res_no_admin.output
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        side_effect=RuntimeError("HTTP 403 Forbidden"),
+    ):
+        res_403 = runner.invoke(
+            app, ["cluster", "budget", "set", "--strategy", "FREE_TIER_ONLY", "--admin"]
+        )
+        assert res_403.exit_code == 1
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={**sample_budget, "strategy": "FREE_TIER_ONLY"},
+    ) as mock_req:
+        res_ok = runner.invoke(
+            app,
+            [
+                "cluster",
+                "budget",
+                "set",
+                "--strategy",
+                "FREE_TIER_ONLY",
+                "--daily-cap",
+                "1.0",
+                "--admin",
+            ],
+        )
+        assert res_ok.exit_code == 0
+        assert "FREE_TIER_ONLY" in res_ok.output
+        mock_req.assert_called_once()
+
+
+def test_cluster_service_restart_safety_and_ssh_boundary() -> None:
+    """Verify 'hq cluster service restart' enforces Mode 2 admin SSH boundary."""
+    res_bad_target = runner.invoke(
+        app, ["cluster", "service", "restart", "invalid", "--admin"]
+    )
+    assert res_bad_target.exit_code == 1
+
+    res_no_admin = runner.invoke(app, ["cluster", "service", "restart", "worker"])
+    assert res_no_admin.exit_code == 1
+    assert "--admin" in res_no_admin.output
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._resolve_admin_target",
+        return_value=("1.2.3.4", "hexaqueue-ci", None),
+    ):
+        res_tunnel_user = runner.invoke(
+            app, ["cluster", "service", "restart", "worker", "--admin"]
+        )
+        assert res_tunnel_user.exit_code == 1
+        assert "hexaqueue-ci" in res_tunnel_user.output
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run,
+    ):
+        res_ok = runner.invoke(
+            app, ["cluster", "service", "restart", "worker", "--admin", "--no-wait"]
+        )
+        assert res_ok.exit_code == 0
+        args = mock_run.call_args[0][0]
+        assert "sudo systemctl restart hexaqueue-worker.service" in args

@@ -251,18 +251,19 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 │ status    Inspect operational health and latency of the Hexaqueue cluster    │
 │           controller.                                                        │
 │ ping      Perform a rapid latency probe against the cluster controller.      │
-│ tunnel    Establish or terminate a secure SSH port-forwarding tunnel to the  │
-│           remote cluster.                                                    │
+│ tunnel    Establish, inspect, or terminate a secure SSH port-forwarding      │
+│           tunnel to the remote cluster.                                      │
 │ sync      Trigger remote repository synchronization and dependency           │
 │           resolution over SSH.                                               │
 │ discover  Discover available remote cluster nodes, active controllers, and   │
 │           SSH connection endpoints.                                          │
-│ journal   Stream systemd journal logs from the Hexaqueue controller daemon   │
-│           over SSH.                                                          │
+│ journal   Stream systemd journal logs from a Hexaqueue service over SSH.     │
 │ pool      Inspect cloud compute worker pool scaling status and instance      │
 │           health.                                                            │
 │ intake    Pause, resume, or inspect cluster job intake state                 │
 │ notify    Inspect, configure, and test Apprise cluster notification routing  │
+│ budget    Inspect or update burst-pool credit pacing budget strategy         │
+│ service   Manage remote cluster systemd services over operator SSH           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -273,6 +274,23 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 Try 'hq cluster --help' for help.
 ╭─ Error ──────────────────────────────────────────────────────────────────────╮
 │ No such command 'SSH'.                                                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster budget`
+
+```text
+Usage: hq cluster budget [OPTIONS] COMMAND [ARGS]...
+
+ Inspect or update burst-pool credit pacing budget strategy
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ show  Inspect active cluster burst-pool budget strategy and remaining        │
+│       credits.                                                               │
+│ set   Update the active cluster burst-pool budget strategy (admin required). │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -328,15 +346,20 @@ Usage: hq cluster intake [OPTIONS] COMMAND [ARGS]...
 ```text
 Usage: hq cluster journal [OPTIONS]
 
- Stream systemd journal logs from the Hexaqueue controller daemon over SSH.
+ Stream systemd journal logs from a Hexaqueue service over SSH.
 
  Args:
      profile: Runner profile specifying target host and keys.
      host: Target remote cluster host IP or hostname.
      user: Administrative SSH user.
      key: Path to SSH private key identity file.
+     unit: Service alias (controller, worker, dashboard) or systemd unit name.
      lines: Historical lines to fetch.
      follow: Whether to follow logs in real time.
+     since: Optional journalctl ``--since`` filter.
+     until: Optional journalctl ``--until`` filter.
+     grep: Optional journalctl ``--grep`` pattern.
+     no_tty: Force disabling pseudo-TTY allocation.
 
  Notes/Architectural Intent:
      Enables rapid debugging of host-level daemon failures, systemd restarts,
@@ -350,10 +373,21 @@ Usage: hq cluster journal [OPTIONS]
 │ --user     -u                 <str>   SSH login user (administrative,        │
 │                                       default: ubuntu)                       │
 │ --key      -i                 <str>   Path to SSH private key identity file  │
+│ --unit                        <str>   Target service alias                   │
+│                                       (controller|worker|dashboard) or       │
+│                                       systemd unit                           │
+│                                       [default: controller]                  │
 │ --lines    -n                 <int>   Number of journal log lines to display │
 │                                       [default: 50]                          │
 │            -f  --no-follow    <bool>  Continuously follow journal stream     │
 │                                       [default: f]                           │
+│ --since                       <str>   Show entries since timestamp (e.g. '1  │
+│                                       hour ago')                             │
+│ --until                       <str>   Show entries until timestamp           │
+│ --grep                        <str>   Filter journal entries matching        │
+│                                       pattern                                │
+│ --no-tty                      <bool>  Disable pseudo-TTY allocation          │
+│                                       (auto-enabled when non-TTY)            │
 │ --help                        <bool>  Show this message and exit.            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
@@ -377,16 +411,6 @@ Usage: hq cluster notify [OPTIONS] COMMAND [ARGS]...
 │ prefs-show  Display personal notification filter preferences (secrets        │
 │             masked).                                                         │
 │ prefs-set   Update and persist personal notification filter preferences.     │
-╰──────────────────────────────────────────────────────────────────────────────╯
-```
-
-#### `hq cluster over`
-
-```text
-Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
-Try 'hq cluster --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ No such command 'over'. Did you mean 'discover'?                             │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -444,16 +468,6 @@ Usage: hq cluster pool [OPTIONS]
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
-#### `hq cluster remote`
-
-```text
-Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
-Try 'hq cluster --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ No such command 'remote'.                                                    │
-╰──────────────────────────────────────────────────────────────────────────────╯
-```
-
 #### `hq cluster resolution`
 
 ```text
@@ -461,6 +475,22 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 Try 'hq cluster --help' for help.
 ╭─ Error ──────────────────────────────────────────────────────────────────────╮
 │ No such command 'resolution'.                                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster service`
+
+```text
+Usage: hq cluster service [OPTIONS] COMMAND [ARGS]...
+
+ Manage remote cluster systemd services over operator SSH
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ restart  Restart a managed systemd service on the cluster host via operator  │
+│          SSH.                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -531,8 +561,8 @@ Usage: hq cluster sync [OPTIONS]
 ```text
 Usage: hq cluster tunnel [OPTIONS]
 
- Establish or terminate a secure SSH port-forwarding tunnel to the remote
- cluster.
+ Establish, inspect, or terminate a secure SSH port-forwarding tunnel to the
+ remote cluster.
 
  Args:
      profile: Runner profile specifying target host and keys.
@@ -543,6 +573,9 @@ Usage: hq cluster tunnel [OPTIONS]
      key: Path to SSH private key identity file.
      ssh_port: Remote SSH server port.
      stop: Terminate active SSH tunnel on local port.
+     status_only: Report active/inactive tunnel status without mutating state.
+     restart: Stop any existing tunnel and establish a fresh one.
+     keepalive: Probe tunnel health and restart automatically if unreachable.
 
  Raises:
      typer.Exit: With code 1 if tunnel establishment or teardown fails.
@@ -550,8 +583,8 @@ Usage: hq cluster tunnel [OPTIONS]
  Notes/Architectural Intent:
      Enforces zero-trust isolation: rather than exposing port 8000 to the
  public internet,
-     this command establishes an encrypted SSH tunnel directly to the
- controller daemon.
+     this command establishes an encrypted ControlMaster SSH tunnel directly to
+ the controller.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
 │ --profile      -p      <str>   Runner profile specifying target host and     │
@@ -563,6 +596,10 @@ Usage: hq cluster tunnel [OPTIONS]
 │ --key          -i      <str>   Path to SSH private key identity file         │
 │ --ssh-port             <int>   Remote SSH server port [default: 22]          │
 │ --stop                 <bool>  Terminate active SSH tunnel on local port     │
+│ --status               <bool>  Inspect whether the cluster SSH tunnel is     │
+│                                active                                        │
+│ --restart              <bool>  Restart the active SSH tunnel on local port   │
+│ --keepalive            <bool>  Probe tunnel health and restart if stale      │
 │ --help                 <bool>  Show this message and exit.                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
