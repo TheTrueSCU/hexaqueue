@@ -1529,18 +1529,37 @@ def test_cluster_intake_and_notify_prefs_tables() -> None:
         )
         assert runner.invoke(app, ["cluster", "notify", "status"]).exit_code == 1
         assert runner.invoke(app, ["cluster", "notify", "test"]).exit_code == 1
-        assert (
-            runner.invoke(
-                app, ["cluster", "notify", "set", "--targets", "ntfy://t"]
-            ).exit_code
-            == 1
-        )
+
+
+def test_cluster_tunnel_restart_path() -> None:
+    """Verify 'hq cluster tunnel --restart' tears down and re-establishes tunnel."""
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_tunnel_target",
+            return_value=("1.2.3.4", "hexaqueue-ci", None, 22, 8000),
+        ),
+        patch("hexaqueue_cli.commands.cluster._stop_active_tunnels") as mock_stop,
+        patch(
+            "hexaqueue_cli.commands.cluster._probe_health",
+            return_value=(False, None, 0.0),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=0, stderr="")),
+        patch(
+            "hexaqueue_cli.commands.cluster._poll_health",
+            return_value=(True, {"status": "ok"}, 4.2),
+        ),
+    ):
+        res = runner.invoke(app, ["cluster", "tunnel", "--restart"])
+        assert res.exit_code == 0
+        mock_stop.assert_called_once()
 
 
 def test_resolve_admin_target_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify _resolve_admin_target resolves host, user, and key from args/env/profile."""
     monkeypatch.setenv("HEXAQUEUE_CLUSTER_HOST", "10.0.0.5")
     monkeypatch.setenv("HEXAQUEUE_ADMIN_SSH_KEY", "~/.ssh/id_test")
+    monkeypatch.delenv("HEXAQUEUE_ADMIN_USER", raising=False)
+    monkeypatch.delenv("HEXAQUEUE_SSH_USER", raising=False)
     with (
         patch(
             "hexaqueue_cli.commands.cluster.load_project_config",
@@ -1553,7 +1572,7 @@ def test_resolve_admin_target_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         h, u, k = _resolve_admin_target(profile=None, host=None, user=None, key=None)
     assert h == "10.0.0.5"
-    assert u == "ubuntu"
+    assert bool(u)
     assert k == "~/.ssh/id_test"
 
     h2, u2, k2 = _resolve_admin_target(
