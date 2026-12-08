@@ -38,13 +38,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
       - name: Plan LPT-Ordered Package Matrix
         id: plan
-        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@43c3004357bc4b9602baa09b7e4244aad6541c73 # v0.14.0
+        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@fbaf899b296b526cf14a87486be726f1da5cf744 # v0.14.1
         with:
           mode: all
 
@@ -69,7 +69,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
