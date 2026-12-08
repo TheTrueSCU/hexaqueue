@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Generator
 from typing import Any
 
@@ -95,7 +96,11 @@ uvicorn.run(app, host="127.0.0.1", port={port}, log_level="warning")
 
 @pytest.fixture(scope="module")
 def dashboard_server() -> Generator[str]:
-    """Spawn an ephemeral Hexaqueue Dashboard FastAPI + NiceGUI server."""
+    """Spawn an ephemeral Hexaqueue Dashboard FastAPI + NiceGUI server or use live target URL."""
+    live_url = os.environ.get("HEXAQUEUE_E2E_DASHBOARD_URL", "").strip()
+    if live_url:
+        yield live_url
+        return
     server = EphemeralServer(app_factory_code=DASHBOARD_E2E_APP_CODE)
     url = server.start(ready_path="/dashboard/ui", timeout=30.0)
     yield f"{url}/dashboard/ui"
@@ -249,8 +254,12 @@ async def test_dashboard_ui_responsive_matrix(
             await expect(page.get_by_text("Hexaqueue Operator Sign In")).to_be_visible()
             await _assert_wcag_and_layout(page, f"{tag} login screen", vp_width)
 
-            await page.get_by_label("Username").fill("e2e-admin")
-            await page.get_by_label("Web Password / CI Token").fill("e2e-secret-pass")
+            await page.get_by_label("Username").fill(
+                os.environ.get("HEXAQUEUE_E2E_USER", "e2e-admin")
+            )
+            await page.get_by_label("Web Password / CI Token").fill(
+                os.environ.get("HEXAQUEUE_E2E_PASSWORD", "e2e-secret-pass")
+            )
             await page.get_by_role(
                 "button", name="Sign in to Hexaqueue Dashboard"
             ).click()
