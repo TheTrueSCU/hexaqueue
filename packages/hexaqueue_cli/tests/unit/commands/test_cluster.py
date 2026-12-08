@@ -1347,3 +1347,69 @@ def test_cluster_service_restart_safety_and_ssh_boundary() -> None:
         assert res_ok.exit_code == 0
         args = mock_run.call_args[0][0]
         assert "sudo systemctl restart hexaqueue-worker.service" in args
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=0)),
+        patch(
+            "hexaqueue_cli.commands.cluster._poll_health",
+            return_value=(True, {"status": "ok"}, 8.0),
+        ),
+    ):
+        res_ctrl = runner.invoke(
+            app, ["cluster", "service", "restart", "controller", "--admin", "--wait"]
+        )
+        assert res_ctrl.exit_code == 0
+        assert "Controller ready" in res_ctrl.output
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster._resolve_admin_target",
+            return_value=("1.2.3.4", "ubuntu", None),
+        ),
+        patch("subprocess.run", return_value=MagicMock(returncode=1, stderr="boom")),
+    ):
+        res_fail = runner.invoke(
+            app, ["cluster", "service", "restart", "worker", "--admin"]
+        )
+        assert res_fail.exit_code == 1
+
+
+def test_cluster_budget_yaml_and_optional_fields() -> None:
+    """Verify YAML/JSON output and optional budget fields for budget show/set."""
+    sample_budget = {
+        "configured": True,
+        "strategy": "LINEAR_CREDIT_PACING",
+        "spendable_remaining_usd": 120.5,
+    }
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value=sample_budget,
+    ):
+        res_yaml = runner.invoke(app, ["cluster", "budget", "show", "--format", "yaml"])
+        assert res_yaml.exit_code == 0
+        assert "LINEAR_CREDIT_PACING" in res_yaml.output
+
+        res_set_json = runner.invoke(
+            app,
+            [
+                "cluster",
+                "budget",
+                "set",
+                "--strategy",
+                "LINEAR_CREDIT_PACING",
+                "--total-credits",
+                "300",
+                "--reserve-credits",
+                "20",
+                "--hourly-cost",
+                "0.5",
+                "--admin",
+                "--format",
+                "json",
+            ],
+        )
+        assert res_set_json.exit_code == 0
