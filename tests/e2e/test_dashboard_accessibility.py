@@ -254,7 +254,7 @@ async def test_dashboard_ui_responsive_matrix(
             await expect(page.get_by_text("Hexaqueue Operator Console")).to_be_visible()
             await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
 
-            if vp_width < 600:
+            if vp_width < 768:
                 await expect(page.locator(".q-table__grid-content")).to_be_visible()
             elif vp_width < 1024:
                 await expect(
@@ -395,7 +395,7 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
 
     # 2d. Switch to History Explorer view and audit under WCAG 2.1 AA
     await page.get_by_role("button", name="Switch to History Explorer view").click()
-    await expect(page.get_by_text("History Explorer", exact=True)).to_be_visible()
+    await expect(page.get_by_text("History Explorer", exact=True).last).to_be_visible()
 
     history_violations = await run_axe_scan(page)
     critical_history = [

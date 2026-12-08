@@ -4,7 +4,7 @@
     }
     window.__hqResponsiveLayoutLoaded = true;
 
-    const MOBILE_MEDIA_QUERY = "(max-width: 599px)";
+    const MOBILE_MEDIA_QUERY = "(max-width: 767px)";
     const mql = window.matchMedia(MOBILE_MEDIA_QUERY);
     let scheduled = false;
 

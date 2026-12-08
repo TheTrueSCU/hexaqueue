@@ -135,8 +135,8 @@ def build_mobile_card_slot(
                 </div>"""
 
     return f"""
-        <div class="q-pa-xs col-xs-12 col-sm-6">
-            <q-card flat bordered class="bg-slate-900 border-slate-700 text-slate-100 p-3 w-full{cursor_cls}"{click_attr}>
+        <div class="q-pa-xs col-xs-12 col-sm-6 max-w-full min-w-0">
+            <q-card flat bordered class="bg-slate-900 border-slate-700 text-slate-100 p-3 w-full max-w-full overflow-hidden{cursor_cls}"{click_attr}>
                 <div class="flex items-start justify-between gap-2">
                     <div class="flex items-start gap-2 min-w-0">{checkbox_block}
                         <div class="min-w-0">
@@ -151,7 +151,7 @@ def build_mobile_card_slot(
                     <template v-for="col in props.cols" :key="col.name">
                         <div v-if="![{excluded_js}].includes(col.name)" class="min-w-0">
                             <div class="text-slate-400 text-[11px]">{{{{ col.label }}}}</div>
-                            <div class="font-mono text-slate-100 break-words whitespace-pre-line">{{{{ col.value }}}}</div>
+                            <div class="font-mono text-slate-100 break-all whitespace-pre-line">{{{{ col.value }}}}</div>
                         </div>
                     </template>
                 </div>{actions_block}
