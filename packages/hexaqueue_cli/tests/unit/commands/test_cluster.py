@@ -1583,7 +1583,9 @@ def test_resolve_admin_target_variants() -> None:
         ),
         patch(
             "hexaqueue_cli.commands.cluster.resolve_runner_config",
-            return_value=MagicMock(host=None, ssh_user=None, ssh_key=None),
+            return_value=MagicMock(
+                host=None, ssh_user=None, ssh_key=None, admin_user=None
+            ),
         ),
         patch(
             "hexaqueue_cli.commands.cluster.discover_and_merge_env",
@@ -1603,7 +1605,9 @@ def test_resolve_admin_target_variants() -> None:
         ),
         patch(
             "hexaqueue_cli.commands.cluster.resolve_runner_config",
-            return_value=MagicMock(host=None, ssh_user=None, ssh_key=None),
+            return_value=MagicMock(
+                host=None, ssh_user=None, ssh_key=None, admin_user=None
+            ),
         ),
         patch(
             "hexaqueue_cli.commands.cluster.discover_and_merge_env",
@@ -1624,7 +1628,9 @@ def test_resolve_admin_target_variants() -> None:
         ),
         patch(
             "hexaqueue_cli.commands.cluster.resolve_runner_config",
-            return_value=MagicMock(host=None, ssh_user=None, ssh_key=None),
+            return_value=MagicMock(
+                host=None, ssh_user=None, ssh_key=None, admin_user=None
+            ),
         ),
         patch(
             "hexaqueue_cli.commands.cluster.discover_and_merge_env",
