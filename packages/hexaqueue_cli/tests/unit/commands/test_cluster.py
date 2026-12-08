@@ -1515,6 +1515,26 @@ def test_cluster_intake_and_notify_prefs_tables() -> None:
 
     with patch(
         "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={
+            "enabled": True,
+            "targets": ["ntfy://t"],
+            "categories": ["system"],
+            "cooldown_seconds": 60,
+            "delivered": True,
+            "target_count": 1,
+        },
+    ):
+        assert runner.invoke(app, ["cluster", "notify", "status"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "notify", "test"]).exit_code == 0
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={"delivered": False, "target_count": 0},
+    ):
+        assert runner.invoke(app, ["cluster", "notify", "test"]).exit_code == 0
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
         side_effect=RuntimeError("boom"),
     ):
         assert runner.invoke(app, ["cluster", "intake", "status"]).exit_code == 1
@@ -1554,12 +1574,8 @@ def test_cluster_tunnel_restart_path() -> None:
         mock_stop.assert_called_once()
 
 
-def test_resolve_admin_target_variants(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolve_admin_target_variants() -> None:
     """Verify _resolve_admin_target resolves host, user, and key from args/env/profile."""
-    monkeypatch.setenv("HEXAQUEUE_CLUSTER_HOST", "10.0.0.5")
-    monkeypatch.setenv("HEXAQUEUE_ADMIN_SSH_KEY", "~/.ssh/id_test")
-    monkeypatch.delenv("HEXAQUEUE_ADMIN_USER", raising=False)
-    monkeypatch.delenv("HEXAQUEUE_SSH_USER", raising=False)
     with (
         patch(
             "hexaqueue_cli.commands.cluster.load_project_config",
@@ -1568,19 +1584,18 @@ def test_resolve_admin_target_variants(monkeypatch: pytest.MonkeyPatch) -> None:
         patch(
             "hexaqueue_cli.commands.cluster.resolve_runner_config",
             return_value=MagicMock(host=None, ssh_user=None, ssh_key=None),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.discover_and_merge_env",
+            return_value={
+                "HEXAQUEUE_CLUSTER_HOST": "10.0.0.5",
+                "HEXAQUEUE_SSH_KEY": "~/.ssh/id_test",
+            },
         ),
     ):
         h, u, k = _resolve_admin_target(profile=None, host=None, user=None, key=None)
-    assert h == "10.0.0.5"
-    assert bool(u)
-    assert k == "~/.ssh/id_test"
+    assert (h, u, k) == ("10.0.0.5", "ubuntu", "~/.ssh/id_test")
 
-    h2, u2, k2 = _resolve_admin_target(
-        profile=None, host="10.0.0.9", user="ops", key="/tmp/k"
-    )
-    assert (h2, u2, k2) == ("10.0.0.9", "ops", "/tmp/k")
-
-    monkeypatch.delenv("HEXAQUEUE_CLUSTER_HOST", raising=False)
     with (
         patch(
             "hexaqueue_cli.commands.cluster.load_project_config",
@@ -1589,6 +1604,31 @@ def test_resolve_admin_target_variants(monkeypatch: pytest.MonkeyPatch) -> None:
         patch(
             "hexaqueue_cli.commands.cluster.resolve_runner_config",
             return_value=MagicMock(host=None, ssh_user=None, ssh_key=None),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.discover_and_merge_env",
+            return_value={},
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster._auto_select_online_host",
+            return_value={"host": "10.0.0.7", "key": "/tmp/auto_k"},
+        ),
+    ):
+        h2, u2, k2 = _resolve_admin_target(profile=None, host=None, user=None, key=None)
+    assert (h2, u2, k2) == ("10.0.0.7", "ubuntu", "/tmp/auto_k")
+
+    with (
+        patch(
+            "hexaqueue_cli.commands.cluster.load_project_config",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.resolve_runner_config",
+            return_value=MagicMock(host=None, ssh_user=None, ssh_key=None),
+        ),
+        patch(
+            "hexaqueue_cli.commands.cluster.discover_and_merge_env",
+            return_value={},
         ),
         patch(
             "hexaqueue_cli.commands.cluster._auto_select_online_host",
