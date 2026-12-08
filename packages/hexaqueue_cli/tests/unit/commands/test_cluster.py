@@ -7,7 +7,10 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
+from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -19,6 +22,7 @@ from hexaqueue_cli.commands.cluster import (
     _auto_select_online_host,
     _build_ssh_remote_sync_cmd,
     _build_ssh_tunnel_cmd,
+    _cluster_api_request,
     _discover_candidates,
     _find_ssh_tunnel_pids,
     _parse_ssh_config_hosts,
@@ -1413,3 +1417,110 @@ def test_cluster_budget_yaml_and_optional_fields() -> None:
             ],
         )
         assert res_set_json.exit_code == 0
+
+        res_set_yaml = runner.invoke(
+            app,
+            [
+                "cluster",
+                "budget",
+                "set",
+                "--strategy",
+                "FREE_TIER_ONLY",
+                "--admin",
+                "--format",
+                "yaml",
+            ],
+        )
+        assert res_set_yaml.exit_code == 0
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        side_effect=RuntimeError("conn refused"),
+    ):
+        res_show_err = runner.invoke(app, ["cluster", "budget", "show"])
+        assert res_show_err.exit_code == 1
+
+
+def test_cluster_probe_health_503_and_404_fallback() -> None:
+    """Verify _probe_health handles HTTP 503 degraded and 404 /health fallback."""
+    err_503 = urllib.error.HTTPError(
+        url="http://127.0.0.1:8000/health/ready",
+        code=503,
+        msg="Service Unavailable",
+        hdrs=Message(),
+        fp=io.BytesIO(b'{"status": "degraded", "capacity_state": "AT_CAPACITY"}'),
+    )
+    with patch("urllib.request.urlopen", side_effect=err_503):
+        ok, payload, _ = _probe_health("http://127.0.0.1:8000/health/ready")
+        assert ok is False
+        assert payload is not None
+        assert payload["capacity_state"] == "AT_CAPACITY"
+
+    err_404 = urllib.error.HTTPError(
+        url="http://127.0.0.1:8000/health/ready",
+        code=404,
+        msg="Not Found",
+        hdrs=Message(),
+        fp=io.BytesIO(b""),
+    )
+    ok_resp = MagicMock()
+    ok_resp.status = 200
+    ok_resp.read.return_value = b'{"status": "ok"}'
+    ok_resp.__enter__ = MagicMock(return_value=ok_resp)
+    ok_resp.__exit__ = MagicMock(return_value=False)
+    with patch("urllib.request.urlopen", side_effect=[err_404, ok_resp]):
+        ok, payload, _ = _probe_health("http://127.0.0.1:8000/health/ready")
+        assert ok is True
+        assert payload == {"status": "ok"}
+
+    with patch("urllib.request.urlopen", return_value=ok_resp):
+        res = _cluster_api_request(
+            "POST",
+            "http://127.0.0.1:8000",
+            "/v1/test",
+            token="tok",
+            admin_token="adm",
+            payload={"a": 1},
+        )
+        assert res == {"status": "ok"}
+
+
+def test_cluster_intake_and_notify_prefs_tables() -> None:
+    """Verify intake and notify prefs commands render tables and handle errors."""
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value={
+            "intake_paused": False,
+            "user_id": "u1",
+            "enabled": True,
+            "run_triggers": 1,
+            "job_triggers": 0,
+            "ownership_scope": "mine",
+            "project_ids": ["p1"],
+            "owner_ids": [],
+            "targets": ["ntfy://***"],
+        },
+    ):
+        assert runner.invoke(app, ["cluster", "intake", "status"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "intake", "pause"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "intake", "resume"]).exit_code == 0
+        assert runner.invoke(app, ["cluster", "notify", "prefs-show"]).exit_code == 0
+        assert (
+            runner.invoke(
+                app, ["cluster", "notify", "prefs-set", "--enabled", "--scope", "mine"]
+            ).exit_code
+            == 0
+        )
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        side_effect=RuntimeError("boom"),
+    ):
+        assert runner.invoke(app, ["cluster", "intake", "status"]).exit_code == 1
+        assert runner.invoke(app, ["cluster", "notify", "prefs-show"]).exit_code == 1
+        assert (
+            runner.invoke(
+                app, ["cluster", "notify", "prefs-set", "--enabled", "--scope", "mine"]
+            ).exit_code
+            == 1
+        )
