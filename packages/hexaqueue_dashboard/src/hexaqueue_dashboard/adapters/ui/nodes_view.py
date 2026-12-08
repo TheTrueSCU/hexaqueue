@@ -24,7 +24,15 @@ from diagrams.oci.database import Autonomous
 from diagrams.oci.storage import ObjectStorage
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_command, dispatch_query
+from hexastack_ui.adapters.nicegui import (
+    action_group_row,
+    build_mobile_card_slot,
+    configure_responsive_drawer,
+    create_responsive_table,
+    dispatch_command,
+    dispatch_query,
+    render_kv_strip,
+)
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import (
@@ -44,16 +52,7 @@ from hexaqueue_core.domain.notification import (
     NotificationTrigger,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
-from hexaqueue_dashboard.adapters.ui.components import (
-    action_group_row,
-    configure_responsive_drawer,
-    render_kv_strip,
-)
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
-from hexaqueue_dashboard.adapters.ui.tables import (
-    build_mobile_card_slot,
-    create_responsive_table,
-)
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
 _logger = logging.getLogger(__name__)

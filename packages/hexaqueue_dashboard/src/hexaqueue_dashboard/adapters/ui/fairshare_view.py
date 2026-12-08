@@ -12,7 +12,12 @@ import os
 
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_query
+from hexastack_ui.adapters.nicegui import (
+    build_mobile_card_slot,
+    create_responsive_table,
+    dispatch_query,
+    render_kv_strip,
+)
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import ClusterStatsReport, GetFairShareTreeQuery
@@ -21,14 +26,9 @@ from hexaqueue_core.domain.explainability import (
     FairShareTreeReport,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
-from hexaqueue_dashboard.adapters.ui.components import render_kv_strip
 from hexaqueue_dashboard.adapters.ui.nodes_view import (
     _is_baseline_worker,
     build_burst_pool_rows,
-)
-from hexaqueue_dashboard.adapters.ui.tables import (
-    build_mobile_card_slot,
-    create_responsive_table,
 )
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 

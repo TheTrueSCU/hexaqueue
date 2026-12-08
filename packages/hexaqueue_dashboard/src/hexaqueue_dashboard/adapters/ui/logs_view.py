@@ -13,12 +13,11 @@ from typing import Any
 
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_query
+from hexastack_ui.adapters.nicegui import dispatch_query, render_kv_strip
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import GetLogsQuery, ListJobsQuery
 from hexaqueue_core.ports.logging import LogChunk
-from hexaqueue_dashboard.adapters.ui.components import render_kv_strip
 from hexaqueue_dashboard.adapters.ui.status import (
     STATUS_BADGE_COLORS,
     TERMINAL_DISPLAY_STATES,

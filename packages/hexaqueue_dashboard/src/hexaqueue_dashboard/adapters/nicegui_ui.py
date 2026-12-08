@@ -19,7 +19,14 @@ from typing import Any
 from fastapi import FastAPI
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_query, ui_page
+from hexastack_ui.adapters.nicegui import (
+    dispatch_query,
+    mount_pwa_assets,
+    mount_static_assets,
+    register_responsive_layout,
+    render_pwa_head_tags,
+    ui_page,
+)
 from nicegui import app as nicegui_app
 from nicegui import ui
 
@@ -957,18 +964,40 @@ def mount_dashboard_ui(
         if timeline_js_path is not None and timeline_js_path.is_file()
         else None
     )
-    responsive_js_path = static_dir / "responsive_layout.js" if static_dir else None
-    responsive_js_url = (
-        nicegui_app.add_static_file(local_file=responsive_js_path)
-        if responsive_js_path is not None and responsive_js_path.is_file()
-        else None
-    )
+    mount_static_assets("/_hexastack/ui/static")
     favicon_candidate = static_dir / "hexaqueue_dark.png" if static_dir else None
     favicon_url = (
         nicegui_app.add_static_file(local_file=favicon_candidate)
         if favicon_candidate is not None and favicon_candidate.is_file()
         else None
     )
+
+    pwa_enabled = os.environ.get("HEXAQUEUE_PWA_ENABLED", "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+    )
+    mount_dir = mount_path.rstrip("/").rsplit("/", 1)[0] or ""
+    pwa_scope = f"{mount_dir}/"
+    pwa_manifest_path = f"{pwa_scope}manifest.webmanifest"
+    pwa_sw_path = f"{pwa_scope}sw.js"
+    pwa_name = os.environ.get("HEXAQUEUE_PWA_NAME", "Hexaqueue Operator Console")
+    pwa_short_name = os.environ.get("HEXAQUEUE_PWA_SHORT_NAME", "Hexaqueue")
+    pwa_theme_color = os.environ.get("HEXAQUEUE_PWA_THEME_COLOR", "#0f172a")
+    pwa_background_color = os.environ.get("HEXAQUEUE_PWA_BACKGROUND_COLOR", "#1d4ed8")
+    if pwa_enabled:
+        mount_pwa_assets(
+            app,
+            name=pwa_name,
+            short_name=pwa_short_name,
+            start_url=mount_path,
+            scope=pwa_scope,
+            theme_color=pwa_theme_color,
+            background_color=pwa_background_color,
+            icon_url=favicon_url,
+            manifest_path=pwa_manifest_path,
+            sw_path=pwa_sw_path,
+        )
 
     @ui_page(
         mount_path,
@@ -980,8 +1009,16 @@ def mount_dashboard_ui(
         ui.colors(primary="#1d4ed8", negative="#b91c1c")
         if timeline_js_url:
             ui.add_head_html(f'<script src="{timeline_js_url}"></script>')
-        if responsive_js_url:
-            ui.add_head_html(f'<script defer src="{responsive_js_url}"></script>')
+        register_responsive_layout(static_prefix="/_hexastack/ui/static")
+        if pwa_enabled:
+            render_pwa_head_tags(
+                manifest_path=pwa_manifest_path,
+                sw_path=pwa_sw_path,
+                scope=pwa_scope,
+                theme_color=pwa_theme_color,
+                apple_touch_icon=favicon_url,
+                apple_mobile_web_app_title=pwa_short_name,
+            )
         identity = resolve_session_identity(manager)
         if identity is None:
             render_login_panel(manager, live_status_js_url=live_status_js_url)

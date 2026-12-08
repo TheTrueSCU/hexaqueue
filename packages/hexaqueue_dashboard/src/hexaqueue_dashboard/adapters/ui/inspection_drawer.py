@@ -18,7 +18,12 @@ from typing import Any
 
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_command, dispatch_query
+from hexastack_ui.adapters.nicegui import (
+    configure_responsive_drawer,
+    dispatch_command,
+    dispatch_query,
+    render_kv_strip,
+)
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import (
@@ -35,10 +40,6 @@ from hexaqueue_core.domain.explainability import SchedulingDecisionReport
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.ports.logging import LogChunk
-from hexaqueue_dashboard.adapters.ui.components import (
-    configure_responsive_drawer,
-    render_kv_strip,
-)
 from hexaqueue_dashboard.adapters.ui.logs_view import render_live_log_viewer
 from hexaqueue_dashboard.adapters.ui.state import ActiveDrawerState, DrawerUIState
 from hexaqueue_dashboard.adapters.ui.status import (

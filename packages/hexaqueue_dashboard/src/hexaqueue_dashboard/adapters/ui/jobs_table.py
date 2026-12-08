@@ -14,7 +14,11 @@ from typing import Any
 
 from hexastack_auth.domain.models import Identity
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import dispatch_query
+from hexastack_ui.adapters.nicegui import (
+    build_mobile_card_slot,
+    create_responsive_table,
+    dispatch_query,
+)
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import ListJobsQuery
@@ -36,10 +40,6 @@ from hexaqueue_dashboard.adapters.ui.status import (
     matches_status_filter,
     resolve_job_display_status,
     status_sort_rank,
-)
-from hexaqueue_dashboard.adapters.ui.tables import (
-    build_mobile_card_slot,
-    create_responsive_table,
 )
 from hexaqueue_server.domain.models import RunStatusReport
 
