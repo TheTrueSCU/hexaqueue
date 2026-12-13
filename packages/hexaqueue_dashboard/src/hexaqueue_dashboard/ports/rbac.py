@@ -9,7 +9,12 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
+from hexaqueue_dashboard.domain.rbac import (
+    DeviceFlowPollResult,
+    DeviceFlowStartResult,
+    ExternalIdentityLink,
+    RbacPrincipal,
+)
 
 
 class RbacPolicyPort(ABC):
@@ -59,7 +64,96 @@ class RbacPolicyPort(ABC):
             True if a record was removed, False if not found.
         """
 
+    @abstractmethod
+    def link_external_identity(self, link: ExternalIdentityLink) -> None:
+        """Link an external identity provider account to an existing principal.
+
+        Args:
+            link: ExternalIdentityLink metadata (never contains raw tokens).
+
+        Raises:
+            KeyError: If the target principal does not exist.
+            ValueError: If the external identity is already linked to another principal.
+        """
+
+    @abstractmethod
+    def unlink_external_identity(self, principal_id: str, provider: str) -> bool:
+        """Remove an external identity link for a principal and provider.
+
+        Args:
+            principal_id: Target principal name.
+            provider: External identity provider (e.g. 'github').
+
+        Returns:
+            True if a link was removed, False if none existed.
+        """
+
+    @abstractmethod
+    def get_external_identities(self, principal_id: str) -> list[ExternalIdentityLink]:
+        """Return all external identity links attached to a principal.
+
+        Args:
+            principal_id: Target principal name.
+
+        Returns:
+            List of ExternalIdentityLink records ordered by provider.
+        """
+
+    @abstractmethod
+    def find_principal_by_external_identity(
+        self, provider: str, external_id: str
+    ) -> RbacPrincipal | None:
+        """Resolve an RBAC principal from an external provider identifier.
+
+        Args:
+            provider: External identity provider (e.g. 'github').
+            external_id: Immutable provider user identifier.
+
+        Returns:
+            Matching RbacPrincipal if linked, otherwise None.
+        """
+
+
+class ExternalIdentityProviderPort(ABC):
+    """Abstract port for OAuth Device Flow external identity providers.
+
+    Notes/Architectural Intent:
+        Allows `/auth/me/{provider}/device-start` and `.../device-poll` routes
+        to dispatch uniformly across GitHub, GitLab, or other RFC 8628 providers
+        without coupling auth routes to a specific vendor client.
+    """
+
+    @property
+    @abstractmethod
+    def provider_name(self) -> str:
+        """Canonical lowercase provider identifier (e.g. 'github', 'gitlab')."""
+
+    @property
+    @abstractmethod
+    def is_configured(self) -> bool:
+        """Return True when required provider credentials/client ID are configured."""
+
+    @abstractmethod
+    def start(self) -> DeviceFlowStartResult:
+        """Initiate an OAuth Device Flow session.
+
+        Returns:
+            DeviceFlowStartResult containing public verification URI and user code.
+        """
+
+    @abstractmethod
+    def poll_and_fetch_user(self, device_code: str) -> DeviceFlowPollResult:
+        """Poll once for authorization and fetch only non-secret user metadata.
+
+        Args:
+            device_code: Transient device code returned by `start()`.
+
+        Returns:
+            DeviceFlowPollResult; raw provider access tokens must be discarded.
+        """
+
 
 __all__ = [
+    "ExternalIdentityProviderPort",
     "RbacPolicyPort",
 ]

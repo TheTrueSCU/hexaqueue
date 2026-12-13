@@ -50,7 +50,7 @@ from hexaqueue_dashboard.adapters.ui.jobs_table import (
     render_jobs_section,
 )
 from hexaqueue_dashboard.adapters.ui.login import (
-    open_change_password_dialog,
+    open_profile_dialog,
     render_login_panel,
     resolve_session_identity,
 )
@@ -698,20 +698,21 @@ def _render_console_header(
             ).props('aria-label="Refresh cluster status"').tooltip("Refresh status")
             if auth_manager is not None:
                 ui.button(
-                    "Change Password",
-                    on_click=lambda: open_change_password_dialog(
-                        auth_manager, identity
-                    ),
-                    icon="key",
-                ).props('aria-label="Change password"').tooltip("Rotate password")
+                    "Profile",
+                    on_click=lambda: open_profile_dialog(auth_manager, identity),
+                    icon="account_circle",
+                ).props('aria-label="Open operator profile"').tooltip(
+                    "GitHub link, password, and sign out"
+                )
+            else:
 
-            def _logout() -> None:
-                nicegui_app.storage.user.pop("jwt", None)
-                ui.navigate.reload()
+                def _logout() -> None:
+                    nicegui_app.storage.user.pop("jwt", None)
+                    ui.navigate.reload()
 
-            ui.button("Sign Out", on_click=_logout, icon="logout").props(
-                'aria-label="Sign out"'
-            ).tooltip("Sign out")
+                ui.button("Sign Out", on_click=_logout, icon="logout").props(
+                    'aria-label="Sign out"'
+                ).tooltip("Sign out")
 
 
 def _render_filter_bar(
