@@ -426,6 +426,14 @@ def main() -> int:
     if not os.environ.get("HEXAQUEUE_SESSION_ID_FILE"):
         _set_env("HEXAQUEUE_SESSION_ID_FILE", session_id_file)
     _set_env("HEXAQUEUE_ACTION_MODE", mode)
+    # Propagate non-secret GitHub actor identity for ownership ("mine") scoping.
+    # Raw GITHUB_TOKEN is never exported or forwarded to remote workers.
+    gh_actor = os.environ.get("GITHUB_ACTOR", "").strip()
+    gh_actor_id = os.environ.get("GITHUB_ACTOR_ID", "").strip()
+    if gh_actor:
+        _set_env("HEXAQUEUE_GH_ACTOR", gh_actor)
+    if gh_actor_id:
+        _set_env("HEXAQUEUE_GH_ACTOR_ID", gh_actor_id)
     if mode == "async":
         gh_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
         gh_sha = _resolve_head_sha()

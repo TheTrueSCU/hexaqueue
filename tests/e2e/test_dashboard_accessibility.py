@@ -506,7 +506,20 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         f"Accessibility violations on Collateral & Quarantine view: {critical_collateral}"
     )
 
-    # 2f. Open Change Password modal and audit under WCAG 2.1 AA
+    # 2f. Open Operator Profile modal, audit it, then open Change Password modal
+    await page.get_by_role("button", name="Open operator profile").click()
+    await expect(page.get_by_text("Operator Profile")).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
+
+    profile_violations = await run_axe_scan(page)
+    critical_profile = [
+        v for v in profile_violations if v.get("impact") in ("critical", "serious")
+    ]
+    crit_profile_count = len(critical_profile)
+    assert crit_profile_count == 0, (
+        f"Accessibility violations in Operator Profile modal: {critical_profile}"
+    )
+
     await page.get_by_role("button", name="Change password").click()
     await expect(page.get_by_text("Update Password")).to_be_visible()
     await _wait_for_ui_settle(page, ".q-dialog .q-card")

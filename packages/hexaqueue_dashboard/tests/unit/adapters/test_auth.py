@@ -284,6 +284,58 @@ def test_dashboard_rotate_password_endpoint(monkeypatch: pytest.MonkeyPatch) -> 
         assert new_code == 200
 
 
+def test_external_identities_rejects_forged_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Negative control: forged X-Hexaqueue-User header cannot access profile endpoints."""
+    client, _ = _build_seeded_client(monkeypatch)
+    with client:
+        forged_resp = client.get(
+            "/dashboard/auth/me/external-identities",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "X-Hexaqueue-User": "rjdw",
+            },
+        )
+        assert forged_resp.status_code == 401
+
+        forged_start = client.post(
+            "/dashboard/auth/me/github/device-start",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "X-Hexaqueue-User": "rjdw",
+            },
+        )
+        assert forged_start.status_code == 401
+
+        # Authenticated session can list (empty) external identities
+        login = client.post(
+            "/dashboard/auth/login",
+            json={"username": "rjdw", "password": "rjdw-web-secret"},
+            headers={"X-Forwarded-Proto": "https"},
+        )
+        token = login.json()["access_token"]
+        authed_resp = client.get(
+            "/dashboard/auth/me/external-identities",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "Authorization": f"Bearer {token}",
+            },
+        )
+        assert authed_resp.status_code == 200
+        assert authed_resp.json() == []
+
+        # Unknown provider on generic /me/{provider}/device-start returns 404
+        unknown_resp = client.post(
+            "/dashboard/auth/me/gitlab/device-start",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "Authorization": f"Bearer {token}",
+            },
+        )
+        assert unknown_resp.status_code == 404
+
+
 def test_bootstrap_admin_merges_user_role(tmp_path: Path) -> None:
     """Verify existing bootstrap admin principal merges missing user role."""
     store = SqliteRbacPolicyAdapter(tmp_path / "rbac.db")

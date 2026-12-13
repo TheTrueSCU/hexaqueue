@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import secrets
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -22,9 +23,14 @@ from hexastack_auth.domain.exceptions import AuthError
 from hexastack_auth.domain.models import Identity
 from pydantic import BaseModel, Field, SecretStr
 
+from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.rbac_store import create_rbac_policy_store
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
-from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
+from hexaqueue_dashboard.domain.rbac import (
+    DeviceFlowStartResult,
+    ExternalIdentityLink,
+    RbacPrincipal,
+)
+from hexaqueue_dashboard.ports.rbac import ExternalIdentityProviderPort, RbacPolicyPort
 
 SESSION_COOKIE_NAME = "hexaqueue_session"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
@@ -93,6 +99,21 @@ class RotatePasswordRequest(BaseModel):
     new_secret: SecretStr = Field(
         ..., min_length=1, description="Replacement password or token"
     )
+
+
+class ExternalIdentityResponse(BaseModel):
+    """Sanitized external identity link summary (never exposes OAuth tokens)."""
+
+    provider: str
+    external_id: str
+    external_login: str
+    linked_at: str
+
+
+class DeviceFlowPollRequest(BaseModel):
+    """Transient device code submitted to complete OAuth Device Flow linking."""
+
+    device_code: str = Field(..., min_length=1, description="Provider device code")
 
 
 class AuthStatusResponse(BaseModel):
@@ -446,12 +467,33 @@ def require_roles(
     return _dependency
 
 
-def create_auth_router() -> APIRouter:
+def default_identity_providers() -> dict[
+    str, Callable[[], ExternalIdentityProviderPort]
+]:
+    """Return default RFC 8628 external identity provider factories keyed by name."""
+    return {"github": GitHubDeviceFlowClient}
+
+
+def create_auth_router(
+    *,
+    identity_providers: (
+        dict[str, Callable[[], ExternalIdentityProviderPort]] | None
+    ) = None,
+) -> APIRouter:
     """Construct `/auth` routes for Dashboard login, logout, and identity inspection.
+
+    Args:
+        identity_providers: Optional registry mapping lowercase provider names
+            (e.g. 'github', 'gitlab') to `ExternalIdentityProviderPort` factories.
 
     Returns:
         APIRouter mounted under the dashboard prefix.
     """
+    providers = (
+        identity_providers
+        if identity_providers is not None
+        else default_identity_providers()
+    )
     router = APIRouter(prefix="/auth", tags=["Dashboard Auth"])
 
     @router.post(
@@ -591,6 +633,129 @@ def create_auth_router() -> APIRouter:
         deleted = manager.rbac_store.delete_principal(principal_id)
         return {"deleted": deleted, "principal_id": principal_id}
 
+    def _require_authenticated(
+        request: Request,
+        manager: DashboardAuthManager,
+    ) -> Identity:
+        enforce_https_transport(request)
+        token = extract_bearer_or_cookie_token(request)
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required.",
+            )
+        return manager.verify_token(token)
+
+    @router.get(
+        "/me/external-identities",
+        response_model=list[ExternalIdentityResponse],
+        summary="List external identity links for the authenticated principal",
+    )
+    def list_my_external_identities(
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> list[ExternalIdentityResponse]:
+        identity = _require_authenticated(request, manager)
+        return [
+            ExternalIdentityResponse(
+                provider=link.provider,
+                external_id=link.external_id,
+                external_login=link.external_login,
+                linked_at=link.linked_at,
+            )
+            for link in manager.rbac_store.get_external_identities(identity.user_id)
+        ]
+
+    @router.delete(
+        "/me/external-identities/{provider}",
+        summary="Unlink an external identity provider from the authenticated principal",
+    )
+    def unlink_my_external_identity(
+        provider: str,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> dict[str, Any]:
+        identity = _require_authenticated(request, manager)
+        removed = manager.rbac_store.unlink_external_identity(
+            identity.user_id, provider
+        )
+        return {"unlinked": removed, "provider": provider.strip().lower()}
+
+    def _resolve_provider(provider: str) -> ExternalIdentityProviderPort:
+        norm = provider.strip().lower()
+        factory = providers.get(norm)
+        if factory is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"External identity provider '{norm}' is not registered.",
+            )
+        return factory()
+
+    @router.post(
+        "/me/{provider}/device-start",
+        response_model=DeviceFlowStartResult,
+        summary="Initiate OAuth Device Flow linking for a registered provider",
+    )
+    def provider_device_start(
+        provider: str,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> DeviceFlowStartResult:
+        _require_authenticated(request, manager)
+        client = _resolve_provider(provider)
+        if not client.is_configured:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"OAuth Device Flow for '{client.provider_name}' is not configured.",
+            )
+        try:
+            return client.start()
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=str(exc),
+            ) from exc
+
+    @router.post(
+        "/me/{provider}/device-poll",
+        summary="Poll OAuth Device Flow and link verified external identity",
+    )
+    def provider_device_poll(
+        provider: str,
+        payload: DeviceFlowPollRequest,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> dict[str, Any]:
+        identity = _require_authenticated(request, manager)
+        client = _resolve_provider(provider)
+        result = client.poll_and_fetch_user(payload.device_code)
+        if result.status != "linked" or result.user is None:
+            return {
+                "status": result.status,
+                "error_description": result.error_description,
+            }
+        link = ExternalIdentityLink(
+            principal_id=identity.user_id,
+            provider=client.provider_name,
+            external_id=result.user.external_id,
+            external_login=result.user.external_login,
+            linked_at=datetime.now(UTC).isoformat(),
+        )
+        try:
+            manager.rbac_store.link_external_identity(link)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+        return {
+            "status": "linked",
+            "provider": link.provider,
+            "external_id": link.external_id,
+            "external_login": link.external_login,
+            "linked_at": link.linked_at,
+        }
+
     return router
 
 
@@ -598,7 +763,10 @@ __all__ = [
     "AuthStatusResponse",
     "create_auth_router",
     "DashboardAuthManager",
+    "default_identity_providers",
+    "DeviceFlowPollRequest",
     "enforce_https_transport",
+    "ExternalIdentityResponse",
     "extract_bearer_or_cookie_token",
     "get_auth_manager",
     "is_https_request",

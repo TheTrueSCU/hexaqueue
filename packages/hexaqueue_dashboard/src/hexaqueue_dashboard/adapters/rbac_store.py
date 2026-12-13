@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from hexaqueue_core.utils.imports import require_dependency
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
+from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
 from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
 
 try:
@@ -36,6 +36,7 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
     def __init__(self, initial: list[RbacPrincipal] | None = None) -> None:
         """Initialize the in-memory store with optional seed principals."""
         self._store: dict[str, RbacPrincipal] = {}
+        self._external_identities: dict[tuple[str, str], ExternalIdentityLink] = {}
         for item in initial or []:
             self._store[item.principal_id] = item
 
@@ -53,7 +54,72 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
 
     def delete_principal(self, principal_id: str) -> bool:
         """Remove a principal record if present."""
-        return self._store.pop(principal_id, None) is not None
+        removed = self._store.pop(principal_id, None) is not None
+        if removed:
+            for key in [
+                k
+                for k, v in self._external_identities.items()
+                if v.principal_id == principal_id
+            ]:
+                del self._external_identities[key]
+        return removed
+
+    def link_external_identity(self, link: ExternalIdentityLink) -> None:
+        """Link an external identity to an existing in-memory principal."""
+        if link.principal_id not in self._store:
+            raise KeyError(f"Principal '{link.principal_id}' does not exist.")
+        provider = link.provider.strip().lower()
+        key = (provider, link.external_id.strip())
+        existing = self._external_identities.get(key)
+        if existing is not None and existing.principal_id != link.principal_id:
+            raise ValueError(
+                f"External identity '{provider}:{link.external_id}' is already linked "
+                f"to principal '{existing.principal_id}'."
+            )
+        # Enforce at most one link per (principal_id, provider)
+        for old_key in [
+            k
+            for k, v in self._external_identities.items()
+            if v.principal_id == link.principal_id and k[0] == provider
+        ]:
+            del self._external_identities[old_key]
+        self._external_identities[key] = link.model_copy(
+            update={"provider": provider, "external_id": link.external_id.strip()}
+        )
+
+    def unlink_external_identity(self, principal_id: str, provider: str) -> bool:
+        """Remove an external identity link for a principal and provider."""
+        norm_provider = provider.strip().lower()
+        to_remove = [
+            k
+            for k, v in self._external_identities.items()
+            if v.principal_id == principal_id and k[0] == norm_provider
+        ]
+        for key in to_remove:
+            del self._external_identities[key]
+        return bool(to_remove)
+
+    def get_external_identities(self, principal_id: str) -> list[ExternalIdentityLink]:
+        """Return external identity links for a principal sorted by provider."""
+        return sorted(
+            (
+                v
+                for v in self._external_identities.values()
+                if v.principal_id == principal_id
+            ),
+            key=lambda item: item.provider,
+        )
+
+    def find_principal_by_external_identity(
+        self, provider: str, external_id: str
+    ) -> RbacPrincipal | None:
+        """Resolve an RBAC principal from a linked external identity."""
+        link = self._external_identities.get(
+            (provider.strip().lower(), external_id.strip())
+        )
+        if link is None:
+            return None
+        return self._store.get(link.principal_id)
 
 
 class SqliteRbacPolicyAdapter(RbacPolicyPort):
@@ -87,6 +153,16 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
                 principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
                 role_pk INTEGER NOT NULL REFERENCES hxq_rbac_roles(id) ON DELETE CASCADE,
                 UNIQUE (principal_pk, role_pk)
+            );
+            CREATE TABLE IF NOT EXISTS hxq_principal_external_identities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
+                provider TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                external_login TEXT NOT NULL,
+                linked_at TEXT NOT NULL,
+                UNIQUE (provider, external_id),
+                UNIQUE (principal_pk, provider)
             );
             """
         )
@@ -209,6 +285,111 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
         self._conn.commit()
         return cur.rowcount > 0
 
+    def link_external_identity(self, link: ExternalIdentityLink) -> None:
+        """Link an external identity to an existing SQLite RBAC principal."""
+        provider = link.provider.strip().lower()
+        external_id = link.external_id.strip()
+        row = self._conn.execute(
+            "SELECT id FROM hxq_rbac_principals WHERE principal_id = ?",
+            (link.principal_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"Principal '{link.principal_id}' does not exist.")
+        principal_pk = int(row[0])
+
+        conflict = self._conn.execute(
+            """
+            SELECT p.principal_id
+            FROM hxq_principal_external_identities ei
+            JOIN hxq_rbac_principals p ON p.id = ei.principal_pk
+            WHERE ei.provider = ? AND ei.external_id = ?
+            """,
+            (provider, external_id),
+        ).fetchone()
+        if conflict is not None and str(conflict[0]) != link.principal_id:
+            raise ValueError(
+                f"External identity '{provider}:{external_id}' is already linked "
+                f"to principal '{conflict[0]}'."
+            )
+
+        self._conn.execute(
+            """
+            INSERT INTO hxq_principal_external_identities
+                (principal_pk, provider, external_id, external_login, linked_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(principal_pk, provider) DO UPDATE SET
+                external_id = excluded.external_id,
+                external_login = excluded.external_login,
+                linked_at = excluded.linked_at
+            """,
+            (principal_pk, provider, external_id, link.external_login, link.linked_at),
+        )
+        self._conn.commit()
+
+    def unlink_external_identity(self, principal_id: str, provider: str) -> bool:
+        """Remove an external identity link for a principal and provider in SQLite."""
+        row = self._conn.execute(
+            "SELECT id FROM hxq_rbac_principals WHERE principal_id = ?",
+            (principal_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        cur = self._conn.execute(
+            """
+            DELETE FROM hxq_principal_external_identities
+            WHERE principal_pk = ? AND provider = ?
+            """,
+            (int(row[0]), provider.strip().lower()),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def get_external_identities(self, principal_id: str) -> list[ExternalIdentityLink]:
+        """Return external identity links for a principal from SQLite."""
+        cur = self._conn.execute(
+            """
+            SELECT p.principal_id, ei.provider, ei.external_id, ei.external_login, ei.linked_at
+            FROM hxq_principal_external_identities ei
+            JOIN hxq_rbac_principals p ON p.id = ei.principal_pk
+            WHERE p.principal_id = ?
+            ORDER BY ei.provider ASC
+            """,
+            (principal_id,),
+        )
+        return [
+            ExternalIdentityLink(
+                principal_id=str(row[0]),
+                provider=str(row[1]),
+                external_id=str(row[2]),
+                external_login=str(row[3]),
+                linked_at=str(row[4]),
+            )
+            for row in cur.fetchall()
+        ]
+
+    def find_principal_by_external_identity(
+        self, provider: str, external_id: str
+    ) -> RbacPrincipal | None:
+        """Resolve an RBAC principal from a linked external identity in SQLite."""
+        row = self._conn.execute(
+            """
+            SELECT p.id, p.principal_id, p.hashed_secret, p.permissions_json, p.is_active
+            FROM hxq_principal_external_identities ei
+            JOIN hxq_rbac_principals p ON p.id = ei.principal_pk
+            WHERE ei.provider = ? AND ei.external_id = ?
+            """,
+            (provider.strip().lower(), external_id.strip()),
+        ).fetchone()
+        if row is None:
+            return None
+        return RbacPrincipal(
+            principal_id=str(row[1]),
+            hashed_secret=str(row[2]),
+            roles=self._fetch_roles_for_pk(int(row[0])),
+            permissions=frozenset(json.loads(str(row[3]))),
+            is_active=bool(row[4]),
+        )
+
 
 class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
     """Normalized Oracle Autonomous Database implementation of RbacPolicyPort."""
@@ -300,6 +481,21 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
                     role_pk NUMBER NOT NULL
                         REFERENCES hxq_rbac_roles(id) ON DELETE CASCADE,
                     CONSTRAINT uq_hxq_principal_role UNIQUE (principal_pk, role_pk)
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hxq_principal_external_identities (
+                    id NUMBER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                    principal_pk NUMBER NOT NULL
+                        REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
+                    provider VARCHAR2(64) NOT NULL,
+                    external_id VARCHAR2(128) NOT NULL,
+                    external_login VARCHAR2(256) NOT NULL,
+                    linked_at VARCHAR2(64) NOT NULL,
+                    CONSTRAINT uq_hxq_ext_provider_id UNIQUE (provider, external_id),
+                    CONSTRAINT uq_hxq_ext_principal_provider UNIQUE (principal_pk, provider)
                 )
                 """
             )
@@ -471,6 +667,163 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
                 deleted = cur.rowcount > 0
                 conn.commit()
                 return deleted
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def link_external_identity(self, link: ExternalIdentityLink) -> None:
+        """Link an external identity to an existing Oracle ADB RBAC principal."""
+        provider = link.provider.strip().lower()
+        external_id = link.external_id.strip()
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT id FROM hxq_rbac_principals WHERE principal_id = :1",
+                    (link.principal_id,),
+                )
+                pk_row = cur.fetchone()
+                if pk_row is None:
+                    raise KeyError(f"Principal '{link.principal_id}' does not exist.")
+                principal_pk = int(pk_row[0])
+
+                cur.execute(
+                    """
+                    SELECT p.principal_id
+                    FROM hxq_principal_external_identities ei
+                    JOIN hxq_rbac_principals p ON p.id = ei.principal_pk
+                    WHERE ei.provider = :1 AND ei.external_id = :2
+                    """,
+                    (provider, external_id),
+                )
+                conflict = cur.fetchone()
+                if conflict is not None and str(conflict[0]) != link.principal_id:
+                    raise ValueError(
+                        f"External identity '{provider}:{external_id}' is already linked "
+                        f"to principal '{conflict[0]}'."
+                    )
+
+                cur.execute(
+                    """
+                    MERGE INTO hxq_principal_external_identities dst
+                    USING (
+                        SELECT :principal_pk AS principal_pk, :provider AS provider FROM DUAL
+                    ) src
+                    ON (dst.principal_pk = src.principal_pk AND dst.provider = src.provider)
+                    WHEN MATCHED THEN UPDATE SET
+                        external_id = :external_id,
+                        external_login = :external_login,
+                        linked_at = :linked_at
+                    WHEN NOT MATCHED THEN INSERT
+                        (principal_pk, provider, external_id, external_login, linked_at)
+                        VALUES (:principal_pk, :provider, :external_id, :external_login, :linked_at)
+                    """,
+                    {
+                        "principal_pk": principal_pk,
+                        "provider": provider,
+                        "external_id": external_id,
+                        "external_login": link.external_login,
+                        "linked_at": link.linked_at,
+                    },
+                )
+                conn.commit()
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def unlink_external_identity(self, principal_id: str, provider: str) -> bool:
+        """Remove an external identity link for a principal and provider in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT id FROM hxq_rbac_principals WHERE principal_id = :1",
+                    (principal_id,),
+                )
+                pk_row = cur.fetchone()
+                if pk_row is None:
+                    return False
+                cur.execute(
+                    """
+                    DELETE FROM hxq_principal_external_identities
+                    WHERE principal_pk = :1 AND provider = :2
+                    """,
+                    (int(pk_row[0]), provider.strip().lower()),
+                )
+                deleted = cur.rowcount > 0
+                conn.commit()
+                return deleted
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def get_external_identities(self, principal_id: str) -> list[ExternalIdentityLink]:
+        """Return external identity links for a principal from Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    """
+                    SELECT p.principal_id, ei.provider, ei.external_id, ei.external_login, ei.linked_at
+                    FROM hxq_principal_external_identities ei
+                    JOIN hxq_rbac_principals p ON p.id = ei.principal_pk
+                    WHERE p.principal_id = :1
+                    ORDER BY ei.provider ASC
+                    """,
+                    (principal_id,),
+                )
+                return [
+                    ExternalIdentityLink(
+                        principal_id=str(row[0]),
+                        provider=str(row[1]),
+                        external_id=str(row[2]),
+                        external_login=str(row[3]),
+                        linked_at=str(row[4]),
+                    )
+                    for row in cur.fetchall()
+                ]
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def find_principal_by_external_identity(
+        self, provider: str, external_id: str
+    ) -> RbacPrincipal | None:
+        """Resolve an RBAC principal from a linked external identity in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    """
+                    SELECT p.id, p.principal_id, p.hashed_secret, p.permissions_json, p.is_active
+                    FROM hxq_principal_external_identities ei
+                    JOIN hxq_rbac_principals p ON p.id = ei.principal_pk
+                    WHERE ei.provider = :1 AND ei.external_id = :2
+                    """,
+                    (provider.strip().lower(), external_id.strip()),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    return None
+                return RbacPrincipal(
+                    principal_id=str(row[1]),
+                    hashed_secret=str(row[2]),
+                    roles=self._fetch_roles_for_pk(cur, int(row[0])),
+                    permissions=frozenset(json.loads(str(row[3]))),
+                    is_active=bool(row[4]),
+                )
             finally:
                 cur.close()
         finally:

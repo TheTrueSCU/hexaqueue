@@ -9,6 +9,7 @@ import pytest
 from hexastack_auth.domain.models import Identity
 
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
+from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.ui import login as login_mod
 from hexaqueue_dashboard.adapters.ui import status as status_mod
 from hexaqueue_dashboard.domain.rbac import RbacPrincipal
@@ -84,3 +85,80 @@ def test_login_session_resolution_and_panel(
     inputs[2].value = "new-secret-pw-123"
     captured["Update Password"]()
     assert notifications == ["Password updated."]
+
+
+def test_open_profile_dialog_github_link_and_unlink(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: Any,
+) -> None:
+    """Verify Operator Profile modal links & unlinks GitHub via Device Flow."""
+    fake_storage = SimpleNamespace(user={"jwt": "existing"})
+    monkeypatch.setattr(login_mod.nicegui_app, "storage", fake_storage)
+
+    captured: dict[str, Any] = {}
+    notifications: list[str] = []
+
+    def _cap_btn(label: str = "", *_a: object, **kwargs: Any) -> Any:
+        if "on_click" in kwargs:
+            captured[label] = kwargs["on_click"]
+        return fake_el()
+
+    fake_ui = SimpleNamespace(
+        dialog=lambda *_a, **_k: fake_el(),
+        card=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        label=lambda *_a, **_k: fake_el(),
+        separator=lambda *_a, **_k: fake_el(),
+        button=_cap_btn,
+        notify=lambda msg, **_k: notifications.append(str(msg)),
+        navigate=SimpleNamespace(reload=lambda: None),
+    )
+    monkeypatch.setattr(login_mod, "ui", fake_ui)
+
+    def _fake_post(url: str, _data: dict[str, str]) -> dict[str, Any]:
+        if url.endswith("/login/device/code"):
+            return {
+                "device_code": "dev-1",
+                "user_code": "WXYZ-5678",
+                "verification_uri": "https://github.com/login/device",
+            }
+        return {"access_token": "gho_transient_only"}
+
+    def _fake_get(_url: str, _headers: dict[str, str]) -> dict[str, Any]:
+        return {"id": 777, "login": "rjdw-gh"}
+
+    gh_client = GitHubDeviceFlowClient(
+        client_id="Iv1.profiletest",
+        post_form=_fake_post,
+        get_json=_fake_get,
+    )
+
+    manager = DashboardAuthManager(jwt_secret="test-secret-for-profile-modal-32bytes")
+    manager.rbac_store.upsert_principal(
+        RbacPrincipal(
+            principal_id="rjdw",
+            hashed_secret=manager.hash_secret("pw-123456"),
+            roles=frozenset({"admin"}),
+        )
+    )
+    ident = Identity(user_id="rjdw", roles=frozenset({"admin"}))
+
+    login_mod.open_profile_dialog(manager, ident, github_client=gh_client)
+    assert "Link GitHub" in captured
+    assert "Verify & Link" in captured
+    assert "Change Password" in captured
+    assert "Sign Out" in captured
+
+    captured["Link GitHub"]()
+    captured["Verify & Link"]()
+    assert notifications[-1] == "Linked GitHub @rjdw-gh."
+    links = manager.rbac_store.get_external_identities("rjdw")
+    assert len(links) == 1
+    assert links[0].external_id == "777"
+
+    # Re-open profile modal when linked -> Unlink GitHub is shown
+    captured.clear()
+    login_mod.open_profile_dialog(manager, ident, github_client=gh_client)
+    assert "Unlink GitHub" in captured
+    captured["Unlink GitHub"]()
+    assert manager.rbac_store.get_external_identities("rjdw") == []
