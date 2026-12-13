@@ -37,3 +37,13 @@ output "controller_nsg_id" {
   description = "OCID of the controller Network Security Group"
   value       = oci_core_network_security_group.controller_nsg.id
 }
+
+output "controller_dynamic_group_id" {
+  description = "OCID of the narrowed hq-controller-dg dynamic group"
+  value       = oci_identity_dynamic_group.controller_dg.id
+}
+
+output "worker_dynamic_group_id" {
+  description = "OCID of the least-privilege hq-worker-dg dynamic group"
+  value       = oci_identity_dynamic_group.worker_dg.id
+}
