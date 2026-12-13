@@ -9,7 +9,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from hexaqueue_cli.adapters.local import LocalClientAdapter
+from hexaqueue_cli.adapters.context_store import TomlContextStoreAdapter
+from hexaqueue_cli.adapters.local import LocalClientAdapter, list_federated_nodes
+from hexaqueue_cli.domain.contexts import ClusterContext
 from hexaqueue_cli.domain.models import ClusterStatsReport
 from hexaqueue_cli.domain.session import LocalCliSession
 from hexaqueue_core.domain.collateral import (
@@ -32,6 +34,7 @@ from hexaqueue_core.domain.suite import SuiteSpec, TaskSpec
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_server.domain.models import RunStatusReport, RunSubmission
 from hexaqueue_worker.domain.pty import PtySessionInfo, PtySessionRequest
+from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
 
 @pytest.fixture
@@ -427,8 +430,51 @@ async def test_remote_client_adapter_mock_transport(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_local_client_remote_bastion_requires_elevation() -> None:
     """Verify remote bastion session creation rejects un-elevated callers."""
-    from hexaqueue_core.domain.exceptions import PermissionDeniedError
-
     adapter = LocalClientAdapter(controller_url="http://controller.local:8080")
     with pytest.raises(PermissionDeniedError, match="--admin"):
         await adapter.create_bastion_session("node-1", user_id="alice", elevate=False)
+
+
+@pytest.mark.asyncio
+async def test_list_federated_nodes_merges_local_and_remote_contexts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Verify list_federated_nodes merges local and reachable remote contexts."""
+    contexts_file = tmp_path / "contexts.toml"
+    monkeypatch.setenv("HEXAQUEUE_CONTEXTS_FILE", str(contexts_file))
+    store = TomlContextStoreAdapter(path=contexts_file)
+    store.set_context(
+        ClusterContext(
+            name="oci-prod",
+            controller_url="https://oci.example.ts.net",
+            user_id="rjdw",
+        ),
+        activate=True,
+    )
+    store.set_context(
+        ClusterContext(
+            name="down-cluster",
+            controller_url="https://down.example.ts.net",
+            user_id="rjdw",
+        ),
+        activate=False,
+    )
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if "down.example.ts.net" in str(request.url):
+            raise httpx.ConnectError("unreachable")
+        pulse = NodeTelemetryPulse(
+            worker_id="oci-worker-01",
+            memory_total_mb=24576,
+            memory_used_mb=1024,
+            scratch_total_mb=10240,
+            scratch_used_mb=512,
+        )
+        return httpx.Response(200, json=[pulse.model_dump(mode="json")])
+
+    nodes = await list_federated_nodes(
+        include_local=True,
+        transport=httpx.MockTransport(_handler),
+    )
+    worker_ids = {n.worker_id for n in nodes}
+    assert "oci-prod:oci-worker-01" in worker_ids

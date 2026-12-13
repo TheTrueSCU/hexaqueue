@@ -6,7 +6,12 @@ Notes/Architectural Intent:
 """
 
 import os
+import tomllib
+from pathlib import Path
 
+from pydantic import SecretStr
+
+from hexaqueue_cli.domain.contexts import ClusterContext, resolve_contexts_path
 from hexaqueue_core.adapters.logging.broadcast import (
     BroadcastLogStreamAdapter,
 )
@@ -123,6 +128,51 @@ def set_active_controller_url(url: str | None) -> None:
     _ACTIVE_CONTROLLER_URL = _normalize_url(url)
 
 
+def resolve_active_context(
+    context_name: str | None = None,
+) -> ClusterContext | None:
+    """Load the active (or named) ClusterContext from ``contexts.toml`` if present.
+
+    Args:
+        context_name: Optional explicit context name override.
+
+    Returns:
+        Matching ClusterContext if ``contexts.toml`` exists and defines it,
+        otherwise ``None``.
+    """
+    path: Path = resolve_contexts_path()
+    if not path.exists():
+        return None
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    raw_contexts = data.get("contexts")
+    if not isinstance(raw_contexts, dict):
+        return None
+    target = (
+        context_name.strip()
+        if context_name
+        else str(data.get("active_context") or "").strip()
+    )
+    if not target or target not in raw_contexts:
+        return None
+    entry = raw_contexts[target]
+    if not isinstance(entry, dict) or not entry.get("controller_url"):
+        return None
+    token_raw = entry.get("token")
+    return ClusterContext(
+        name=target,
+        controller_url=str(entry["controller_url"]),
+        user_id=str(entry.get("user_id") or "default"),
+        auth_type=str(entry.get("auth_type") or "token"),
+        token=SecretStr(str(token_raw)) if token_raw else None,
+        dashboard_url=(
+            str(entry["dashboard_url"]) if entry.get("dashboard_url") else None
+        ),
+    )
+
+
 def resolve_controller_url(explicit_url: str | None = None) -> str | None:
     """Resolve effective remote controller URL using CLI precedence rules.
 
@@ -137,7 +187,8 @@ def resolve_controller_url(explicit_url: str | None = None) -> str | None:
     Notes/Architectural Intent:
         Enforces strict configuration precedence:
         explicit flag > root callback ``_ACTIVE_CONTROLLER_URL`` >
-        ``HEXAQUEUE_CONTROLLER_URL`` > ``HEXAQUEUE_URL`` > ``None`` (local).
+        ``HEXAQUEUE_CONTROLLER_URL`` > ``HEXAQUEUE_URL`` > active context in
+        ``contexts.toml`` > ``None`` (local).
     """
     for candidate in (
         explicit_url,
@@ -148,6 +199,9 @@ def resolve_controller_url(explicit_url: str | None = None) -> str | None:
         normalized = _normalize_url(candidate)
         if normalized is not None:
             return normalized
+    active_ctx = resolve_active_context()
+    if active_ctx is not None:
+        return _normalize_url(active_ctx.controller_url)
     return None
 
 
@@ -182,6 +236,7 @@ __all__ = [
     "get_active_controller_url",
     "get_default_session",
     "LocalCliSession",
+    "resolve_active_context",
     "resolve_controller_url",
     "set_active_controller_url",
     "set_default_session",

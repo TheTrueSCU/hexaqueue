@@ -12,7 +12,7 @@ import subprocess
 import typer
 from rich.console import Console
 
-from hexaqueue_cli.adapters.local import LocalClientAdapter
+from hexaqueue_cli.adapters.local import LocalClientAdapter, list_federated_nodes
 from hexaqueue_cli.adapters.presenter import CliPresenter
 from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
 
@@ -33,6 +33,15 @@ def list_nodes_cmd(
     admin: bool = typer.Option(
         False, "--admin", help="Assert explicit administrative elevation"
     ),
+    context: str | None = typer.Option(
+        None, "--context", "-c", help="Named cluster context to query"
+    ),
+    all_clusters: bool = typer.Option(
+        False,
+        "--all-clusters",
+        "--federated",
+        help="Federate local workers with all configured remote cluster contexts",
+    ),
     url: str | None = url_option(),
 ) -> None:
     """List registered compute worker nodes and their telemetry pulses.
@@ -41,15 +50,31 @@ def list_nodes_cmd(
         format_type: Chosen serialization output format.
         user: Requesting user identity.
         admin: Explicit administrative elevation flag.
+        context: Optional named cluster context override.
+        all_clusters: Merge local workers alongside all saved remote contexts.
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
     presenter = CliPresenter(console=console)
 
     async def _nodes() -> None:
-        client = LocalClientAdapter(controller_url=url)
+        if all_clusters:
+            try:
+                nodes = await list_federated_nodes(user_id=user, elevate=admin)
+                presenter.render_nodes_table(nodes, resolved_fmt)
+            except Exception as exc:
+                console.print(f"[bold red]Error fetching federated nodes:[/] {exc}")
+                raise typer.Exit(code=1) from exc
+            return
+
+        client = (
+            LocalClientAdapter(controller_url=url, context_name=context)
+            if context is not None
+            else LocalClientAdapter(controller_url=url)
+        )
+        effective_user = client._context_user_id if user == "default" else user
         try:
-            nodes = await client.get_nodes(user_id=user, elevate=admin)
+            nodes = await client.get_nodes(user_id=effective_user, elevate=admin)
             presenter.render_nodes_table(nodes, resolved_fmt)
         except Exception as exc:
             console.print(f"[bold red]Error fetching worker nodes:[/] {exc}")
