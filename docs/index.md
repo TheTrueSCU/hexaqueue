@@ -69,7 +69,19 @@ uv run hq status demo-etl-run
 
 # 3. Inspect task execution logs
 uv run hq logs stage1-extract
+
+# 4. Inspect job and worker lifecycle flow metrics
+uv run hq cluster metrics --window 24h
 ```
+
+---
+
+## 🖥️ Operator Console (`hexaqueue-dashboard`)
+
+The FastAPI + NiceGUI operator console provides:
+- **Responsive Mobile & Desktop Layouts** with opt-in PWA installation (`HEXAQUEUE_PWA_*`).
+- **History Explorer** featuring paginated Jobs/Runs views, interactive **Timeline / Gantt** chart, and **Flow Metrics** (queue wait & execution latency percentiles, active-job stacked bars, terminal outcome breakdown, and admin-only worker lifetimes).
+- **Collateral & Quarantine**, **Active Nodes & Multi-Pool Topology**, **Fair-Share & Quotas**, and live streaming logs with WCAG 2.1 AA verification.
 
 ---
 

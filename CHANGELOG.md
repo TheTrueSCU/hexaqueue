@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## v0.14.0 (2026-12-12)
+
+### Flow Metrics, Responsive PWA Dashboard, Gantt Timeline, Multi-Pool Observability & Unified `node24` Action
+
+* **Job & Worker Lifecycle Flow Metrics (`hexaqueue_core`, `hexaqueue_server`, `hexaqueue_cli`, `hexaqueue_dashboard`, `#213`, `#318`)**:
+  * Added pure domain flow-metrics models and quantile/interval-merging calculations (`domain/flow_metrics.py`) reusing existing `JobSpec.created_at`, `running_at`, `completed_at`, and `lifecycle_events`.
+  * Exposed RBAC-scoped `GET /v1/metrics/flow?window=1h|24h|7d|30d` (`adapters/api/metrics.py`), `hq cluster metrics`, and a **Flow Metrics** tab inside History Explorer with accessible inline stacked-bar SVG charts, latency percentile cards, terminal outcome breakdown, and admin-only worker lifetime/idle tables.
+* **Responsive Mobile Dashboard & Opt-In PWA (`hexaqueue_dashboard`, `#284`, `#302`, `#303`, `#304`, `#307`, `#308`, `#309`, `#198`)**:
+  * Adopted `hexastack_ui` `0.14.0` responsive primitives (`create_responsive_table`, `render_kv_strip`, `configure_responsive_drawer`) and opt-in PWA helper (`manifest.webmanifest` + pass-through `sw.js` with `HEXAQUEUE_PWA_*` overrides and brand logo variants `#305`).
+  * Restored desktop secondary columns (`max-md:hidden`), maximized mobile slide-overs, stabilized `mobile-portrait` grid sync, and added seeded SQLite full-gamut 2-process production E2E + live URL override + demo video recording (`#309`).
+* **History Explorer Timeline / Gantt & Drawer Stats (`hexaqueue_dashboard`, `#255`, `#285`, `#288`, `#293`, `#296`, `#297`)**:
+  * Added History Explorer **Timeline** Gantt tab (`static/history_timeline.js`, latest-10-runs cap with `Load More Runs (+10)`, vertical `dataZoom`, clickable Job & Run slide-overs) and pending/run time stats + job status counts in Run and Group drawers (`#255`).
+* **Multi-Pool Scaling, Collateral GC & Notification Hardening (`hexaqueue_core`, `hexaqueue_server`, `hexaqueue_dashboard`, `hexaqueue_cli`, `#215`, `#268`, `#277`, `#280`, `#281`, `#286`, `#287`, `#289`, `#292`, `#294`, `#295`, `#300`)**:
+  * Added priority-ordered multi-pool burst table (`pool_states`) and provisioning strobe fix (`#289`, `#292`), plus Fair-Share active-job scoping (`#283`).
+  * Added unused temporary collateral purge (`Purge Selected` multi-select), TTL column, sorted newline Active Usage display, deterministic gzip CAS hashing/in-flight dedup/approval lease gate, and persisted `CollateralGcConfig` via `ClusterSettingsPort`.
+  * Added cluster intake pause (`#251`), prefix grouping & unified CI runs (`#253`), Apprise ops alerts (`#260`, `#270`, `#274`), per-user `run_triggers`/`job_triggers` & ownership scopes, and per-target notification circuit breaker (`5m -> 15m -> 45m -> 60m` cap + `HALF_OPEN` probe, `#280`).
+* **CLI Operational Observability & Unified `node24` Action (`hexaqueue_cli`, `action.yml`, `#212`, `#290`, `#291`, `#310`)**:
+  * Closed `hq cluster` operational observability gaps and Mode 1/Mode 2 RBAC/SSH boundaries (`#310`).
+  * Upgraded Marketplace `action.yml` to `node24` with unified `role: setup | probe | finalize | cancel`, extracted `.github/actions/cluster-probe`, and moved scheduled fuzzing & mutation workflows to async Hexaqueue dispatch (`#290`, `#291`).
+* **Security & Quality Hardening (`#317`, `#12`)**:
+  * Fixed `py/path-injection` workspace traversal guards (`_RUNS_ROOT` + `realpath` + `startswith` sanitizer in `test_runs.py`), `py/incomplete-url-substring-sanitization`, `py/undefined-export` in `pytest_hexaqueue`, and code-quality CodeQL alerts (`#317`); dismissed 22 verified false positives and closed umbrella issue `#12`.
+
 ## v0.13.0 (2026-12-03)
 
 ### Async CI Callbacks, Marketplace Action, Cluster Settings & Hierarchical DAG Grouping

@@ -174,11 +174,12 @@ graph TD
 
 ## ⚡ GitHub Action (`TheTrueSCU/hexaqueue`)
 
-Use the repository's composite action (`action.yml`) in CI workflows to install `hq`, probe the fleet, and establish the zero-trust OpenSSH tunnel for `pytest-hexaqueue`:
+Use the repository's unified `node24` Marketplace action (`action.yml`) in CI workflows with `role: setup | probe | finalize | cancel` to install `hq`, probe the fleet, establish zero-trust OpenSSH tunnels, and finalize async `pytest-hexaqueue` runs:
 
 ```yaml
-- uses: TheTrueSCU/hexaqueue@1e7b3c4625c82bece17dbc9eafc72664e4bd501c # v0.12.1
+- uses: TheTrueSCU/hexaqueue@a4a37e0 # unified node24 action (setup | probe | finalize | cancel)
   with:
+    role: setup
     cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
     probe-only: "false"
     auto-tunnel: "true"
