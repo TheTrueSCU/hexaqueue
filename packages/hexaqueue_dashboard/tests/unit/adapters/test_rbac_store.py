@@ -14,7 +14,7 @@ from hexaqueue_dashboard.adapters.rbac_store import (
     SqliteRbacPolicyAdapter,
     create_rbac_policy_store,
 )
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
+from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
 
 
 def _exercise_store(store: Any) -> None:
@@ -49,6 +49,66 @@ def _exercise_store(store: Any) -> None:
     assert missing is None
 
 
+def test_external_identity_links_in_memory_and_sqlite(tmp_path: Path) -> None:
+    """Verify link, conflict rejection, lookup, unlink, and cascade delete."""
+    for store in (
+        InMemoryRbacPolicyAdapter(),
+        SqliteRbacPolicyAdapter(db_path=tmp_path / "ext_rbac.db"),
+    ):
+        store.upsert_principal(
+            RbacPrincipal(
+                principal_id="alice",
+                hashed_secret="pbkdf2$alice",
+                roles=frozenset({"user"}),
+            )
+        )
+        store.upsert_principal(
+            RbacPrincipal(
+                principal_id="bob",
+                hashed_secret="pbkdf2$bob",
+                roles=frozenset({"user"}),
+            )
+        )
+
+        link = ExternalIdentityLink(
+            principal_id="alice",
+            provider="github",
+            external_id="1001",
+            external_login="alice-gh",
+            linked_at="2026-12-13T00:00:00+00:00",
+        )
+        store.link_external_identity(link)
+
+        # Linking the same GitHub ID to another principal must fail
+        with pytest.raises(ValueError, match="already linked"):
+            store.link_external_identity(
+                link.model_copy(update={"principal_id": "bob"})
+            )
+
+        # Linking to a non-existent principal must fail
+        with pytest.raises(KeyError, match="does not exist"):
+            store.link_external_identity(
+                link.model_copy(update={"principal_id": "ghost", "external_id": "9999"})
+            )
+
+        resolved = store.find_principal_by_external_identity("github", "1001")
+        assert resolved is not None
+        assert resolved.principal_id == "alice"
+
+        alice_links = store.get_external_identities("alice")
+        assert len(alice_links) == 1
+        assert alice_links[0].external_login == "alice-gh"
+
+        unlinked = store.unlink_external_identity("alice", "github")
+        assert unlinked is True
+        assert store.find_principal_by_external_identity("github", "1001") is None
+
+        # Re-link then delete principal: link must cascade away
+        store.link_external_identity(link)
+        assert store.delete_principal("alice") is True
+        assert store.find_principal_by_external_identity("github", "1001") is None
+
+
 def test_in_memory_and_sqlite_rbac_stores(tmp_path: Path) -> None:
     """Verify InMemoryRbacPolicyAdapter and normalized SqliteRbacPolicyAdapter."""
     _exercise_store(InMemoryRbacPolicyAdapter())
@@ -81,6 +141,7 @@ def test_in_memory_and_sqlite_rbac_stores(tmp_path: Path) -> None:
                 "INSERT INTO hxq_rbac_principal_roles (principal_pk, role_pk) VALUES (?, ?)",
                 links[0],
             )
+        assert "hxq_principal_external_identities" in tables
 
 
 def test_oracle_adb_rbac_store_with_hermetic_connection() -> None:

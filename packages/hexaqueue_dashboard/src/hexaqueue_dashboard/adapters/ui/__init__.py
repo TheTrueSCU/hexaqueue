@@ -45,6 +45,7 @@ from hexaqueue_dashboard.adapters.ui.jobs_table import (
 )
 from hexaqueue_dashboard.adapters.ui.login import (
     open_change_password_dialog,
+    open_profile_dialog,
     render_login_panel,
     resolve_session_identity,
 )
@@ -125,6 +126,7 @@ __all__ = [
     "open_group_inspection_drawer",
     "open_job_inspection_drawer",
     "open_node_inspection_drawer",
+    "open_profile_dialog",
     "open_run_inspection_drawer",
     "paginate_history_items",
     "record_node_metrics_samples",
