@@ -49,4 +49,4 @@ def test_root_package_exports() -> None:
 
     # Unknown symbol raises AttributeError
     with pytest.raises(AttributeError, match="has no attribute 'non_existent'"):
-        _ = pytest_hexaqueue.non_existent
+        _ = getattr(pytest_hexaqueue, "non_existent")  # noqa: B009

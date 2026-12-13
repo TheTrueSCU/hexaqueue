@@ -7,6 +7,7 @@ Notes/Architectural Intent:
 """
 
 from unittest.mock import MagicMock
+from urllib.parse import urlparse
 
 import pytest
 from pydantic import SecretStr
@@ -52,14 +53,16 @@ async def test_oci_storage_simulation_mode_lifecycle() -> None:
 
     # Presigned URLs
     up_url = await adapter.generate_presigned_upload_url("collateral/new.tar.gz")
-    assert "objectstorage.us-phoenix-1.oraclecloud.com" in up_url
-    assert "test-bucket" in up_url
+    up_parsed = urlparse(up_url)
+    assert up_parsed.hostname == "objectstorage.us-phoenix-1.oraclecloud.com"
+    assert "test-bucket" in up_parsed.path
 
     dn_url = await adapter.generate_presigned_download_url(
         "collateral/workspace.tar.gz"
     )
-    assert "objectstorage.us-phoenix-1.oraclecloud.com" in dn_url
-    assert "test-bucket" in dn_url
+    dn_parsed = urlparse(dn_url)
+    assert dn_parsed.hostname == "objectstorage.us-phoenix-1.oraclecloud.com"
+    assert "test-bucket" in dn_parsed.path
 
     # Deletion
     await adapter.delete_object("collateral/workspace.tar.gz")
