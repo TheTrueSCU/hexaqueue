@@ -508,8 +508,8 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
 
     # 2f. Open Operator Profile modal, audit it, then open Change Password modal
     await page.get_by_role("button", name="Open operator profile").click()
-    await page.wait_for_timeout(350)
     await expect(page.get_by_text("Operator Profile")).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
 
     profile_violations = await run_axe_scan(page)
     critical_profile = [
