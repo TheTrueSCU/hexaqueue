@@ -8,16 +8,23 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Generator
-from typing import Any
 
 import pytest
 from hexastack_fastapi.testing.server import EphemeralServer
 from playwright.async_api import Page, async_playwright, expect
 
-AXE_CORE_CDN_URL = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js"
+from tests.e2e.ui_helpers import (
+    assert_wcag_and_layout as _assert_wcag_and_layout,
+)
+from tests.e2e.ui_helpers import (
+    run_axe_scan,
+    wait_for_responsive_grid_mode,
+)
+from tests.e2e.ui_helpers import (
+    wait_for_ui_settle as _wait_for_ui_settle,
+)
 
 DASHBOARD_E2E_APP_CODE = """
 import asyncio
@@ -105,151 +112,6 @@ def dashboard_server() -> Generator[str]:
     url = server.start(ready_path="/dashboard/ui", timeout=30.0)
     yield f"{url}/dashboard/ui"
     server.stop()
-
-
-async def run_axe_scan(page: Page) -> list[dict[str, Any]]:
-    """Inject axe-core and execute a WCAG 2.1 AA audit against the current page.
-
-    Args:
-        page: Active Playwright Page instance.
-
-    Returns:
-        List of axe-core violation dictionaries.
-    """
-    has_axe = await page.evaluate("() => typeof window.axe !== 'undefined'")
-    if not has_axe:
-        await page.add_script_tag(url=AXE_CORE_CDN_URL)
-        await page.wait_for_function("() => typeof window.axe !== 'undefined'")
-
-    results_json = await page.evaluate(
-        """async () => {
-            const res = await window.axe.run(document, {
-                runOnly: {
-                    type: 'tag',
-                    values: ['wcag2a', 'wcag2aa', 'wcag21aa']
-                },
-                rules: {
-                    'aria-progressbar-name': { enabled: false }
-                }
-            });
-            return JSON.stringify(res.violations || []);
-        }"""
-    )
-    return json.loads(results_json)
-
-
-async def _wait_for_ui_settle(page: Page, selector: str | None = None) -> None:
-    """Wait deterministically for active Web/CSS animations and layout rects to settle.
-
-    Args:
-        page: Active Playwright Page instance.
-        selector: Optional CSS selector whose last matching element must hold a
-            stable bounding rect across consecutive animation frames.
-    """
-    await page.evaluate(
-        """async (sel) => {
-            const deadline = performance.now() + 3000;
-            const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
-            while (performance.now() < deadline) {
-                const running = document.getAnimations({ subtree: true }).filter(
-                    (a) => a.playState === 'running' && a.effect && a.effect.getComputedTiming().iterations !== Infinity
-                );
-                if (running.length === 0) break;
-                await Promise.race([
-                    Promise.allSettled(running.map((a) => a.finished)),
-                    new Promise((r) => setTimeout(r, 150)),
-                ]);
-                await nextFrame();
-            }
-            await nextFrame();
-            if (sel) {
-                const el = Array.from(document.querySelectorAll(sel)).at(-1);
-                if (el) {
-                    let prev = el.getBoundingClientRect();
-                    for (let i = 0; i < 12; i++) {
-                        await nextFrame();
-                        const cur = el.getBoundingClientRect();
-                        if (
-                            Math.abs(cur.x - prev.x) < 0.5 &&
-                            Math.abs(cur.y - prev.y) < 0.5 &&
-                            Math.abs(cur.width - prev.width) < 0.5 &&
-                            Math.abs(cur.height - prev.height) < 0.5
-                        ) {
-                            break;
-                        }
-                        prev = cur;
-                    }
-                }
-            }
-        }""",
-        selector,
-    )
-
-
-async def _assert_layout_geometry_invariants(
-    page: Page, view_name: str, viewport_width: int
-) -> None:
-    """Assert zero horizontal overflow, zero clipped controls, and WCAG 2.5.8 target size."""
-    if viewport_width < 768:
-        await page.wait_for_function(
-            "() => document.querySelectorAll('.hq-responsive-table:not(.q-table--grid)').length === 0"
-        )
-    await _wait_for_ui_settle(page)
-    report = await page.evaluate(
-        """(vpWidth) => {
-            const scrollWidth = document.documentElement.scrollWidth;
-            const innerWidth = window.innerWidth;
-            const clipped = [];
-            const undersized = [];
-            const controls = document.querySelectorAll('button, [role="button"]');
-            for (const el of controls) {
-                if (el.getAttribute('aria-hidden') === 'true') continue;
-                const style = window.getComputedStyle(el);
-                if (style.display === 'none' || style.visibility === 'hidden') continue;
-                const r = el.getBoundingClientRect();
-                if (r.width === 0 || r.height === 0) continue;
-                if (r.left < -1 || r.right > vpWidth + 1) {
-                    clipped.push({
-                        label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
-                        left: r.left,
-                        right: r.right,
-                    });
-                }
-                if (r.width < 24 || r.height < 24) {
-                    undersized.push({
-                        label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
-                        width: r.width,
-                        height: r.height,
-                    });
-                }
-            }
-            return { scrollWidth, innerWidth, clipped, undersized };
-        }""",
-        viewport_width,
-    )
-    scroll_width = int(report["scrollWidth"])
-    inner_width = int(report["innerWidth"])
-    assert scroll_width <= inner_width, (
-        f"Horizontal page overflow on {view_name}: "
-        f"scrollWidth={scroll_width} > innerWidth={inner_width}"
-    )
-    assert report["clipped"] == [], (
-        f"Controls clipped outside {viewport_width}px on {view_name}: {report['clipped']}"
-    )
-    assert report["undersized"] == [], (
-        f"Interactive controls below 24x24px WCAG 2.5.8 target size on {view_name}: {report['undersized']}"
-    )
-
-
-async def _assert_wcag_and_layout(
-    page: Page, view_name: str, viewport_width: int
-) -> None:
-    """Run DOM layout geometry invariants and axe-core WCAG 2.1 AA audit."""
-    await _assert_layout_geometry_invariants(page, view_name, viewport_width)
-    violations = await run_axe_scan(page)
-    critical = [v for v in violations if v.get("impact") in ("critical", "serious")]
-    crit_count = len(critical)
-    assert crit_count == 0, f"Accessibility violations on {view_name}: {critical}"
 
 
 @pytest.mark.e2e
@@ -352,6 +214,12 @@ async def test_dashboard_ui_responsive_matrix(
                 await expect(
                     page.get_by_text(expected_heading, exact=exact).last
                 ).to_be_visible()
+                if expected_heading == "Collateral & Quarantine":
+                    await expect(
+                        page.locator(".hq-responsive-table:visible")
+                        .or_(page.get_by_text("No collateral bundles registered."))
+                        .first
+                    ).to_be_visible()
                 if expected_heading == "History Explorer":
                     timeline_btn = page.get_by_role(
                         "button", name="Explore activity timeline Gantt"
@@ -367,9 +235,7 @@ async def test_dashboard_ui_responsive_matrix(
             await page.get_by_role("button", name="Switch to Jobs view").click()
             await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
             if vp_width < 768:
-                await page.wait_for_function(
-                    "() => document.querySelectorAll('.hq-responsive-table:not(.q-table--grid)').length === 0"
-                )
+                await wait_for_responsive_grid_mode(page)
             await page.get_by_role("button", name="Inspect job a11y-job-1").click()
             await page.mouse.move(0, 0)
             await expect(page.get_by_text("Scheduler Explainability")).to_be_visible()
