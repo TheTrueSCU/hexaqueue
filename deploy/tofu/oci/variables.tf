@@ -82,6 +82,18 @@ variable "controller_port" {
   default     = 8001
 }
 
+variable "enable_tailscale_direct_udp" {
+  description = "Allow direct Tailscale WireGuard UDP ingress on controller_nsg to avoid DERP relay latency"
+  type        = bool
+  default     = true
+}
+
+variable "tailscale_wireguard_port" {
+  description = "UDP port used by tailscaled for direct encrypted WireGuard peer connections"
+  type        = number
+  default     = 41641
+}
+
 variable "worker_subnet_cidr" {
   description = "CIDR block for the public worker subnet"
   type        = string
