@@ -229,8 +229,6 @@ class GitHubDeviceFlowClient(ExternalIdentityProviderPort):
                 status="error",
                 error_description=f"GitHub user lookup failed: {type(exc).__name__}",
             )
-        finally:
-            access_token = ""
 
         gh_id = str(user_payload.get("id", "")).strip()
         gh_login = str(user_payload.get("login", "")).strip()
