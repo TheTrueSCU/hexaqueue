@@ -214,6 +214,12 @@ async def test_dashboard_ui_responsive_matrix(
                 await expect(
                     page.get_by_text(expected_heading, exact=exact).last
                 ).to_be_visible()
+                if expected_heading == "Collateral & Quarantine":
+                    await expect(
+                        page.locator(".hq-responsive-table:visible")
+                        .or_(page.get_by_text("No collateral bundles registered."))
+                        .first
+                    ).to_be_visible()
                 if expected_heading == "History Explorer":
                     timeline_btn = page.get_by_role(
                         "button", name="Explore activity timeline Gantt"
