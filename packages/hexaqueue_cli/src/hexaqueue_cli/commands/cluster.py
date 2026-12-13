@@ -1017,6 +1017,7 @@ def _probe_single_candidate(cand: dict[str, Any]) -> dict[str, Any]:
             status_text = "SSH_AVAILABLE"
             latency_ms = round(ping_latency, 2)
     else:
+        api_ok = False
         status_text = "OFFLINE"
         latency_ms = None
 
