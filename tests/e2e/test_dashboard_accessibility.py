@@ -138,6 +138,54 @@ async def run_axe_scan(page: Page) -> list[dict[str, Any]]:
     return json.loads(results_json)
 
 
+async def _wait_for_ui_settle(page: Page, selector: str | None = None) -> None:
+    """Wait deterministically for active Web/CSS animations and layout rects to settle.
+
+    Args:
+        page: Active Playwright Page instance.
+        selector: Optional CSS selector whose last matching element must hold a
+            stable bounding rect across consecutive animation frames.
+    """
+    await page.evaluate(
+        """async (sel) => {
+            const deadline = performance.now() + 3000;
+            const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+            while (performance.now() < deadline) {
+                const running = document.getAnimations({ subtree: true }).filter(
+                    (a) => a.playState === 'running' && a.effect && a.effect.getComputedTiming().iterations !== Infinity
+                );
+                if (running.length === 0) break;
+                await Promise.race([
+                    Promise.allSettled(running.map((a) => a.finished)),
+                    new Promise((r) => setTimeout(r, 150)),
+                ]);
+                await nextFrame();
+            }
+            await nextFrame();
+            if (sel) {
+                const el = Array.from(document.querySelectorAll(sel)).at(-1);
+                if (el) {
+                    let prev = el.getBoundingClientRect();
+                    for (let i = 0; i < 12; i++) {
+                        await nextFrame();
+                        const cur = el.getBoundingClientRect();
+                        if (
+                            Math.abs(cur.x - prev.x) < 0.5 &&
+                            Math.abs(cur.y - prev.y) < 0.5 &&
+                            Math.abs(cur.width - prev.width) < 0.5 &&
+                            Math.abs(cur.height - prev.height) < 0.5
+                        ) {
+                            break;
+                        }
+                        prev = cur;
+                    }
+                }
+            }
+        }""",
+        selector,
+    )
+
+
 async def _assert_layout_geometry_invariants(
     page: Page, view_name: str, viewport_width: int
 ) -> None:
@@ -146,6 +194,7 @@ async def _assert_layout_geometry_invariants(
         await page.wait_for_function(
             "() => document.querySelectorAll('.hq-responsive-table:not(.q-table--grid)').length === 0"
         )
+    await _wait_for_ui_settle(page)
     report = await page.evaluate(
         """(vpWidth) => {
             const scrollWidth = document.documentElement.scrollWidth;
@@ -317,11 +366,16 @@ async def test_dashboard_ui_responsive_matrix(
 
             await page.get_by_role("button", name="Switch to Jobs view").click()
             await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
+            if vp_width < 768:
+                await page.wait_for_function(
+                    "() => document.querySelectorAll('.hq-responsive-table:not(.q-table--grid)').length === 0"
+                )
             await page.get_by_role("button", name="Inspect job a11y-job-1").click()
             await page.mouse.move(0, 0)
-            await page.wait_for_timeout(550)
             await expect(page.get_by_text("Scheduler Explainability")).to_be_visible()
+            await _wait_for_ui_settle(page, ".q-dialog .q-card")
             drawer_card = page.locator(".q-dialog .q-card").last
+            await expect(drawer_card).to_be_visible()
             drawer_box = await drawer_card.bounding_box()
             assert drawer_box is not None, "Expected visible drawer card bounding box"
             max_drawer_w = vp_width + 1 if vp_width < 640 else 525
@@ -454,8 +508,8 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
 
     # 2f. Open Change Password modal and audit under WCAG 2.1 AA
     await page.get_by_role("button", name="Change password").click()
-    await page.wait_for_timeout(350)
     await expect(page.get_by_text("Update Password")).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
 
     pw_violations = await run_axe_scan(page)
     critical_pw = [
@@ -466,6 +520,7 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         f"Accessibility violations in Change Password modal: {critical_pw}"
     )
     await page.get_by_role("button", name="Cancel password change").click()
+    await expect(page.get_by_text("Update Password")).to_be_hidden()
 
     await page.get_by_role("button", name="Switch to Jobs view").click()
     await expect(page.get_by_text("wcag_audit_job")).to_be_visible()
@@ -475,9 +530,9 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
     # 3. Open the Job Inspection Drawer and audit under WCAG 2.1 AA
     await page.get_by_role("button", name="Inspect job a11y-job-1").click()
     await page.mouse.move(0, 0)
-    await page.wait_for_timeout(350)
     await expect(page.get_by_text("Scheduler Explainability")).to_be_visible()
     await expect(page.get_by_text("Execution Logs")).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
 
     drawer_violations = await run_axe_scan(page)
     critical_drawer = [
@@ -490,12 +545,14 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
 
     # 3b. Open Cancel Job + Downstream Dependents dialog on grouped parent job and audit
     await page.get_by_role("button", name="Close inspection drawer").click()
+    await expect(page.get_by_text("Scheduler Explainability")).to_be_hidden()
     await page.get_by_role("button", name="Inspect job a11y-job-2a").click()
     await page.mouse.move(0, 0)
-    await page.wait_for_timeout(350)
+    await expect(page.get_by_role("button", name="Kill inspected job")).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
     await page.get_by_role("button", name="Kill inspected job").click()
-    await page.wait_for_timeout(250)
     await expect(page.get_by_text("Cancel Job a11y-job-2a?")).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
 
     cancel_job_violations = await run_axe_scan(page)
     critical_cancel_job = [
@@ -506,6 +563,7 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         f"Accessibility violations in Cancel Job cascade dialog: {critical_cancel_job}"
     )
     await page.get_by_role("button", name="Dismiss cancel job dialog").click()
+    await expect(page.get_by_text("Cancel Job a11y-job-2a?")).to_be_hidden()
 
     # 4. Expand grouped run in Runs & DAG view, inspect Group Drawer & Cancel Group dialog
     await page.get_by_role("button", name="Switch to Runs and DAG view").click()
@@ -514,11 +572,12 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         page.locator(".q-tree__node").filter(has_text="a11y-grouped-run").first
     )
     await grouped_row.locator(".q-tree__arrow").click()
-    await page.wait_for_timeout(200)
-    await page.get_by_text("packages — 0/2 jobs").click()
+    group_label = page.get_by_text("packages — 0/2 jobs")
+    await expect(group_label).to_be_visible()
+    await group_label.click()
     await page.mouse.move(0, 0)
-    await page.wait_for_timeout(350)
     await expect(page.get_by_text("Group: packages", exact=True)).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
 
     group_drawer_violations = await run_axe_scan(page)
     critical_group_drawer = [
@@ -530,8 +589,8 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
     )
 
     await page.get_by_role("button", name="Cancel group packages").click()
-    await page.wait_for_timeout(250)
     await expect(page.get_by_text("Cancel Group packages?")).to_be_visible()
+    await _wait_for_ui_settle(page, ".q-dialog .q-card")
 
     cancel_group_violations = await run_axe_scan(page)
     critical_cancel_group = [
@@ -542,6 +601,7 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         f"Accessibility violations in Cancel Group dialog: {critical_cancel_group}"
     )
     await page.get_by_role("button", name="Dismiss cancel group dialog").click()
+    await expect(page.get_by_text("Cancel Group packages?")).to_be_hidden()
 
 
 @pytest.mark.e2e
