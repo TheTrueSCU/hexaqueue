@@ -260,6 +260,8 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 │ journal   Stream systemd journal logs from a Hexaqueue service over SSH.     │
 │ pool      Inspect cloud compute worker pool scaling status and instance      │
 │           health.                                                            │
+│ metrics   Display job and worker lifecycle flow metrics from                 │
+│           `/v1/metrics/flow`.                                                │
 │ intake    Pause, resume, or inspect cluster job intake state                 │
 │ notify    Inspect, configure, and test Apprise cluster notification routing  │
 │ budget    Inspect or update burst-pool credit pacing budget strategy         │
@@ -389,6 +391,31 @@ Usage: hq cluster journal [OPTIONS]
 │ --no-tty                      <bool>  Disable pseudo-TTY allocation          │
 │                                       (auto-enabled when non-TTY)            │
 │ --help                        <bool>  Show this message and exit.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster metrics`
+
+```text
+Usage: hq cluster metrics [OPTIONS]
+
+ Display job and worker lifecycle flow metrics from `/v1/metrics/flow`.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --window       -w      <str>   Aggregation window: 1h, 24h, 7d, or 30d       │
+│                                [default: 24h]                                │
+│ --url                  <str>   Hexaqueue controller base URL                 │
+│                                [env var: HEXAQUEUE_SERVER_URL]               │
+│                                [default: http://127.0.0.1:8000]              │
+│ --profile      -p      <str>   Cluster profile from                          │
+│                                ~/.config/hexaqueue/clusters.toml             │
+│ --token                <str>   Optional bearer token                         │
+│                                [env var: HEXAQUEUE_API_TOKEN]                │
+│ --admin-token          <str>   Optional administrative elevation token for   │
+│                                cluster-wide worker stats                     │
+│                                [env var: HEXAQUEUE_ADMIN_TOKEN]              │
+│ --json                 <bool>  Emit raw JSON payload                         │
+│ --help                 <bool>  Show this message and exit.                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

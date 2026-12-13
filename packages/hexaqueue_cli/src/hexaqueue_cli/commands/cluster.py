@@ -2041,6 +2041,122 @@ def service_restart_cmd(
         console.print(f"[green]Controller ready ({elapsed_ms:.2f} ms).[/]")
 
 
+@app.command("metrics")
+def metrics_cmd(
+    window: str = typer.Option(
+        "24h",
+        "--window",
+        "-w",
+        help="Aggregation window: 1h, 24h, 7d, or 30d",
+    ),
+    url: str = typer.Option(
+        "http://127.0.0.1:8000",
+        "--url",
+        envvar="HEXAQUEUE_SERVER_URL",
+        help="Hexaqueue controller base URL",
+    ),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        "-p",
+        help="Cluster profile from ~/.config/hexaqueue/clusters.toml",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_API_TOKEN",
+        help="Optional bearer token",
+    ),
+    admin_token: str | None = typer.Option(
+        None,
+        "--admin-token",
+        envvar="HEXAQUEUE_ADMIN_TOKEN",
+        help="Optional administrative elevation token for cluster-wide worker stats",
+    ),
+    output_json: bool = typer.Option(
+        False,
+        "--json",
+        help="Emit raw JSON payload",
+    ),
+) -> None:
+    """Display job and worker lifecycle flow metrics from `/v1/metrics/flow`."""
+    if window not in {"1h", "24h", "7d", "30d"}:
+        console.print(
+            f"[bold red]Invalid window {window!r}.[/] Expected one of: 1h, 24h, 7d, 30d."
+        )
+        raise typer.Exit(code=2)
+    server_url, _ = _resolve_cluster_endpoint(profile, url)
+    path = f"/v1/metrics/flow?window={window}"
+    if admin_token:
+        path = f"{path}&elevate=true"
+    try:
+        data = _cluster_api_request(
+            "GET", server_url, path, token=token, admin_token=admin_token
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[bold red]Failed to fetch flow metrics:[/] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if output_json:
+        console.print_json(json.dumps(data))
+        return
+
+    pending = data.get("pending_latency", {})
+    running = data.get("running_latency", {})
+    terminal = data.get("terminal", {})
+    table = Table(
+        title=f"Flow Metrics ({data.get('window', window)}, scope={data.get('scope', 'user')})"
+    )
+    table.add_column("Metric", style="cyan")
+    table.add_column("Count", justify="right")
+    table.add_column("Min (s)", justify="right")
+    table.add_column("Mean (s)", justify="right")
+    table.add_column("p50 (s)", justify="right")
+    table.add_column("p95 (s)", justify="right")
+    table.add_column("p99 (s)", justify="right")
+    table.add_column("Max (s)", justify="right")
+    for label, stats in (("Pending", pending), ("Running", running)):
+        table.add_row(
+            label,
+            str(stats.get("count", 0)),
+            f"{stats.get('min_s', 0.0):.2f}",
+            f"{stats.get('mean_s', 0.0):.2f}",
+            f"{stats.get('p50_s', 0.0):.2f}",
+            f"{stats.get('p95_s', 0.0):.2f}",
+            f"{stats.get('p99_s', 0.0):.2f}",
+            f"{stats.get('max_s', 0.0):.2f}",
+        )
+    console.print(table)
+    console.print(
+        "Terminal: "
+        f"total={terminal.get('total', 0)} "
+        f"completed={terminal.get('completed', 0)} "
+        f"failed={terminal.get('failed', 0)} "
+        f"cancelled={terminal.get('cancelled', 0)} "
+        f"timed_out={terminal.get('timed_out', 0)} "
+        f"preempted={terminal.get('preempted', 0)}"
+    )
+    workers = data.get("workers", [])
+    if workers:
+        wtable = Table(title="Worker Lifetimes")
+        wtable.add_column("Worker", style="green")
+        wtable.add_column("Jobs", justify="right")
+        wtable.add_column("Lifetime (s)", justify="right")
+        wtable.add_column("Busy (s)", justify="right")
+        wtable.add_column("Idle (s)", justify="right")
+        wtable.add_column("Idle %", justify="right")
+        for w in workers:
+            wtable.add_row(
+                str(w.get("worker_id", "")),
+                str(w.get("jobs_executed", 0)),
+                f"{w.get('lifetime_s', 0.0):.1f}",
+                f"{w.get('busy_s', 0.0):.1f}",
+                f"{w.get('idle_s', 0.0):.1f}",
+                f"{w.get('idle_pct', 0.0):.1f}%",
+            )
+        console.print(wtable)
+
+
 __all__ = [
     "app",
     "budget_app",
@@ -2052,6 +2168,7 @@ __all__ = [
     "intake_resume_cmd",
     "intake_status_cmd",
     "journal_cmd",
+    "metrics_cmd",
     "notify_app",
     "notify_prefs_set_cmd",
     "notify_prefs_show_cmd",
