@@ -67,6 +67,26 @@ resource "oci_core_network_security_group_security_rule" "controller_ingress_wor
   }
 }
 
+# Ingress rule: allow direct Tailscale WireGuard UDP (41641) to avoid DERP relay latency.
+# TCP 8080/443 remain closed publicly; dashboard traffic is served solely over tailscale serve -> 127.0.0.1:8080.
+# trivy:ignore:AVD-OCI-0001
+resource "oci_core_network_security_group_security_rule" "controller_ingress_tailscale_wireguard" {
+  count                     = var.enable_tailscale_direct_udp ? 1 : 0
+  network_security_group_id = oci_core_network_security_group.controller_nsg.id
+  direction                 = "INGRESS"
+  protocol                  = "17" # UDP
+  source                    = "0.0.0.0/0"
+  source_type               = "CIDR_BLOCK"
+  description               = "Allow direct encrypted Tailscale WireGuard peer connections on UDP 41641"
+
+  udp_options {
+    destination_port_range {
+      min = var.tailscale_wireguard_port
+      max = var.tailscale_wireguard_port
+    }
+  }
+}
+
 # Network Security Group for Worker Pool Nodes
 resource "oci_core_network_security_group" "worker_nsg" {
   compartment_id = local.target_compartment

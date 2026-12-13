@@ -1,0 +1,41 @@
+// Hexaqueue Tailscale ACL policy template (least-privilege, Funnel disabled).
+// Apply in Tailscale Admin Console -> Access Controls -> JSON Editor.
+// Replace "autogroup:admin" with dedicated operator groups as your team grows.
+{
+  "tagOwners": {
+    "tag:hq-controller": ["autogroup:admin"],
+    "tag:hq-worker": ["autogroup:admin"]
+  },
+
+  "acls": [
+    // Operators may reach the controller dashboard strictly over Tailscale Serve HTTPS (443 -> 127.0.0.1:8080).
+    {
+      "action": "accept",
+      "src": ["autogroup:admin"],
+      "dst": ["tag:hq-controller:443"]
+    },
+
+    // Ephemeral workers may reach ONLY the controller internal worker API port (8001).
+    // No SSH, database, dashboard, or lateral worker-to-worker access is granted.
+    {
+      "action": "accept",
+      "src": ["tag:hq-worker"],
+      "dst": ["tag:hq-controller:8001"]
+    }
+  ],
+
+  // Explicitly keep Tailscale Funnel disabled (do not add a "funnel" nodeAttr).
+  "tests": [
+    {
+      "src": "tag:hq-worker",
+      "accept": ["tag:hq-controller:8001"],
+      "deny": [
+        "tag:hq-controller:22",
+        "tag:hq-controller:443",
+        "tag:hq-controller:8080",
+        "tag:hq-worker:22",
+        "tag:hq-worker:8001"
+      ]
+    }
+  ]
+}
