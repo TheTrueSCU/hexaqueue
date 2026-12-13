@@ -34,3 +34,13 @@ Stage large model weights and datasets into Content-Addressable Storage (CAS), v
   <source src="assets/demos/hexaqueue-tiered-collateral-cas.webm" type="video/webm">
   <track label="English" kind="subtitles" srclang="en" src="assets/demos/hexaqueue-tiered-collateral-cas.vtt" default>
 </video>
+
+---
+
+## 4. Operator Console: History, Gantt Timeline, Flow Metrics & Live Events (`HXQ-04`)
+
+Full 2-process production stack walkthrough (`SQLite` + live `API` + `WorkerAgent` + Playwright) showcasing seeded **History Explorer** (Jobs History, Runs History, **Timeline / Gantt**, and **Flow Metrics**), **Collateral & Quarantine**, live worker registration, Fair-Share quotas, grouped DAG execution, cancellation, logs, scheduler explainability, and **State Timeline**.
+
+<video controls autoplay loop muted playsinline width="100%" style="border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.4);">
+  <source src="assets/demos/hexaqueue-operator-console.webm" type="video/webm">
+</video>

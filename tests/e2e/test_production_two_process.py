@@ -281,6 +281,13 @@ async def _verify_seeded_views(page: Page) -> None:
     await expect(
         page.get_by_role("button", name="Inspect run seed-hist-run-1")
     ).to_be_visible(timeout=10000)
+    await page.get_by_role("button", name="Explore job and worker flow metrics").click()
+    await expect(page.get_by_text("Pending (Queue Wait) Latency")).to_be_visible(
+        timeout=10000
+    )
+    await expect(page.get_by_text("Worker Lifetimes & Idle Time")).to_be_visible(
+        timeout=10000
+    )
 
     await page.get_by_role(
         "button", name="Switch to Collateral and Quarantine view"
