@@ -77,20 +77,22 @@ def _resolve_session_workspace_dir(session_id: str) -> Path:
     ):
         msg = f"Invalid session_id: {session_id!r}"
         raise ValueError(msg)
-    candidate = (_RUNS_ROOT / session_id).resolve()
-    if not candidate.is_relative_to(_RUNS_ROOT) or candidate == _RUNS_ROOT:
+    base_str = os.path.realpath(str(_RUNS_ROOT))
+    candidate_str = os.path.realpath(os.path.normpath(str(Path(base_str) / session_id)))
+    if not candidate_str.startswith(base_str + os.sep):
         msg = f"Session workspace path escapes runs root: {session_id!r}"
         raise ValueError(msg)
-    return candidate
+    return Path(candidate_str)
 
 
 def _ensure_within_runs_root(path: Path) -> Path:
     """Ensure ``path`` resolves strictly inside ``_RUNS_ROOT`` before filesystem mutation."""
-    resolved = path.resolve()
-    if not resolved.is_relative_to(_RUNS_ROOT) or resolved == _RUNS_ROOT:
+    base_str = os.path.realpath(str(_RUNS_ROOT))
+    resolved_str = os.path.realpath(os.path.normpath(str(path)))
+    if not resolved_str.startswith(base_str + os.sep):
         msg = f"Workspace path escapes runs root: {path!r}"
         raise ValueError(msg)
-    return resolved
+    return Path(resolved_str)
 
 
 def _find_uv_binary() -> str | None:
