@@ -254,16 +254,14 @@ def open_profile_dialog(
                 f"Linked: @{github_link.external_login} (ID: {github_link.external_id})"
             ).classes("text-sm text-green-400")
             ui.button("Unlink GitHub", on_click=_unlink_github, icon="link_off").props(
-                'outline color="warning" aria-label="Unlink GitHub account"'
+                'color="grey-8" aria-label="Unlink GitHub account"'
             )
         else:
-            ui.label("Not linked").classes("text-sm text-grey-5")
+            ui.label("Not linked").classes("text-sm text-grey-4")
             with ui.row().classes("w-full gap-2 flex-wrap"):
                 ui.button(
                     "Link GitHub", on_click=_start_github_link, icon="link"
-                ).props(
-                    'outline color="primary" aria-label="Start GitHub Device Flow linking"'
-                )
+                ).props('color="grey-8" aria-label="Start GitHub Device Flow linking"')
                 ui.button(
                     "Verify & Link", on_click=_poll_github_link, icon="verified_user"
                 ).props(
@@ -282,7 +280,7 @@ def open_profile_dialog(
 
         with ui.row().classes("w-full justify-between items-center gap-2 flex-wrap"):
             ui.button("Change Password", on_click=_open_password, icon="key").props(
-                'outline aria-label="Change password"'
+                'color="grey-8" aria-label="Change password"'
             )
             ui.button("Sign Out", on_click=_sign_out, icon="logout").props(
                 'color="negative" aria-label="Sign out"'
