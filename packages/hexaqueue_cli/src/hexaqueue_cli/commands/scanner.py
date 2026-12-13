@@ -8,7 +8,6 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import asyncio
-import logging
 from pathlib import Path
 
 import typer
@@ -27,7 +26,6 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
-logger = logging.getLogger(__name__)
 
 
 @app.command("file")

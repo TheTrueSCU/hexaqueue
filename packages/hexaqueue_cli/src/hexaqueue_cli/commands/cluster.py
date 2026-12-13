@@ -1005,13 +1005,14 @@ def _probe_single_candidate(cand: dict[str, Any]) -> dict[str, Any]:
     # Tier 2: Hexaqueue API Health Probe (if host is online)
     api_ok = False
     payload = None
-    api_latency = 0.0
     if is_online:
         api_ok, payload, api_latency = _probe_health(f"http://{host}:8000", timeout=1.0)
         if not api_ok and host in ("127.0.0.1", "localhost"):
             api_ok, payload, api_latency = _probe_health(
                 "http://127.0.0.1:8000", timeout=1.0
             )
+    else:
+        api_latency = 0.0
 
     if api_ok:
         status_text = "ONLINE"

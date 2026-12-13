@@ -86,8 +86,7 @@ def is_dependency_satisfied(
             return True
         case TriggerCondition.AFTER_CORR:
             return parent_outcome == TerminalOutcome.COMPLETED
-        case _:
-            return False
+    return False
 
 
 def is_dependency_blocked(
@@ -116,8 +115,7 @@ def is_dependency_blocked(
             )
         case TriggerCondition.AFTER_ANY:
             return False
-        case _:
-            return False
+    return False
 
 
 class JobDagEngine:
