@@ -39,6 +39,7 @@ from hexaqueue_server.adapters.api.budget import create_budget_router
 from hexaqueue_server.adapters.api.cluster import create_cluster_router
 from hexaqueue_server.adapters.api.jobs import create_jobs_router
 from hexaqueue_server.adapters.api.logs import create_logs_router
+from hexaqueue_server.adapters.api.metrics import create_metrics_router
 from hexaqueue_server.adapters.api.middleware import ZeroTrustBoundaryMiddleware
 from hexaqueue_server.adapters.api.nodes import create_nodes_router
 from hexaqueue_server.adapters.api.runs import create_runs_router
@@ -88,6 +89,7 @@ def create_server_api_router(
         router.include_router(create_nodes_router())
     if cfg.cluster or cfg.collateral:
         router.include_router(create_cluster_router())
+        router.include_router(create_metrics_router())
     if cfg.budget:
         router.include_router(create_budget_router())
     if cfg.webhooks:

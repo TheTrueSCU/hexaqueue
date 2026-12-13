@@ -1643,3 +1643,68 @@ def test_resolve_admin_target_variants() -> None:
         pytest.raises(typer.Exit),
     ):
         _resolve_admin_target(profile=None, host=None, user=None, key=None)
+
+
+def test_cluster_metrics_cmd_renders_table_and_json() -> None:
+    """Verify 'hq cluster metrics' renders latency/worker tables, JSON, and validates window."""
+    payload = {
+        "window": "1h",
+        "scope": "cluster",
+        "pending_latency": {
+            "count": 2,
+            "min_s": 1.0,
+            "mean_s": 2.0,
+            "p50_s": 2.0,
+            "p95_s": 2.9,
+            "p99_s": 2.98,
+            "max_s": 3.0,
+        },
+        "running_latency": {
+            "count": 2,
+            "min_s": 10.0,
+            "mean_s": 20.0,
+            "p50_s": 20.0,
+            "p95_s": 29.0,
+            "p99_s": 29.8,
+            "max_s": 30.0,
+        },
+        "terminal": {
+            "total": 2,
+            "completed": 2,
+            "failed": 0,
+            "cancelled": 0,
+            "timed_out": 0,
+            "preempted": 0,
+        },
+        "workers": [
+            {
+                "worker_id": "w-1",
+                "jobs_executed": 2,
+                "lifetime_s": 120.0,
+                "busy_s": 60.0,
+                "idle_s": 60.0,
+                "idle_pct": 50.0,
+            }
+        ],
+    }
+    bad_win = runner.invoke(app, ["cluster", "metrics", "--window", "5m"])
+    assert bad_win.exit_code == 2
+
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value=payload,
+    ) as mock_req:
+        table_res = runner.invoke(
+            app,
+            ["cluster", "metrics", "--window", "1h", "--admin-token", "tok"],
+        )
+        assert table_res.exit_code == 0
+        assert "Flow Metrics" in table_res.output
+        assert "w-1" in table_res.output
+        assert "elevate=true" in mock_req.call_args.args[2]
+
+        json_res = runner.invoke(
+            app, ["cluster", "metrics", "--window", "1h", "--json"]
+        )
+        assert json_res.exit_code == 0
+        assert '"window": "1h"' in json_res.output
