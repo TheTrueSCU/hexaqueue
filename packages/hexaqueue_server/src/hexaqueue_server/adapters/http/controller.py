@@ -40,6 +40,7 @@ from hexaqueue_core.domain.retry import DeadLetterRecord
 from hexaqueue_core.domain.suite import SuiteSpec
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_core.ports.logging import LogChunk
+from hexaqueue_server.adapters.http.github_oidc import fetch_github_oidc_token
 from hexaqueue_server.domain.memento import (
     DagRewindReport,
     PlacementSimulationReport,
@@ -78,6 +79,9 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         elevate: bool = True,
         timeout: float = 10.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        github_oidc_token: str | None = None,
+        oidc_audience: str | None = None,
+        require_github_oidc: bool | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._admin_token = admin_token
@@ -85,6 +89,9 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         self._elevate = elevate
         self._timeout = timeout
         self._transport = transport
+        self._github_oidc_token = github_oidc_token
+        self._oidc_audience = oidc_audience
+        self._require_github_oidc = require_github_oidc
         self._auth_ctx: ContextVar[tuple[str, bool] | None] = ContextVar(
             f"http_controller_auth_{id(self)}", default=None
         )
@@ -123,6 +130,21 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         }
         if self._admin_token is not None:
             headers["X-Hexaqueue-Admin-Token"] = self._admin_token.get_secret_value()
+        if self._github_oidc_token:
+            headers["X-Hexaqueue-GitHub-OIDC"] = self._github_oidc_token
+        return headers
+
+    async def _async_headers(self) -> dict[str, str]:
+        """Build outbound headers including dynamically fetched GitHub OIDC JWT."""
+        headers = self._headers()
+        if "X-Hexaqueue-GitHub-OIDC" not in headers:
+            oidc_token = await fetch_github_oidc_token(
+                audience=self._oidc_audience,
+                require_oidc=self._require_github_oidc,
+                timeout_seconds=min(10.0, self._timeout),
+            )
+            if oidc_token:
+                headers["X-Hexaqueue-GitHub-OIDC"] = oidc_token
         return headers
 
     async def _request(
@@ -133,10 +155,11 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         json_body: dict[str, Any] | None = None,
     ) -> Any:
         """Execute an HTTP request against the remote controller API."""
+        headers = await self._async_headers()
         try:
             async with httpx.AsyncClient(
                 base_url=self._base_url,
-                headers=self._headers(),
+                headers=headers,
                 timeout=self._timeout,
                 transport=self._transport,
             ) as client:

@@ -61,3 +61,138 @@ def test_auth_context_configured_admin_token(monkeypatch: pytest.MonkeyPatch) ->
     )
     assert user_id == "default"
     assert is_elevated is True
+
+
+def test_auth_context_github_oidc_run_owner_attribution_and_negative_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify OIDC JWT attribution on POST /v1/runs and fail-closed negative controls."""
+    from datetime import UTC, datetime, timedelta
+    from typing import Any
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi.testclient import TestClient
+
+    from hexaqueue_server.adapters.api.app import create_server_app
+    from hexaqueue_server.adapters.security.external_identity import (
+        InMemoryExternalIdentityResolverAdapter,
+    )
+    from hexaqueue_server.adapters.security.github_oidc import (
+        DEFAULT_GITHUB_OIDC_AUDIENCE,
+        DEFAULT_GITHUB_OIDC_ISSUER,
+        GitHubOidcVerifier,
+    )
+
+    priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub = priv.public_key()
+    attacker_priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    def _mint(
+        signing_key: rsa.RSAPrivateKey = priv,
+        *,
+        aud: str = DEFAULT_GITHUB_OIDC_AUDIENCE,
+        repo: str = "TheTrueSCU/hexaqueue",
+        actor_id: str = "57961660",
+        exp_delta: int = 300,
+    ) -> str:
+        now = datetime.now(tz=UTC)
+        payload: dict[str, Any] = {
+            "iss": DEFAULT_GITHUB_OIDC_ISSUER,
+            "aud": aud,
+            "sub": f"repo:{repo}:ref:refs/heads/main",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(seconds=exp_delta)).timestamp()),
+            "repository": repo,
+            "actor_id": actor_id,
+            "actor": "TheTrueSCU",
+        }
+        return jwt.encode(payload, signing_key, algorithm="RS256")
+
+    app = create_server_app()
+    app.state.github_oidc_verifier = GitHubOidcVerifier(
+        audience="hexaqueue",
+        allowed_repositories=("TheTrueSCU/hexaqueue",),
+        signing_key_resolver=lambda _tok: pub,
+    )
+    app.state.external_identity_resolver = InMemoryExternalIdentityResolverAdapter(
+        {("github", "57961660"): "rjdw"}
+    )
+
+    client = TestClient(app)
+    run_payload = {
+        "run_spec": {"id": "run-oidc-1", "name": "oidc-run"},
+        "jobs": [
+            {
+                "id": "job-oidc-1",
+                "run_id": "run-oidc-1",
+                "name": "pytest",
+                "command": "pytest",
+            }
+        ],
+        "dependencies": {},
+    }
+
+    # 1. Valid OIDC JWT maps linked actor_id -> rjdw (ignores spoofed X-Hexaqueue-User)
+    valid_jwt = _mint()
+    resp_ok = client.post(
+        "/v1/runs",
+        json=run_payload,
+        headers={
+            "X-Hexaqueue-GitHub-OIDC": valid_jwt,
+            "X-Hexaqueue-User": "spoofed-user",
+        },
+    )
+    assert resp_ok.status_code == 201
+    report = resp_ok.json()
+    assert report["owner"] == "rjdw"
+
+    jobs_resp = client.get(
+        "/v1/jobs?run_id=run-oidc-1",
+        headers={"X-Hexaqueue-GitHub-OIDC": valid_jwt},
+    )
+    assert jobs_resp.status_code == 200
+    jobs_list = jobs_resp.json()
+    assert jobs_list[0]["owner"] == "rjdw"
+
+    # 2. Unlinked GitHub actor_id fails closed to "default" (never uses env vars)
+    monkeypatch.setenv("HEXAQUEUE_GH_ACTOR_ID", "57961660")
+    unlinked_jwt = _mint(actor_id="999999")
+    unlinked_payload = {
+        "run_spec": {"id": "run-oidc-2", "name": "unlinked-run"},
+        "jobs": [
+            {
+                "id": "job-oidc-2",
+                "run_id": "run-oidc-2",
+                "name": "pytest",
+                "command": "pytest",
+            }
+        ],
+        "dependencies": {},
+    }
+    resp_unlinked = client.post(
+        "/v1/runs",
+        json=unlinked_payload,
+        headers={"X-Hexaqueue-GitHub-OIDC": unlinked_jwt},
+    )
+    assert resp_unlinked.status_code == 201
+    assert resp_unlinked.json()["owner"] == "default"
+
+    # 3. Negative controls: forged, wrong-aud, expired, untrusted-repo -> 401
+    for bad_jwt in (
+        _mint(signing_key=attacker_priv),
+        _mint(aud="wrong-audience"),
+        _mint(exp_delta=-60),
+        _mint(repo="evil-fork/hexaqueue"),
+    ):
+        bad_resp = client.post(
+            "/v1/runs",
+            json=run_payload,
+            headers={"X-Hexaqueue-GitHub-OIDC": bad_jwt},
+        )
+        assert bad_resp.status_code == 401
+
+    # 4. Missing OIDC JWT when HEXAQUEUE_REQUIRE_GITHUB_OIDC=1 -> 401
+    monkeypatch.setenv("HEXAQUEUE_REQUIRE_GITHUB_OIDC", "1")
+    missing_resp = client.post("/v1/runs", json=run_payload)
+    assert missing_resp.status_code == 401
