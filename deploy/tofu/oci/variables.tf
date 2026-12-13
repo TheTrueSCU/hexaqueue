@@ -16,6 +16,48 @@ variable "compartment_ocid" {
   default     = ""
 }
 
+variable "controller_instance_ocid" {
+  description = "OCID of the always-on controller instance used to strictly scope hq-controller-dg and exclude it from hq-worker-dg"
+  type        = string
+  default     = ""
+}
+
+variable "worker_pool_tag_namespace" {
+  description = "Defined tag namespace used for role-based dynamic group matching when controller_instance_ocid is unset"
+  type        = string
+  default     = "hexaqueue"
+}
+
+variable "enable_oci_logging" {
+  description = "Enable perpetual free-tier OCI Logging (VCN Flow Logs on worker subnet and custom worker journal log)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_oci_monitoring" {
+  description = "Enable perpetual free-tier OCI Monitoring alarms, ONS topic, and monthly budget guardrails"
+  type        = bool
+  default     = false
+}
+
+variable "alarm_notification_email" {
+  description = "Optional email endpoint subscribed to the OCI ONS alert topic when enable_oci_monitoring is true"
+  type        = string
+  default     = ""
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly OCI budget cap in USD (aligned with the $1.00/day Pay-As-You-Go cap)"
+  type        = number
+  default     = 30
+}
+
+variable "log_retention_days" {
+  description = "Retention period in days for OCI Logging log objects (30-180 days)"
+  type        = number
+  default     = 30
+}
+
 variable "object_storage_namespace" {
   description = "Namespace for OCI Object Storage"
   type        = string

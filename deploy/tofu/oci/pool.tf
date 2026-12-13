@@ -32,10 +32,11 @@ resource "oci_core_instance_configuration" "worker_config" {
       metadata = merge(
         {
           user_data = base64encode(templatefile("${path.module}/templates/worker_bootstrap.sh", {
-            controller_ip    = var.controller_private_ip
-            controller_port  = var.controller_port
-            worker_ocpus     = var.worker_ocpus
-            worker_memory_mb = var.worker_memory_gbs * 1024
+            controller_ip       = var.controller_private_ip
+            controller_port     = var.controller_port
+            worker_ocpus        = var.worker_ocpus
+            worker_memory_mb    = var.worker_memory_gbs * 1024
+            oci_logging_enabled = var.enable_oci_logging
           }))
         },
         var.ssh_public_key != "" ? { ssh_authorized_keys = var.ssh_public_key } : {}
@@ -102,10 +103,11 @@ resource "oci_core_instance_configuration" "worker_config_a4" {
       metadata = merge(
         {
           user_data = base64encode(templatefile("${path.module}/templates/worker_bootstrap.sh", {
-            controller_ip    = var.controller_private_ip
-            controller_port  = var.controller_port
-            worker_ocpus     = var.worker_a4_ocpus
-            worker_memory_mb = var.worker_a4_memory_gbs * 1024
+            controller_ip       = var.controller_private_ip
+            controller_port     = var.controller_port
+            worker_ocpus        = var.worker_a4_ocpus
+            worker_memory_mb    = var.worker_a4_memory_gbs * 1024
+            oci_logging_enabled = var.enable_oci_logging
           }))
         },
         var.ssh_public_key != "" ? { ssh_authorized_keys = var.ssh_public_key } : {}
@@ -172,10 +174,11 @@ resource "oci_core_instance_configuration" "worker_config_e5" {
       metadata = merge(
         {
           user_data = base64encode(templatefile("${path.module}/templates/worker_bootstrap.sh", {
-            controller_ip    = var.controller_private_ip
-            controller_port  = var.controller_port
-            worker_ocpus     = var.worker_e5_ocpus
-            worker_memory_mb = var.worker_e5_memory_gbs * 1024
+            controller_ip       = var.controller_private_ip
+            controller_port     = var.controller_port
+            worker_ocpus        = var.worker_e5_ocpus
+            worker_memory_mb    = var.worker_e5_memory_gbs * 1024
+            oci_logging_enabled = var.enable_oci_logging
           }))
         },
         var.ssh_public_key != "" ? { ssh_authorized_keys = var.ssh_public_key } : {}

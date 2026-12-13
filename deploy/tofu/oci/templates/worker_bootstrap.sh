@@ -94,4 +94,51 @@ EOF
 systemctl daemon-reload
 systemctl enable --now hexaqueue-worker.service
 
+# Optional OCI Unified Monitoring Agent log target (filtered to INFO/WARNING+ from journald)
+# Keeps local journald intact and stays well within the 10 GB/month OCI Logging free tier.
+# OpenTofu templatefile() substitutes oci_logging_enabled at render time.
+# shellcheck disable=SC2154
+if [ "${oci_logging_enabled}" = "true" ]; then
+echo "==> Configuring filtered worker journal shipper for OCI Logging..."
+touch /var/log/hexaqueue-worker.log
+chmod 0640 /var/log/hexaqueue-worker.log
+
+cat <<'EOF' > /etc/systemd/system/hexaqueue-worker-log-shipper.service
+[Unit]
+Description=Filter hexaqueue-worker INFO+ journald entries to /var/log/hexaqueue-worker.log for OCI Logging
+After=hexaqueue-worker.service
+PartOf=hexaqueue-worker.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'exec /usr/bin/journalctl -u hexaqueue-worker.service -p info -f --no-pager -o short-iso >> /var/log/hexaqueue-worker.log'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat <<'EOF' > /etc/logrotate.d/hexaqueue-worker
+/var/log/hexaqueue-worker.log {
+    daily
+    rotate 3
+    maxsize 50M
+    missingok
+    notifempty
+    copytruncate
+}
+EOF
+
+systemctl daemon-reload
+systemctl enable --now hexaqueue-worker-log-shipper.service
+
+# Ensure oracle-cloud-agent (Unified Monitoring Agent) is running to ship logs via hq-worker-dg.
+if systemctl list-unit-files | grep -q '^snap.oracle-cloud-agent.oracle-cloud-agent.service'; then
+  systemctl enable --now snap.oracle-cloud-agent.oracle-cloud-agent.service || true
+elif systemctl list-unit-files | grep -q '^oracle-cloud-agent.service'; then
+  systemctl enable --now oracle-cloud-agent.service || true
+fi
+fi
+
 echo "==> Hexaqueue Worker bootstrap complete. Service active."
