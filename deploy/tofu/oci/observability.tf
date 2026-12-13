@@ -38,6 +38,36 @@ resource "oci_logging_log" "worker_journal" {
   retention_duration = var.log_retention_days
 }
 
+resource "oci_logging_unified_agent_configuration" "worker_journal" {
+  count          = var.enable_oci_logging ? 1 : 0
+  compartment_id = local.target_compartment
+  description    = "Ship filtered hexaqueue-worker INFO/WARNING+ logs from ephemeral workers to OCI Logging"
+  display_name   = "hq-worker-journal-shipper"
+  is_enabled     = true
+
+  group_association {
+    group_list = [oci_identity_dynamic_group.worker_dg.id]
+  }
+
+  service_configuration {
+    configuration_type = "LOGGING"
+
+    destination {
+      log_object_id = oci_logging_log.worker_journal[0].id
+    }
+
+    sources {
+      name        = "hexaqueue-worker-log"
+      source_type = "LOG_TAIL"
+      paths       = ["/var/log/hexaqueue-worker.log"]
+
+      parser {
+        parser_type = "NONE"
+      }
+    }
+  }
+}
+
 # --- OCI Notifications & Monitoring Alarms (opt-in via enable_oci_monitoring) ---
 
 resource "oci_ons_notification_topic" "hq_alerts" {
