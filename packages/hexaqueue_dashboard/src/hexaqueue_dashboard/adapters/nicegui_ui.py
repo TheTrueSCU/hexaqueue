@@ -591,6 +591,7 @@ async def _render_cluster_body_content(
             ui_state.drawer,
             on_mutated=on_mutated,
             on_filter_run=on_filter_run,
+            is_admin_view=is_admin_view,
             on_refresh=on_refresh,
         )
         return

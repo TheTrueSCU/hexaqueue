@@ -78,6 +78,7 @@ class HistoryUIState:
     page: int = 1
     page_size: int = 25
     timeline_run_limit: int = 10
+    flow_window: str = "24h"
 
 
 @dataclass

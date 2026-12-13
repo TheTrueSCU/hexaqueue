@@ -24,6 +24,7 @@ from hexastack_ui.adapters.nicegui import (
 from nicegui import ui
 
 from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_dashboard.adapters.ui.flow_metrics_view import render_flow_metrics_tab
 from hexaqueue_dashboard.adapters.ui.history_timeline import (
     render_history_timeline_tab,
     timeline_default_date_window,
@@ -568,6 +569,11 @@ def _render_history_controls(
         ).props('size="sm" aria-label="Explore activity timeline Gantt"').classes(
             "max-sm:hidden"
         )
+        ui.button(
+            "Flow Metrics",
+            on_click=lambda: on_scope_change("metrics"),
+            color="primary" if history_state.kind == "metrics" else "grey-8",
+        ).props('size="sm" aria-label="Explore job and worker flow metrics"')
 
         ui.input(
             label="History Search",
@@ -615,6 +621,7 @@ def render_history_section(
     on_mutated: Callable[[], Awaitable[None]] | None = None,
     on_filter_run: Callable[[str], None] | None = None,
     on_refresh: Callable[[], None] | None = None,
+    is_admin_view: bool = False,
 ) -> None:
     """Render paginated History Explorer for older runs and jobs.
 
@@ -628,6 +635,7 @@ def render_history_section(
         on_mutated: Optional async callback invoked after lifecycle mutations.
         on_filter_run: Optional callback to filter the jobs table to a run ID.
         on_refresh: Optional callback to trigger UI refresh on pagination/filter.
+        is_admin_view: When ``True``, exposes admin-scoped worker lifetime metrics.
     """
     ui.label("History Explorer").classes("text-lg font-semibold mt-4")
 
@@ -661,6 +669,15 @@ def render_history_section(
     def _render_results() -> None:
         results_box.clear()
         with results_box:
+            if history_state.kind == "metrics":
+                render_flow_metrics_tab(
+                    jobs,
+                    history_state=history_state,
+                    is_admin_view=is_admin_view,
+                    on_refresh=_render_results,
+                )
+                return
+
             if history_state.kind == "timeline":
                 filtered_jobs = sorted(
                     [
