@@ -546,19 +546,37 @@ jobs:
         if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_RUN_ID: ${{ github.run_id }}
           CI_MODE: ${{ needs.cluster-probe.outputs.ci_mode }}
           CLUSTER_READY: ${{ needs.cluster-probe.outputs.cluster_ready }}
           MUTATION_RESULT: ${{ needs.mutation-verification.result }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          ANY_SIBLING_FAILED: >-
+            ${{
+              contains(fromJSON('["failure","cancelled"]'), needs.changes.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.quality-gate.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.iac-gate.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.cluster-probe.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.test-suite.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.architecture-diagrams.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.hypothesis-fuzzing.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.e2e-a11y.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.mutation-verification.result) ||
+              contains(fromJSON('["failure","cancelled"]'), needs.ci-workflow-tests.result)
+            }}
         run: |
-          if [ "${CI_MODE}" = "async" ] && [ "${CLUSTER_READY}" = "true" ] && [ "${MUTATION_RESULT}" = "success" ]; then
+          if [ "${CI_MODE}" = "async" ] && [ "${CLUSTER_READY}" = "true" ] && [ "${MUTATION_RESULT}" = "success" ] && [ "${ANY_SIBLING_FAILED}" != "true" ]; then
             echo "⏳ Deferring CI duration breakdown & PR summary to ci-finalize.yml."
           else
             PR_ARGS=()
             if [ -n "${PR_NUMBER}" ]; then
               PR_ARGS=(--pr "${PR_NUMBER}")
             fi
-            uv run hexaqual gh ci-duration --workflow CI --branch main --summary "${PR_ARGS[@]}" || true
+            RUN_ARGS=()
+            if [ -n "${GH_RUN_ID}" ]; then
+              RUN_ARGS=(--run-id "${GH_RUN_ID}")
+            fi
+            uv run hexaqual gh ci-duration --workflow CI --branch main --summary "${RUN_ARGS[@]}" "${PR_ARGS[@]}" || true
           fi
 
       - name: Verify All Upstream Jobs Succeeded or Skipped
