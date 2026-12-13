@@ -239,7 +239,6 @@ class MicroVmExecutionRuntimeAdapter(ExecutionRuntimePort):
                 walltime_seconds=elapsed,
             )
         except Exception as err:
-            elapsed = (datetime.now(UTC) - start_time).total_seconds()
             msg = f"Hypervisor execution error for job '{job.id}': {err}"
             raise HexaqueueError(msg) from err
         finally:

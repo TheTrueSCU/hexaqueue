@@ -1,6 +1,5 @@
 """Test hexaqueue_monitor package exports."""
 
-import hexaqueue_monitor
 from hexaqueue_monitor import (
     DEFAULT_PROVIDER_RATES,
     BudgetReservation,
@@ -22,7 +21,6 @@ from hexaqueue_monitor import (
 
 def test_hexaqueue_monitor_package_exports() -> None:
     """Verify package public API exports."""
-    assert hexaqueue_monitor is not None
     assert BudgetReservation is not None
     assert ClusterHealthReport is not None
     assert ClusterMonitorPort is not None

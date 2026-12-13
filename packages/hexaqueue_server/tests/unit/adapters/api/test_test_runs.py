@@ -429,17 +429,22 @@ async def test_sync_workspace_and_venv_slice_cmd(tmp_path: Path) -> None:
     """Verify workspace environment sync and .venv/bin/python slice command resolution."""
     from hexaqueue_server.adapters.api.test_runs import _sync_workspace_environment
 
-    (tmp_path / "pyproject.toml").write_text(
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    (ws_dir / "pyproject.toml").write_text(
         "[project]\nname = 'demo'\n", encoding="utf-8"
     )
-    (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (ws_dir / "uv.lock").write_text("version = 1\n", encoding="utf-8")
 
     mock_proc = AsyncMock()
     mock_proc.returncode = 0
     mock_proc.communicate.return_value = (b"", b"")
 
-    with patch("asyncio.create_subprocess_exec", return_value=mock_proc) as mock_exec:
-        await _sync_workspace_environment(tmp_path)
+    with (
+        patch("hexaqueue_server.adapters.api.test_runs._RUNS_ROOT", tmp_path.resolve()),
+        patch("asyncio.create_subprocess_exec", return_value=mock_proc) as mock_exec,
+    ):
+        await _sync_workspace_environment(ws_dir)
         called = mock_exec.called
         assert called is True
 
@@ -485,7 +490,12 @@ async def test_extract_collateral_workspace_local(tmp_path: Path) -> None:
     collateral_svc.get_bundle.return_value = bundle_mock
 
     target_dir = tmp_path / "target_workspace"
-    success = await _extract_collateral_workspace("col-1", collateral_svc, target_dir)
+    with patch(
+        "hexaqueue_server.adapters.api.test_runs._RUNS_ROOT", tmp_path.resolve()
+    ):
+        success = await _extract_collateral_workspace(
+            "col-1", collateral_svc, target_dir
+        )
     assert success is True
     extracted_file = target_dir / "sample.py"
     assert extracted_file.exists()
@@ -526,7 +536,10 @@ async def test_extract_collateral_workspace_remote_par(tmp_path: Path) -> None:
             pass
 
     target_dir = tmp_path / "remote_workspace"
-    with patch("urllib.request.urlopen", return_value=MockHttpResp(tar_bytes)):
+    with (
+        patch("hexaqueue_server.adapters.api.test_runs._RUNS_ROOT", tmp_path.resolve()),
+        patch("urllib.request.urlopen", return_value=MockHttpResp(tar_bytes)),
+    ):
         success = await _extract_collateral_workspace(
             "col-2", collateral_svc, target_dir
         )

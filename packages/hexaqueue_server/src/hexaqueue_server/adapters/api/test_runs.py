@@ -10,6 +10,7 @@ Notes/Architectural Intent:
 import asyncio
 import base64
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -63,6 +64,37 @@ class TestRunDispatchResponse(BaseModel):
 _UV_SYNC_LOCK = asyncio.Lock()
 
 
+_RUNS_ROOT = Path("/tmp/hexaqueue/runs").resolve()  # noqa: S108
+_SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _resolve_session_workspace_dir(session_id: str) -> Path:
+    """Validate ``session_id`` and resolve an isolated path under ``_RUNS_ROOT``."""
+    if (
+        not session_id
+        or session_id in (".", "..")
+        or not _SESSION_ID_PATTERN.fullmatch(session_id)
+    ):
+        msg = f"Invalid session_id: {session_id!r}"
+        raise ValueError(msg)
+    base_str = os.path.realpath(str(_RUNS_ROOT))
+    candidate_str = os.path.realpath(os.path.normpath(str(Path(base_str) / session_id)))
+    if not candidate_str.startswith(base_str + os.sep):
+        msg = f"Session workspace path escapes runs root: {session_id!r}"
+        raise ValueError(msg)
+    return Path(candidate_str)
+
+
+def _ensure_within_runs_root(path: Path) -> Path:
+    """Ensure ``path`` resolves strictly inside ``_RUNS_ROOT`` before filesystem mutation."""
+    base_str = os.path.realpath(str(_RUNS_ROOT))
+    resolved_str = os.path.realpath(os.path.normpath(str(path)))
+    if not resolved_str.startswith(base_str + os.sep):
+        msg = f"Workspace path escapes runs root: {path!r}"
+        raise ValueError(msg)
+    return Path(resolved_str)
+
+
 def _find_uv_binary() -> str | None:
     """Locate the uv executable on PATH or standard user installation directories."""
     found = shutil.which("uv")
@@ -80,9 +112,10 @@ def _find_uv_binary() -> str | None:
 
 async def _sync_workspace_environment(workspace_dir: Path) -> None:
     """Synchronize a uv-managed workspace environment once prior to slice execution."""
+    safe_dir = _ensure_within_runs_root(workspace_dir)
     if (
-        not (workspace_dir / "pyproject.toml").exists()
-        or not (workspace_dir / "uv.lock").exists()
+        not (safe_dir / "pyproject.toml").exists()
+        or not (safe_dir / "uv.lock").exists()
     ):
         return
     uv_bin = _find_uv_binary()
@@ -346,14 +379,15 @@ async def _extract_collateral_workspace(
         if not bundle_path_str:
             return False
 
-        target_dir.parent.mkdir(parents=True, exist_ok=True)
-        if target_dir.exists():
-            shutil.rmtree(target_dir, ignore_errors=True)
-        target_dir.mkdir(parents=True, exist_ok=True)
+        safe_target = _ensure_within_runs_root(target_dir)
+        safe_target.parent.mkdir(parents=True, exist_ok=True)
+        if safe_target.exists():
+            shutil.rmtree(safe_target, ignore_errors=True)
+        safe_target.mkdir(parents=True, exist_ok=True)
 
-        unpacked = await _unpack_bundle_archive(bundle_path_str, target_dir)
+        unpacked = await _unpack_bundle_archive(bundle_path_str, safe_target)
         if unpacked:
-            await _sync_workspace_environment(target_dir)
+            await _sync_workspace_environment(safe_target)
             return True
     except Exception:
         pass
@@ -369,7 +403,10 @@ async def _prepare_session_workspace(
     collateral_service: Any = None,
 ) -> Path | None:
     """Create an isolated, ephemeral workspace for session execution."""
-    target_dir = Path("/tmp/hexaqueue/runs") / session_id
+    try:
+        target_dir = _resolve_session_workspace_dir(session_id)
+    except ValueError:
+        return None
 
     # 1. Collateral-based workspace transport (client code under test)
     if collateral_id and collateral_service:
@@ -434,7 +471,13 @@ async def _cleanup_session_workspace(
     workspace_dir: Path | None, repo_root: Path | None = None
 ) -> None:
     """Tear down and prune an ephemeral workspace."""
-    if not workspace_dir or not workspace_dir.exists():
+    if not workspace_dir:
+        return
+    try:
+        safe_dir = _ensure_within_runs_root(workspace_dir)
+    except ValueError:
+        return
+    if not safe_dir.exists():
         return
     root = repo_root or Path.cwd()
     if (root / ".git").exists():
@@ -446,7 +489,7 @@ async def _cleanup_session_workspace(
                 "worktree",
                 "remove",
                 "--force",
-                str(workspace_dir),
+                str(safe_dir),
                 cwd=str(root),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -454,7 +497,7 @@ async def _cleanup_session_workspace(
             await proc.communicate()
         except Exception:
             pass
-    shutil.rmtree(workspace_dir, ignore_errors=True)
+    shutil.rmtree(safe_dir, ignore_errors=True)
 
 
 def _configure_slice_env(

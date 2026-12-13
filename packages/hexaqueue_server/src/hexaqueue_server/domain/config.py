@@ -234,19 +234,19 @@ class ServerInterfaceConfig(BaseModel):
                     mcp=True,
                     worker_pool=False,
                 )
-            case _:  # ALL and CUSTOM default to full enablement
-                return cls(
-                    runs=True,
-                    jobs=True,
-                    nodes=True,
-                    logs=True,
-                    cluster=True,
-                    collateral=True,
-                    budget=True,
-                    webhooks=True,
-                    mcp=True,
-                    worker_pool=True,
-                )
+        # ALL and CUSTOM default to full enablement
+        return cls(
+            runs=True,
+            jobs=True,
+            nodes=True,
+            logs=True,
+            cluster=True,
+            collateral=True,
+            budget=True,
+            webhooks=True,
+            mcp=True,
+            worker_pool=True,
+        )
 
     def apply_feature_flags(
         self,

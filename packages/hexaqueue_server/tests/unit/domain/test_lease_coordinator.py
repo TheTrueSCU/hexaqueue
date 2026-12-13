@@ -248,7 +248,7 @@ async def test_autoscaler_reconciliation_lifecycle() -> None:
         total_slices=1,
         test_nodeids=["tests/test_a.py::test_1"],
     )
-    _ev = await coord.enqueue_session_slices("sess-auto", [slice_item])
+    await coord.enqueue_session_slices("sess-auto", [slice_item])
     await asyncio.sleep(0.05)
 
     call_count = mock_autoscaler.reconcile_pool.call_count
