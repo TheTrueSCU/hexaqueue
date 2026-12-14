@@ -413,7 +413,10 @@ async def test_two_process_production_stack_e2e(
         ) as client:
             ready_resp = await client.get("/health/ready")
             assert ready_resp.status_code == 200
-            budget_resp = await client.get("/v1/budget/strategy")
+            budget_resp = await client.get(
+                "/v1/budget/strategy",
+                headers={"X-Hexaqueue-Roles": "finops"},
+            )
             assert budget_resp.status_code == 200
 
             submit_resp = await client.post(
