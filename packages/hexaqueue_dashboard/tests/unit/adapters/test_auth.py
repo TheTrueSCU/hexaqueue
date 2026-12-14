@@ -9,6 +9,7 @@ from typing import Annotated
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 from hexastack_auth.domain.models import Identity
 
 from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
@@ -19,6 +20,7 @@ from hexaqueue_dashboard.adapters.auth import (
     SESSION_COOKIE_NAME,
     DashboardAuthManager,
     LoginRequest,
+    create_auth_router,
     require_roles,
 )
 from hexaqueue_dashboard.adapters.rbac_store import SqliteRbacPolicyAdapter
@@ -359,3 +361,89 @@ def test_bootstrap_admin_merges_user_role(tmp_path: Path) -> None:
     )
     ident = restarted_mgr.authenticate_user("rjdw", "keep-secret")
     assert ident.roles == frozenset({"admin", "user"})
+
+
+def test_scoped_bot_tokens_and_audit_log_routes(tmp_path: Path) -> None:
+    """Verify scoped API token lifecycle, escalation prevention, and audit log API."""
+    store = SqliteRbacPolicyAdapter(tmp_path / "rbac.db")
+    mgr = DashboardAuthManager(
+        jwt_secret="test-jwt-secret-key-at-least-32-bytes-long",
+        rbac_store=store,
+        admin_user="rjdw",
+        admin_password_hash=Pbkdf2PasswordHasher().hash_password("admin-pass"),
+    )
+    store.upsert_principal(
+        RbacPrincipal(
+            principal_id="alice",
+            hashed_secret=mgr.hash_secret("alice-pass"),
+            roles=frozenset({"user"}),
+        )
+    )
+    app = FastAPI()
+    app.state.auth_manager = mgr
+    app.include_router(create_auth_router(), prefix="/dashboard")
+    client = TestClient(app)
+
+    alice_login = client.post(
+        "/dashboard/auth/login",
+        json={"username": "alice", "password": "alice-pass"},
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    assert alice_login.status_code == 200
+    alice_data = alice_login.json()
+    assert "runs.submit" in alice_data["permissions"]
+    alice_headers = {
+        "X-Forwarded-Proto": "https",
+        "Authorization": f"Bearer {alice_data['access_token']}",
+    }
+
+    # Privilege escalation blocked: user cannot mint token with nodes.drain
+    bad_tok = client.post(
+        "/dashboard/auth/tokens",
+        json={"name": "escalated", "permissions": ["nodes.drain"]},
+        headers=alice_headers,
+    )
+    assert bad_tok.status_code == 403
+
+    # Valid scoped token creation, listing, and revocation
+    good_tok = client.post(
+        "/dashboard/auth/tokens",
+        json={
+            "name": "ci-pytest",
+            "permissions": ["runs.submit", "jobs.read.own"],
+            "allowed_queues": ["cpu-free"],
+            "max_concurrency": 4,
+            "ttl_hours": 24,
+        },
+        headers=alice_headers,
+    )
+    assert good_tok.status_code == 201
+    tok_json = good_tok.json()
+    assert tok_json["raw_token"].startswith("hxq_")
+    assert "." in tok_json["raw_token"]
+
+    listed = client.get("/dashboard/auth/tokens", headers=alice_headers)
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+
+    # User cannot read cluster audit log; admin can
+    assert client.get("/dashboard/auth/audit", headers=alice_headers).status_code == 403
+
+    admin_login = client.post(
+        "/dashboard/auth/login",
+        json={"username": "rjdw", "password": "admin-pass"},
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    admin_headers = {
+        "X-Forwarded-Proto": "https",
+        "Authorization": f"Bearer {admin_login.json()['access_token']}",
+    }
+    audit_resp = client.get("/dashboard/auth/audit", headers=admin_headers)
+    assert audit_resp.status_code == 200
+    assert len(audit_resp.json()) >= 1
+
+    revoked = client.delete(
+        f"/dashboard/auth/tokens/{tok_json['token_id']}", headers=alice_headers
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["revoked"] is True

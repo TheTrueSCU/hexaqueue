@@ -175,8 +175,8 @@ Usage: hq auth [OPTIONS] COMMAND [ARGS]...
 │                  password.                                                   │
 │ login            Authenticate and bind workstation CLI credentials to a      │
 │                  Hexaqueue cluster context.                                  │
-│ whoami           Show the active (or specified) cluster context and bound    │
-│                  Hexaqueue identity.                                         │
+│ whoami           Show the active (or specified) cluster context, roles, and  │
+│                  granted permissions.                                        │
 │ logout           Clear stored credentials from a cluster context.            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
@@ -188,6 +188,16 @@ Usage: hq auth [OPTIONS] COMMAND [ARGS]...
 Try 'hq auth --help' for help.
 ╭─ Error ──────────────────────────────────────────────────────────────────────╮
 │ No such command 'Hexaqueue'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq auth granted`
+
+```text
+Usage: hq auth [OPTIONS] COMMAND [ARGS]...
+Try 'hq auth --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'granted'.                                                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -275,11 +285,17 @@ Usage: hq auth rotate-password [OPTIONS]
 ```text
 Usage: hq auth whoami [OPTIONS]
 
- Show the active (or specified) cluster context and bound Hexaqueue identity.
+ Show the active (or specified) cluster context, roles, and granted
+ permissions.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --cluster  -c      <str>   Inspect a specific saved context                  │
-│ --help             <bool>  Show this message and exit.                       │
+│ --cluster      -c      <str>   Inspect a specific saved context              │
+│ --permissions  -p      <bool>  Display effective roles and granted           │
+│                                dot-notation permissions                      │
+│ --role         -r      <str>   Preview effective permissions when viewing as │
+│                                a specific role                               │
+│ --json                 <bool>  Emit machine-readable JSON output             │
+│ --help                 <bool>  Show this message and exit.                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

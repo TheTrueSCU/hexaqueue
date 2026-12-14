@@ -2,7 +2,9 @@
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from hexaqueue_server.adapters.api.app import create_server_app
 from hexaqueue_server.adapters.api.auth import get_auth_context
 
 
@@ -196,3 +198,42 @@ def test_auth_context_github_oidc_run_owner_attribution_and_negative_controls(
     monkeypatch.setenv("HEXAQUEUE_REQUIRE_GITHUB_OIDC", "1")
     missing_resp = client.post("/v1/runs", json=run_payload)
     assert missing_resp.status_code == 401
+
+
+def test_whoami_active_role_and_permission_enforcement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify /v1/auth/whoami, active-role step-down, and permission enforcement."""
+    monkeypatch.setenv("HEXAQUEUE_ADMIN_TOKEN", "top-secret-admin")
+    app = create_server_app()
+    client = TestClient(app)
+
+    # Default user sees user+viewer implied roles, denied notifications.read
+    user_whoami = client.get("/v1/auth/whoami", headers={"X-Hexaqueue-User": "alice"})
+    assert user_whoami.status_code == 200
+    body = user_whoami.json()
+    assert body["principal_id"] == "alice"
+    assert "user" in body["roles"]
+    assert "runs.submit" in body["permissions"]
+    assert "notifications.write" not in body["permissions"]
+
+    denied_notif = client.get(
+        "/v1/cluster/notifications/settings",
+        headers={"X-Hexaqueue-User": "alice"},
+    )
+    assert denied_notif.status_code == 403
+
+    # Elevated admin stepping down to viewer cannot escalate
+    step_down = client.get(
+        "/v1/auth/whoami",
+        headers={
+            "X-Hexaqueue-User": "rjdw",
+            "X-Hexaqueue-Elevate": "true",
+            "X-Hexaqueue-Admin-Token": "top-secret-admin",
+            "X-Hexaqueue-Active-Role": "viewer",
+        },
+    )
+    assert step_down.status_code == 200
+    step_body = step_down.json()
+    assert step_body["roles"] == ["viewer"]
+    assert step_body["permissions"] == ["runs.read.any"]

@@ -68,3 +68,28 @@ def test_cli_auth_rotate_password_error_exits_nonzero(
     exit_code = result.exit_code
     assert exit_code == 1
     assert "Current password verification failed." in result.output
+
+
+def test_cli_auth_whoami_permissions_and_role_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify hq auth whoami --permissions --role --json displays roles and permissions."""
+    import json
+
+    from hexaqueue_cli.adapters.context_store import InMemoryContextStoreAdapter
+
+    store = InMemoryContextStoreAdapter()
+    monkeypatch.setattr(auth_cmd, "get_default_context_store", lambda: store)
+
+    runner = CliRunner()
+    res_text = runner.invoke(app, ["auth", "whoami", "--permissions"])
+    assert res_text.exit_code == 0
+    assert "roles:" in res_text.output
+    assert "permissions (" in res_text.output
+    assert "runs.submit" in res_text.output
+
+    res_json = runner.invoke(app, ["auth", "whoami", "--role", "viewer", "--json"])
+    assert res_json.exit_code == 0
+    payload = json.loads(res_json.output)
+    assert payload["roles"] == ["viewer"]
+    assert payload["permissions"] == ["runs.read.any"]

@@ -204,6 +204,20 @@ wheels = [
 ]
 
 [[package]]
+name = "alembic"
+version = "1.20.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "mako" },
+    { name = "sqlalchemy" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/93/1c/00909e0fbebad2121d916fdcab044cae988146680e9ee4387ba25fef8747/alembic-1.20.1.tar.gz", hash = "sha256:83490def1f723413db5096591f7609ac52544805be93849170088ed04f5a2e0b", size = 2103576, upload-time = "2026-10-22T03:24:35.93Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/11/3c/8740f5b4e1bd57333e4f84265b9b6363da4f7cf70f5622dd1e2fde7a0bd5/alembic-1.20.1-py3-none-any.whl", hash = "sha256:9970712cfb81ea26c8658d378aaa5b8f6ff9146e5bb111d70497c164016cf598", size = 270355, upload-time = "2026-10-22T03:24:37.667Z" },
+]
+
+[[package]]
 name = "annotated-doc"
 version = "0.0.7"
 source = { registry = "https://pypi.org/simple" }
@@ -1669,7 +1683,9 @@ dependencies = [
     { name = "hexastack-auth" },
     { name = "hexastack-core" },
     { name = "hexastack-cqrs" },
+    { name = "hexastack-db", extra = ["migrations"] },
     { name = "hexastack-fastapi" },
+    { name = "hexastack-flags" },
     { name = "hexastack-grpc" },
     { name = "hexastack-ui", extra = ["nicegui"] },
     { name = "httpx" },
@@ -1686,7 +1702,9 @@ requires-dist = [
     { name = "hexastack-auth", specifier = ">=0.11.0" },
     { name = "hexastack-core", specifier = ">=0.11.0" },
     { name = "hexastack-cqrs", specifier = ">=0.11.0" },
+    { name = "hexastack-db", extras = ["migrations"], specifier = ">=0.14.0" },
     { name = "hexastack-fastapi", specifier = ">=0.11.0" },
+    { name = "hexastack-flags", specifier = ">=0.14.0" },
     { name = "hexastack-grpc", specifier = ">=0.11.0" },
     { name = "hexastack-ui", extras = ["nicegui"], specifier = ">=0.14.0" },
     { name = "httpx", specifier = ">=0.27.0" },
@@ -1788,9 +1806,10 @@ dependencies = [
     { name = "hexastack-auth" },
     { name = "hexastack-core" },
     { name = "hexastack-cqrs" },
-    { name = "hexastack-db" },
+    { name = "hexastack-db", extra = ["migrations"] },
     { name = "hexastack-events", extra = ["apprise"] },
     { name = "hexastack-fastapi" },
+    { name = "hexastack-flags" },
     { name = "hexastack-grpc" },
     { name = "hexastack-logging" },
     { name = "hexastack-mcp" },
@@ -1825,9 +1844,10 @@ requires-dist = [
     { name = "hexastack-auth", specifier = ">=0.11.0" },
     { name = "hexastack-core", specifier = ">=0.11.0" },
     { name = "hexastack-cqrs", specifier = ">=0.11.0" },
-    { name = "hexastack-db", specifier = ">=0.11.0" },
+    { name = "hexastack-db", extras = ["migrations"], specifier = ">=0.14.0" },
     { name = "hexastack-events", extras = ["apprise"], specifier = ">=0.13.2" },
     { name = "hexastack-fastapi", specifier = ">=0.13.1" },
+    { name = "hexastack-flags", specifier = ">=0.14.0" },
     { name = "hexastack-grpc", specifier = ">=0.11.0" },
     { name = "hexastack-logging", specifier = ">=0.11.0" },
     { name = "hexastack-mcp", specifier = ">=0.11.0" },
@@ -2041,6 +2061,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/fb/b69b7f996840875475e4234d1840d8a7c53d99b651a76e8012eebcd8f4c0/hexastack_db-0.14.0-py3-none-any.whl", hash = "sha256:3c1fd8ceafb8a68d02e796ab6b3fd115e7aa811b5793c3ec4b043118ba8b60e4", size = 38433, upload-time = "2026-12-08T06:40:00.886Z" },
 ]
 
+[package.optional-dependencies]
+migrations = [
+    { name = "alembic" },
+]
+
 [[package]]
 name = "hexastack-events"
 version = "0.14.0"
@@ -2074,6 +2099,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/39/5a/7fee861b5b8a56818f966a345017b2e747b228ead9e7c416d4e9ee3642dc/hexastack_fastapi-0.14.0.tar.gz", hash = "sha256:5e137021dbae3a81497debed6fca3d4f27a3ef1ec9304b6ccf67f277c87c118d", size = 40380, upload-time = "2026-12-08T06:40:18.953Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5d/14/dbf4bbc79139e9ce6da739abcf8cdff0850b6fd9e57c5644da1dd6bc361e/hexastack_fastapi-0.14.0-py3-none-any.whl", hash = "sha256:7679fe01fe5974e73960ba565fa2780b9ad069a662ac11a7404d9a3922a80d8e", size = 53782, upload-time = "2026-12-08T06:40:03.027Z" },
+]
+
+[[package]]
+name = "hexastack-flags"
+version = "0.14.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "hexastack-core" },
+    { name = "openfeature-sdk" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f3/66/1ba63c3e1c3326ab51ee799f2437b87094021c200c242ef81c7e839b5020/hexastack_flags-0.14.0.tar.gz", hash = "sha256:0caf513bb9345ea864209663387d2c7eb9b02ef71c94f37a931ac5ac0ca66101", size = 8206, upload-time = "2026-12-08T06:40:19.54Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/83/b0/f21de3053d36e660d1ac83b82a1ed4fe9f8617264fa7ccf5f8c923be96b9/hexastack_flags-0.14.0-py3-none-any.whl", hash = "sha256:d38d2bd634df630348bdfb232ecf3f560547000ad6c7abfc2d00bc4e1f67c566", size = 12075, upload-time = "2026-12-08T06:40:04.044Z" },
 ]
 
 [[package]]
@@ -2585,6 +2624,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/45/98/7a1a5f31fd5c7ba93e963b168e244b8e3dd705b3d2a718e3c3307583bf57/linkify_it_py-2.2.0.tar.gz", hash = "sha256:907acd2d17ac1fbb9ddb62c8957ccbd6158cac602231a15c3b0cd1e215f03cee", size = 32939, upload-time = "2026-08-29T07:07:08.305Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/13/d4/1152d1c7ab42d8b908be64fd200ddc870dc9d4925e951198702084aa1a7d/linkify_it_py-2.2.0-py3-none-any.whl", hash = "sha256:3adc40eb5af300b2605fcfdb968c24e1d780a90f1f2221af7c15e5111e94d443", size = 21971, upload-time = "2026-08-29T07:07:07.164Z" },
+]
+
+[[package]]
+name = "mako"
+version = "1.4.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "markupsafe" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5a/09/e07c4b5579a79f4b16f8d4f29f6c54514ac787c4ad506b8c4f28a0e6b0bf/mako-1.4.3.tar.gz", hash = "sha256:cd6537fe88d5fec315c55c2f8529bc4ce7a9a352ad7db3eeaa6a66e2dd4ec37a", size = 412799, upload-time = "2026-09-22T20:54:31.509Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6d/a0/053d6af3e8f871e0073b4a36732d9e65be77a72e5434c31b94f6af78a6bb/mako-1.4.3-py3-none-any.whl", hash = "sha256:723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f", size = 80164, upload-time = "2026-09-22T20:54:33.128Z" },
 ]
 
 [[package]]
@@ -3153,6 +3204,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/f3/07/55052be2aa8d5a7349ef816c9f4910838bc9c4609e7bcf3a35635fd94c89/oci-2.194.0.tar.gz", hash = "sha256:309787eb324c24a5ddc35d67e29f116c7b66a7bc91bb6faac94682793e1c5016", size = 17542450, upload-time = "2026-12-08T07:33:11.238Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/2e/50c6458ea30995ae11bb5997b79626ca11cae4704fbb3768b108fc4d829f/oci-2.194.0-py3-none-any.whl", hash = "sha256:a598016aaf368689304927daac1c79e2f41ecfa62c92a91cd6d70d017c0f2af4", size = 37972062, upload-time = "2026-12-08T07:33:04.683Z" },
+]
+
+[[package]]
+name = "openfeature-sdk"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/01/b2d86467db0334ab3e8134e8ee09d7097c1519ff32cac56661e3abd5d835/openfeature_sdk-0.11.0.tar.gz", hash = "sha256:117bdd8f742bbf9e433816e63f4eaf6db48ab64409855b6d5eb79f686b67e16c", size = 36758, upload-time = "2026-11-30T13:36:42.245Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/63/c1/27b13b9362ac3d6f96ed1bc4299bb930fc5a959518e067833f9a7c70bb49/openfeature_sdk-0.11.0-py3-none-any.whl", hash = "sha256:3e59e4943e6a9077de722da110ebfb0efe0e9510c63185a10931807a82fb4b55", size = 39684, upload-time = "2026-11-30T13:36:41.237Z" },
 ]
 
 [[package]]

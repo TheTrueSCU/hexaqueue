@@ -15,6 +15,7 @@ nav = [
         "guides/github-actions-runner.md",
         "guides/environment-and-configuration.md",
         "guides/authentication-and-secrets.md",
+        "guides/rbac-roles-and-permissions.md",
         "guides/oci-deployment-guide.md"
     ]},
     { "Architecture" = "architecture.md" },
