@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import json
+import logging
 from typing import Annotated, Any
 
 import httpx
@@ -436,8 +437,11 @@ def _resolve_remote_whoami(
                     "role_mask": data.get("role_mask", 0),
                     "permissions": data.get("permissions", []),
                 }
-    except httpx.HTTPError:
-        pass
+    except httpx.HTTPError as exc:
+        # Offline / unreachable controller: fall back to local normalized user permissions.
+        logging.getLogger(__name__).debug(
+            "Remote whoami lookup failed (%s); using local fallback.", exc
+        )
 
     fallback = AuthzContext.from_roles(ctx.user_id, ["user"], active_role=role)
     return {
