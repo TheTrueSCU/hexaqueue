@@ -94,7 +94,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
                 timeout=min(15.0, self.timeout_seconds), headers=headers
             ) as client:
                 resp = await client.get(
-                    f"{self.server_url}/api/v1/collateral/checksum/{clean_sha}"
+                    f"{self.server_url}/v1/collateral/checksum/{clean_sha}"
                 )
                 if resp.status_code == 200 and resp.text.strip():
                     data = resp.json()
@@ -121,7 +121,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
         if cached_id is not None:
             return cached_id
 
-        # Step 2: Stream payload to /api/v1/collateral/stage atomic staging endpoint
+        # Step 2: Stream payload to /v1/collateral/stage atomic staging endpoint
         try:
             stage_headers = dict(headers)
             stage_headers["Content-Type"] = "application/octet-stream"
@@ -132,7 +132,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
                 timeout=self.timeout_seconds, headers=stage_headers
             ) as client:
                 resp = await client.post(
-                    f"{self.server_url}/api/v1/collateral/stage",
+                    f"{self.server_url}/v1/collateral/stage",
                     content=archive_bytes,
                 )
                 if resp.status_code in (200, 201):
@@ -173,7 +173,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
                 timeout=self.timeout_seconds, headers=headers
             ) as client:
                 resp = await client.post(
-                    f"{self.server_url}/api/v1/test/runs",
+                    f"{self.server_url}/v1/test/runs",
                     json=payload,
                 )
                 if resp.status_code != 200:
@@ -205,7 +205,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
                 timeout=min(5.0, self.timeout_seconds), headers=headers
             ) as client:
                 resp = await client.post(
-                    f"{self.server_url}/api/v1/test/runs/{session_id}/cancel"
+                    f"{self.server_url}/v1/test/runs/{session_id}/cancel"
                 )
                 return resp.status_code in (200, 202, 204)
         except (httpx.HTTPError, OSError):
@@ -225,7 +225,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
                 timeout=min(5.0, self.timeout_seconds), headers=self._headers()
             ) as client:
                 resp = client.post(
-                    f"{self.server_url}/api/v1/test/runs/{session_id}/cancel"
+                    f"{self.server_url}/v1/test/runs/{session_id}/cancel"
                 )
                 return resp.status_code in (200, 202, 204)
         except (httpx.HTTPError, OSError):
