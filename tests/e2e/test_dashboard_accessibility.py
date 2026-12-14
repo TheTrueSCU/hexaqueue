@@ -360,7 +360,7 @@ async def _run_dashboard_wcag_checks(page: Page, dashboard_server: str) -> None:
         "button", name="Switch to Collateral and Quarantine view"
     ).click()
     await expect(
-        page.get_by_text("Collateral & Quarantine", exact=True)
+        page.get_by_text("Collateral & Quarantine", exact=True).last
     ).to_be_visible()
 
     collateral_violations = await run_axe_scan(page)
