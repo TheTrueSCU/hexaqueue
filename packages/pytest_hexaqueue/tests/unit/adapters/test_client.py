@@ -1,5 +1,6 @@
 """Unit tests for HexaqueueTestDispatchClient and InMemoryTestDispatchClient."""
 
+import httpx
 import pytest
 from pytest_hexaqueue.adapters.client import (
     HexaqueueTestDispatchClient,
@@ -355,3 +356,47 @@ async def test_client_cancel_run_async_sync_and_in_memory(
     mem_ok = await mem.cancel_run("mem-sess-1")
     assert mem_ok is True
     assert mem.cancelled_sessions == ["mem-sess-1"]
+
+
+@pytest.mark.asyncio
+async def test_client_sends_github_oidc_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify HexaqueueTestDispatchClient sends X-Hexaqueue-GitHub-OIDC header."""
+    captured_headers: list[dict[str, str]] = []
+
+    class MockOidcClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            headers = kwargs.get("headers", {})
+            if isinstance(headers, dict):
+                captured_headers.append(dict(headers))
+
+        async def __aenter__(self) -> "MockOidcClient":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            pass
+
+        async def post(self, url: str, **kwargs: object) -> httpx.Response:
+            return httpx.Response(200, json={"reports": []})
+
+    monkeypatch.setattr(httpx, "AsyncClient", MockOidcClient)
+    monkeypatch.setenv("HEXAQUEUE_GH_ACTOR_ID", "57961660")
+
+    client = HexaqueueTestDispatchClient(
+        server_url="http://mocked-hexaqueue:8000",
+        github_oidc_token="signed.github.oidc.jwt",
+    )
+    session = TestRunSession(
+        session_id="sess-oidc-1",
+        total_items=1,
+        total_slices=1,
+        slices=[],
+    )
+    reports = await client.dispatch_run(session)
+    assert reports == []
+    assert len(captured_headers) == 1
+    assert (
+        captured_headers[0].get("X-Hexaqueue-GitHub-OIDC") == "signed.github.oidc.jwt"
+    )
+    assert "X-Hexaqueue-User" not in captured_headers[0]

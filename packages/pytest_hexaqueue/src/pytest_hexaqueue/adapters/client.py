@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from pytest_hexaqueue.adapters.github_oidc import fetch_github_oidc_token
 from pytest_hexaqueue.domain.delta import WorkspaceDeltaBundle
 from pytest_hexaqueue.domain.outcome import (
     SliceOutcomeReport,
@@ -39,16 +40,38 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
         server_url: str = "http://127.0.0.1:8000",
         timeout_seconds: float = 300.0,
         api_token: str | None = None,
+        *,
+        github_oidc_token: str | None = None,
+        oidc_audience: str | None = None,
+        require_github_oidc: bool | None = None,
     ) -> None:
         self.server_url = server_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.api_token = api_token
+        self.github_oidc_token = github_oidc_token
+        self.oidc_audience = oidc_audience
+        self.require_github_oidc = require_github_oidc
 
     def _headers(self) -> dict[str, str]:
         """Build request headers including Bearer authorization when configured."""
         headers: dict[str, str] = {}
         if self.api_token:
             headers["Authorization"] = f"Bearer {self.api_token}"
+        if self.github_oidc_token:
+            headers["X-Hexaqueue-GitHub-OIDC"] = self.github_oidc_token
+        return headers
+
+    async def _async_headers(self) -> dict[str, str]:
+        """Build request headers including dynamically fetched GitHub OIDC JWT."""
+        headers = self._headers()
+        if "X-Hexaqueue-GitHub-OIDC" not in headers:
+            oidc_token = await fetch_github_oidc_token(
+                audience=self.oidc_audience,
+                require_oidc=self.require_github_oidc,
+                timeout_seconds=min(10.0, self.timeout_seconds),
+            )
+            if oidc_token:
+                headers["X-Hexaqueue-GitHub-OIDC"] = oidc_token
         return headers
 
     async def health_check(self) -> bool:
@@ -66,8 +89,9 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
         """Query cluster CAS for an approved collateral bundle matching a SHA-256 digest."""
         clean_sha = sha256_checksum.strip().lower()
         try:
+            headers = await self._async_headers()
             async with httpx.AsyncClient(
-                timeout=min(15.0, self.timeout_seconds), headers=self._headers()
+                timeout=min(15.0, self.timeout_seconds), headers=headers
             ) as client:
                 resp = await client.get(
                     f"{self.server_url}/api/v1/collateral/checksum/{clean_sha}"
@@ -89,7 +113,7 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
         filename: str = "workspace.tar.gz",
     ) -> str:
         """Register and stage a compressed collateral bundle in cluster CAS."""
-        headers = self._headers()
+        headers = await self._async_headers()
         clean_sha = sha256_checksum.strip().lower()
 
         # Step 1: Check CAS cache first
@@ -144,8 +168,9 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
         }
 
         try:
+            headers = await self._async_headers()
             async with httpx.AsyncClient(
-                timeout=self.timeout_seconds, headers=self._headers()
+                timeout=self.timeout_seconds, headers=headers
             ) as client:
                 resp = await client.post(
                     f"{self.server_url}/api/v1/test/runs",
@@ -175,8 +200,9 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
             before fallback so remote workers immediately evict orphaned leases.
         """
         try:
+            headers = await self._async_headers()
             async with httpx.AsyncClient(
-                timeout=min(5.0, self.timeout_seconds), headers=self._headers()
+                timeout=min(5.0, self.timeout_seconds), headers=headers
             ) as client:
                 resp = await client.post(
                     f"{self.server_url}/api/v1/test/runs/{session_id}/cancel"

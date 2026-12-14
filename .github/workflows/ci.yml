@@ -188,6 +188,9 @@ jobs:
     name: Unit & Integration Tests (Python ${{ matrix.python-version }})
     needs: [quality-gate, cluster-probe]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -312,6 +315,9 @@ jobs:
     needs: [test-suite, cluster-probe]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -385,6 +391,9 @@ jobs:
     needs: [test-suite, cluster-probe, mutation-plan]
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && !startsWith(github.head_ref, 'dependabot/') && !contains(github.event.pull_request.labels.*.name, 'ci:skip-mutation') && needs.mutation-plan.outputs.has_affected == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 60
     strategy:
       fail-fast: false
