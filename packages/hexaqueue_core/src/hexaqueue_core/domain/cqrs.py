@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any, Self
 from uuid import uuid4
 
-from hexastack_core.domain import Command, Query
+from hexastack_core.domain import Command, Generic, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hexaqueue_core.domain.collateral import CollateralKind, CollateralTier
@@ -893,7 +893,7 @@ class GetFairShareTreeQuery(Query):
     )
 
 
-class ClusterStatsReport(BaseModel):
+class ClusterStatsReport(Generic):
     """Aggregate cluster state, backlog, and worker capacity metrics.
 
     Args:

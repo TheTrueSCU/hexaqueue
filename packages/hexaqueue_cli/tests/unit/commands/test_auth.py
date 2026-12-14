@@ -93,3 +93,36 @@ def test_cli_auth_whoami_permissions_and_role_preview(
     payload = json.loads(res_json.output)
     assert payload["roles"] == ["viewer"]
     assert payload["permissions"] == ["runs.read.any"]
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_perm", "forbidden_perm"),
+    [
+        ("guest", None, "runs.submit"),
+        ("viewer", "runs.read.any", "runs.submit"),
+        ("user", "runs.submit", "cluster.settings.write"),
+    ],
+)
+def test_cli_auth_whoami_role_step_down_parametrized(
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    expected_perm: str | None,
+    forbidden_perm: str,
+) -> None:
+    """Verify positive and negative permissions when stepping down via --role."""
+    import json
+
+    from hexaqueue_cli.adapters.context_store import InMemoryContextStoreAdapter
+
+    store = InMemoryContextStoreAdapter()
+    monkeypatch.setattr(auth_cmd, "get_default_context_store", lambda: store)
+
+    runner = CliRunner()
+    res = runner.invoke(app, ["auth", "whoami", "--role", role, "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert role in payload["roles"]
+    perms = set(payload["permissions"])
+    if expected_perm is not None:
+        assert expected_perm in perms
+    assert forbidden_perm not in perms

@@ -201,7 +201,7 @@ def test_budget_strategy_get_and_runtime_put_api(
     # 1. Default state before explicit policy is configured
     resp_init = client.get(
         "/v1/budget/strategy",
-        headers={"X-Hexaqueue-User": "operator"},
+        headers={"X-Hexaqueue-User": "finops", "X-Hexaqueue-Roles": "finops"},
     )
     init_code = resp_init.status_code
     assert init_code == 200
@@ -303,7 +303,7 @@ def test_budget_strategy_get_and_runtime_put_api(
 
     resp_get = client.get(
         "/v1/budget/strategy",
-        headers={"X-Hexaqueue-User": "operator"},
+        headers={"X-Hexaqueue-User": "finops", "X-Hexaqueue-Roles": "finops"},
     )
     get_code = resp_get.status_code
     assert get_code == 200
@@ -386,3 +386,54 @@ def test_budget_strategy_put_triggers_immediate_pool_reconciliation(
     final_pool = asyncio.run(gov.get_pool_state("pool-a4"))
     final_nodes = final_pool.current_nodes
     assert final_nodes == 0
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("user", 403),
+        ("team_lead", 403),
+        ("operator", 403),
+        ("finops", 200),
+        ("auditor", 200),
+        ("admin", 200),
+    ],
+)
+def test_budget_strategy_read_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify GET /v1/budget/strategy enforces BILLING_VIEW across all 8 RBAC roles."""
+    resp = hermetic_api_client.get(
+        "/v1/budget/strategy",
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("user", 403),
+        ("team_lead", 403),
+        ("finops", 403),
+        ("auditor", 403),
+        ("operator", 403),
+        ("admin", 200),
+    ],
+)
+def test_budget_strategy_write_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify PUT /v1/budget/strategy enforces BILLING_STRATEGY_WRITE (admin only)."""
+    resp = hermetic_api_client.put(
+        "/v1/budget/strategy",
+        json={"strategy": "UNCONSTRAINED"},
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status

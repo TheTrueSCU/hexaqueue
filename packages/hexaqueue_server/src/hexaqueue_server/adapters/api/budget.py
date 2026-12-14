@@ -14,11 +14,9 @@ from typing import Annotated, Any
 from fastapi import (
     APIRouter,
     Depends,
-    HTTPException,
     Path,
     Request,
     Response,
-    status,
 )
 from hexastack_core.ports.container import ContainerPort
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
@@ -35,9 +33,10 @@ from hexaqueue_core.domain.cqrs import (
     ReserveBudgetCommand,
     SettleSegmentCommand,
 )
+from hexaqueue_core.domain.rbac import AuthzContext, Permission
 from hexaqueue_core.domain.settings import SettingNamespace
 from hexaqueue_core.ports.settings import ClusterSettingsPort
-from hexaqueue_server.adapters.api.auth import get_auth_context
+from hexaqueue_server.adapters.api.auth import get_auth_context, require_permission
 from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_server.domain.autoscaler import (
     BudgetAwareInstancePoolAutoscaler,
@@ -431,7 +430,9 @@ def create_budget_router() -> APIRouter:
     @router.get(
         "/budget/strategy",
         response_model=BudgetStrategyStatusResponse,
-        dependencies=[Depends(get_auth_context)],
+        dependencies=[
+            Depends(require_permission(Permission.BILLING_VIEW, resource_type="budget"))
+        ],
         summary="Retrieve active burst-pool budget strategy and pacing telemetry",
     )
     def get_budget_strategy(
@@ -449,14 +450,15 @@ def create_budget_router() -> APIRouter:
     async def set_budget_strategy(
         request: Request,
         cmd: BudgetStrategyUpdateRequest,
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(
+                    Permission.BILLING_STRATEGY_WRITE, resource_type="budget"
+                )
+            ),
+        ],
     ) -> BudgetStrategyStatusResponse:
-        actor_id, is_elevated = auth
-        if not is_elevated:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Administrative elevation required to modify cluster budget strategy.",
-            )
         autoscaler, coordinator = _resolve_autoscaler_and_coordinator(request)
         new_policy = _merge_strategy_policy(autoscaler.credit_pacing, cmd)
         autoscaler.set_credit_pacing(new_policy)
@@ -471,7 +473,7 @@ def create_budget_router() -> APIRouter:
                 SettingNamespace.BUDGET,
                 new_policy.model_dump(mode="json"),
                 env_defaults=env_defaults,
-                updated_by=actor_id,
+                updated_by=authz.principal_id,
             )
         reconcile_triggered = False
         if coordinator is not None and coordinator.has_autoscaler:

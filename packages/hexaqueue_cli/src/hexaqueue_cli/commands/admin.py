@@ -15,7 +15,8 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 
-from hexaqueue_cli.adapters.presenter import CliPresenter
+from hexaqueue_cli.adapters.presenters import present_dto
+from hexaqueue_cli.domain.models import BastionSessionListReport
 from hexaqueue_cli.infra.options import format_option, resolve_format
 from hexaqueue_core.adapters.bastion import (
     AWSSSMAdapter,
@@ -126,13 +127,16 @@ def list_sessions_cmd(
 ) -> None:
     """Audit and list active unexpired bastion sessions."""
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
     adapter = get_bastion_adapter(protocol)
 
     async def _list() -> None:
         try:
             sessions = await adapter.audit_active_sessions()
-            presenter.render_bastion_sessions_table(sessions, resolved_fmt)
+            present_dto(
+                BastionSessionListReport(sessions=sessions),
+                resolved_fmt,
+                console=console,
+            )
         except Exception as exc:
             console.print(f"[bold red]Error auditing bastion sessions:[/] {exc}")
             raise typer.Exit(code=1) from exc

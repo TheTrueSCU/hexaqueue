@@ -1123,7 +1123,14 @@ def create_cluster_router() -> APIRouter:
     @router.get(
         "/cluster/settings",
         response_model=list[ResolvedNamespaceSettings],
-        dependencies=[Depends(get_auth_context)],
+        dependencies=[
+            Depends(
+                require_permission(
+                    Permission.CLUSTER_SETTINGS_READ,
+                    resource_type="cluster_settings",
+                )
+            )
+        ],
         summary="List resolved runtime cluster settings namespaces with drift status",
     )
     async def list_cluster_settings(
@@ -1147,7 +1154,14 @@ def create_cluster_router() -> APIRouter:
     @router.get(
         "/cluster/settings/{namespace}",
         response_model=ResolvedNamespaceSettings,
-        dependencies=[Depends(get_auth_context)],
+        dependencies=[
+            Depends(
+                require_permission(
+                    Permission.CLUSTER_SETTINGS_READ,
+                    resource_type="cluster_settings",
+                )
+            )
+        ],
         summary="Retrieve resolved runtime settings and drift status for a namespace",
     )
     async def get_cluster_settings_namespace(
@@ -1169,22 +1183,24 @@ def create_cluster_router() -> APIRouter:
     async def put_cluster_settings_namespace(
         request: Request,
         namespace: str,
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(
+                    Permission.CLUSTER_SETTINGS_WRITE,
+                    resource_type="cluster_settings",
+                )
+            ),
+        ],
         values: dict[str, Any] = Body(...),
     ) -> ResolvedNamespaceSettings:
-        actor_id, is_elevated = auth
-        if not is_elevated:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Administrative elevation required to update cluster settings.",
-            )
         settings_port = _resolve_settings_port(request)
         env_defaults = _env_defaults_for_namespace(namespace)
         await settings_port.save_namespace(
             namespace,
             values,
             env_defaults=env_defaults,
-            updated_by=actor_id,
+            updated_by=authz.principal_id,
         )
         return await settings_port.resolve_namespace(
             namespace,
@@ -1195,19 +1211,20 @@ def create_cluster_router() -> APIRouter:
     @router.delete(
         "/cluster/settings/{namespace}",
         response_model=dict[str, Any],
+        dependencies=[
+            Depends(
+                require_permission(
+                    Permission.CLUSTER_SETTINGS_WRITE,
+                    resource_type="cluster_settings",
+                )
+            )
+        ],
         summary="Reset persisted override for a namespace back to env defaults",
     )
     async def reset_cluster_settings_namespace(
         request: Request,
         namespace: str,
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
     ) -> dict[str, Any]:
-        _, is_elevated = auth
-        if not is_elevated:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Administrative elevation required to reset cluster settings.",
-            )
         settings_port = _resolve_settings_port(request)
         removed = await settings_port.reset_namespace(namespace)
         return {

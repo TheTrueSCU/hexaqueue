@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from hexaqueue_cli.adapters.context_store import TomlContextStoreAdapter
 from hexaqueue_cli.adapters.local import LocalClientAdapter, list_federated_nodes
@@ -478,3 +479,40 @@ async def test_list_federated_nodes_merges_local_and_remote_contexts(
     )
     worker_ids = {n.worker_id for n in nodes}
     assert "oci-prod:oci-worker-01" in worker_ids
+
+
+@pytest.mark.asyncio
+async def test_local_client_adapter_forwards_bot_token_active_role_and_context_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify scoped bot tokens, active_role, and context user_id propagate on HTTP calls."""
+    contexts_file = tmp_path / "contexts.toml"
+    monkeypatch.setenv("HEXAQUEUE_CONTEXTS_FILE", str(contexts_file))
+    store = TomlContextStoreAdapter(path=contexts_file)
+    store.set_context(
+        ClusterContext(
+            name="oci-prod",
+            controller_url="https://oci.example.ts.net",
+            user_id="rjdw",
+            token=SecretStr("hxq_bot1.secret123"),
+        ),
+        activate=True,
+    )
+
+    seen_headers: dict[str, str] = {}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.update({k.lower(): v for k, v in request.headers.items()})
+        return httpx.Response(200, json=[])
+
+    adapter = LocalClientAdapter(
+        controller_url="https://oci.example.ts.net",
+        active_role="viewer",
+        transport=httpx.MockTransport(_handler),
+    )
+    runs = await adapter.list_runs()
+    assert runs == []
+    assert seen_headers.get("x-hexaqueue-user") == "rjdw"
+    assert seen_headers.get("x-hexaqueue-token") == "hxq_bot1.secret123"
+    assert "x-hexaqueue-admin-token" not in seen_headers
+    assert seen_headers.get("x-hexaqueue-active-role") == "viewer"

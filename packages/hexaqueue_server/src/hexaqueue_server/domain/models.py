@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 from datetime import UTC, datetime
 from typing import Any, Self
 
+from hexastack_core.domain import Generic
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hexaqueue_core.domain.freetier import FreeTierBurnReport
@@ -52,7 +53,7 @@ class RunSubmission(BaseModel):
         return self
 
 
-class RunStatusReport(BaseModel):
+class RunStatusReport(Generic):
     """Comprehensive snapshot of a pipeline run's execution status.
 
     Args:

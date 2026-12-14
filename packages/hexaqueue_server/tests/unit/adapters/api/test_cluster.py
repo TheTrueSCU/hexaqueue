@@ -271,7 +271,7 @@ def test_cluster_settings_crud_and_secret_masking(
     # List namespaces
     list_resp = client.get(
         "/v1/cluster/settings",
-        headers={"X-Hexaqueue-User": "viewer"},
+        headers={"X-Hexaqueue-User": "auditor", "X-Hexaqueue-Roles": "auditor"},
     )
     list_code = list_resp.status_code
     assert list_code == 200
@@ -306,7 +306,7 @@ def test_cluster_settings_crud_and_secret_masking(
     # GET single namespace reflects persisted override and masked secret
     get_resp = client.get(
         "/v1/cluster/settings/notifications",
-        headers={"X-Hexaqueue-User": "viewer"},
+        headers={"X-Hexaqueue-User": "auditor", "X-Hexaqueue-Roles": "auditor"},
     )
     get_code = get_resp.status_code
     assert get_code == 200
@@ -689,3 +689,80 @@ def test_collateral_gc_endpoints_persist_and_hot_reconfigure(
         assert h_body["interval_seconds"] == 45.0
         assert h_body["max_age_seconds"] is None
         assert h_body["runner_active"] is True
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("user", 403),
+        ("team_lead", 403),
+        ("finops", 403),
+        ("auditor", 403),
+        ("operator", 200),
+        ("admin", 200),
+    ],
+)
+def test_cluster_intake_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify POST /v1/cluster/intake enforces CLUSTER_INTAKE_WRITE across all 8 RBAC roles."""
+    resp = hermetic_api_client.post(
+        "/v1/cluster/intake",
+        json={"accepting_jobs": False, "reason": "rbac-test"},
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("user", 403),
+        ("team_lead", 403),
+        ("finops", 403),
+        ("auditor", 200),
+        ("operator", 200),
+        ("admin", 200),
+    ],
+)
+def test_cluster_settings_read_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify GET /v1/cluster/settings enforces CLUSTER_SETTINGS_READ across all 8 RBAC roles."""
+    resp = hermetic_api_client.get(
+        "/v1/cluster/settings",
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("user", 403),
+        ("team_lead", 403),
+        ("finops", 403),
+        ("auditor", 403),
+        ("operator", 403),
+        ("admin", 200),
+    ],
+)
+def test_cluster_settings_write_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify PUT /v1/cluster/settings/{ns} enforces CLUSTER_SETTINGS_WRITE (admin only)."""
+    resp = hermetic_api_client.put(
+        "/v1/cluster/settings/rbac-test",
+        json={"values": {"key": "value"}},
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status

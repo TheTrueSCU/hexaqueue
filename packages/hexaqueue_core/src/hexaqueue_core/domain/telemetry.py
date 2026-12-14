@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Self
 
+from hexastack_core.domain import Generic
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -43,7 +44,7 @@ class GpuTelemetry(BaseModel):
     vram_used_mb: int = Field(default=0, ge=0, description="Used VRAM in MB")
 
 
-class NodeTelemetryPulse(BaseModel):
+class NodeTelemetryPulse(Generic):
     """Periodic hardware telemetry pulse emitted by a worker compute node.
 
     Args:

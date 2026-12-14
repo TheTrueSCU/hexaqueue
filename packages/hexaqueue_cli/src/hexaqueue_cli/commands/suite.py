@@ -14,7 +14,7 @@ import yaml
 from rich.console import Console
 
 from hexaqueue_cli.adapters.local import LocalClientAdapter
-from hexaqueue_cli.adapters.presenter import CliPresenter
+from hexaqueue_cli.adapters.presenters import present_dto
 from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
 from hexaqueue_core.domain.suite import SuiteSpec
 
@@ -62,7 +62,6 @@ def run_suite_cmd(
         dependencies, dispatching to the underlying execution engine.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     with suite_file.open("r", encoding="utf-8") as f:
         raw_data = yaml.safe_load(f)
@@ -83,7 +82,7 @@ def run_suite_cmd(
                 console.print(
                     f"[bold green]✓[/] Suite workload submitted successfully as run '[bold cyan]{report.run_id}[/]'"
                 )
-            presenter.render_run_status(report, resolved_fmt)
+            present_dto(report, resolved_fmt, console=console)
         except Exception as exc:
             console.print(f"[bold red]Error submitting suite workload:[/] {exc}")
             raise typer.Exit(code=1) from exc

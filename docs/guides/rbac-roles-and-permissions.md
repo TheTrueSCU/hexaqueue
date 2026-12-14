@@ -6,7 +6,7 @@
 
 ## 1. Roles & Hierarchy (`Role(IntFlag)` Bitmask)
 
-Hexaqueue encodes the fixed human role set as a `Role(IntFlag)` bitmask on `AuthzContext` (`hexaqueue_core.domain.rbac`), compiled via bitwise OR (`|`) with explicit implication rules so higher-tier roles automatically inherit lower-tier capabilities and can step down via the Dashboard **"Viewing as"** selector or CLI `hq auth whoami --role <role>`.
+Hexaqueue encodes the fixed human role set as a `Role(IntFlag)` bitmask on `AuthzContext` (`hexaqueue_core.domain.rbac`), compiled via bitwise OR (`|`) with explicit implication rules so higher-tier roles automatically inherit lower-tier capabilities and can step down via the Dashboard **"Viewing as"** selector, the root CLI `hq --role <role> <subcmd>` flag (or `HEXAQUEUE_ACTIVE_ROLE`), or `hq auth whoami --role <role>`.
 
 ### 1.1 Human / Interactive Roles
 
@@ -36,6 +36,7 @@ Hexaqueue encodes the fixed human role set as a `Role(IntFlag)` bitmask on `Auth
 - **CLI (`hq auth whoami`)**:
   - `hq auth whoami --permissions` (`-p`) — prints assigned/effective roles, `role_mask`, and all granted dot-notation permissions.
   - `hq auth whoami --role <role> --json` — previews the stepped-down `role_mask` and effective permissions for a given role in JSON.
+  - `hq --role <role> <subcmd>` (or `HEXAQUEUE_ACTIVE_ROLE`) — forwards `X-Hexaqueue-Active-Role` on outbound controller/collateral requests for any CLI subcommand (alongside `X-Hexaqueue-Token` for `hxq_...` context tokens).
 - **REST API**:
   - `GET /v1/auth/whoami` (supports `X-Hexaqueue-Active-Role` step-down and `X-Hexaqueue-Token` bot tokens).
   - `GET /dashboard/auth/me` (returns `roles`, `effective_roles`, `role_mask`, and `permissions`).

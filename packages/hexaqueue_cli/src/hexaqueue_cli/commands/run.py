@@ -13,7 +13,8 @@ import typer
 from rich.console import Console
 
 from hexaqueue_cli.adapters.local import LocalClientAdapter
-from hexaqueue_cli.adapters.presenter import CliPresenter
+from hexaqueue_cli.adapters.presenters import present_dto
+from hexaqueue_cli.domain.models import RunListReport
 from hexaqueue_cli.domain.parser import parse_run_spec_from_file
 from hexaqueue_cli.domain.session import (
     LocalCliSession,
@@ -71,7 +72,6 @@ async def _execute_submit_and_watch(
     watch: bool,
     free_tier: bool,
     resolved_fmt: str,
-    presenter: CliPresenter,
     has_notifications: bool = False,
     *,
     user_id: str = "default",
@@ -102,7 +102,7 @@ async def _execute_submit_and_watch(
                 f"[bold green]✓[/] Run '[bold cyan]{report.run_id}[/]' submitted ({report.total_jobs} jobs)"
             )
         else:
-            presenter.render_run_status(report, resolved_fmt)
+            present_dto(report, resolved_fmt, console=console)
 
         if not watch:
             if resolved_url is None and resolved_fmt in ("table", "rich"):
@@ -126,7 +126,7 @@ async def _execute_submit_and_watch(
                 else f"[bold red]{report.outcome}[/]"
             )
             console.print(f"Run completed with status: {outcome_str}")
-        presenter.render_run_status(report, resolved_fmt)
+        present_dto(report, resolved_fmt, console=console)
     finally:
         if started_session and session is not None:
             await session.stop()
@@ -174,7 +174,6 @@ def submit_cmd(
         _attach_notifications(submission, notify, notify_on)
 
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     asyncio.run(
         _execute_submit_and_watch(
@@ -182,7 +181,6 @@ def submit_cmd(
             watch=watch,
             free_tier=free_tier,
             resolved_fmt=resolved_fmt,
-            presenter=presenter,
             has_notifications=bool(notify),
             user_id=user,
             elevate=admin,
@@ -213,13 +211,12 @@ def list_runs_cmd(
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _list() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
             runs = await client.list_runs(limit=limit, user_id=user, elevate=admin)
-            presenter.render_runs_table(runs, resolved_fmt)
+            present_dto(RunListReport(runs=runs), resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error listing runs:[/] {e}")
             raise typer.Exit(code=1) from e

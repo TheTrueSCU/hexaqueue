@@ -1,5 +1,6 @@
 """Tests for log streaming and presigned object storage endpoints."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -59,3 +60,28 @@ def test_logs_tailing_and_presigned_flow(hermetic_api_client: TestClient) -> Non
     dl_data = resp_dl.json()
     assert dl_data["job_id"] == "job-api-1"
     assert "download/logs/job-api-1/stdout_stderr.log" in dl_data["download_url"]
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("finops", 403),
+        ("user", 200),
+        ("team_lead", 200),
+        ("auditor", 200),
+        ("operator", 200),
+        ("admin", 200),
+    ],
+)
+def test_log_download_url_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify GET /v1/jobs/{id}/logs/download-url enforces LOGS_READ_* across all 8 RBAC roles."""
+    resp = hermetic_api_client.get(
+        "/v1/jobs/job-api-1/logs/download-url",
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status

@@ -50,9 +50,13 @@ class HttpCollateralServiceAdapter(CollateralServicePort):
         elevate: bool = False,
         timeout: float = 10.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        api_token: SecretStr | None = None,
+        active_role: str | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._admin_token = admin_token
+        self._api_token = api_token
+        self._active_role = active_role
         self._user_id = user_id
         self._elevate = elevate
         self._timeout = timeout
@@ -95,6 +99,10 @@ class HttpCollateralServiceAdapter(CollateralServicePort):
             token_val = self._admin_token.get_secret_value()
             headers["Authorization"] = f"Bearer {token_val}"
             headers["X-Hexaqueue-Admin-Token"] = token_val
+        if self._api_token is not None:
+            headers["X-Hexaqueue-Token"] = self._api_token.get_secret_value()
+        if self._active_role:
+            headers["X-Hexaqueue-Active-Role"] = self._active_role
         if extra:
             headers.update(extra)
         return headers

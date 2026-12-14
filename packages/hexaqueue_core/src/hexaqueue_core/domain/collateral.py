@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Self
 
+from hexastack_core.domain import Generic
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hexaqueue_core.domain.settings import SettingSource, SettingsPrecedenceMode
@@ -86,7 +87,7 @@ def can_transition_collateral(
     return to_state in VALID_COLLATERAL_TRANSITIONS.get(from_state, set())
 
 
-class CollateralBundle(BaseModel):
+class CollateralBundle(Generic):
     """Domain model representing a job collateral bundle in CAS.
 
     Args:
