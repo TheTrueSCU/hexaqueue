@@ -86,18 +86,19 @@ def _verify_token_against_server(
     token: str,
     user_id: str,
 ) -> str:
-    """Verify a bearer/admin token against /auth/me or /v1/stats, returning verified user_id."""
+    """Verify a bearer/admin token against /dashboard/auth/me, /auth/me, or /v1/stats."""
     auth_base = _normalize_auth_base_url(base_url)
     with httpx.Client(timeout=10.0) as client:
-        me_resp = client.get(
-            f"{auth_base}/auth/me",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        if me_resp.status_code == 200:
-            data = me_resp.json()
-            if isinstance(data, dict) and data.get("user_id"):
-                return str(data["user_id"])
-            return user_id
+        for me_path in ("/dashboard/auth/me", "/auth/me"):
+            me_resp = client.get(
+                f"{auth_base}{me_path}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if me_resp.status_code == 200:
+                data = me_resp.json()
+                if isinstance(data, dict) and data.get("user_id"):
+                    return str(data["user_id"])
+                return user_id
 
         stats_resp = client.get(
             f"{auth_base}/v1/stats",
@@ -119,21 +120,30 @@ def _authenticate_with_password(
     username: str,
     password: str,
 ) -> tuple[str, str]:
-    """Authenticate username/password against Dashboard /auth/login, returning (user_id, jwt)."""
+    """Authenticate username/password against Dashboard /dashboard/auth/login."""
     auth_base = _normalize_auth_base_url(base_url)
+    resp: httpx.Response | None = None
     with httpx.Client(timeout=10.0) as client:
-        resp = client.post(
-            f"{auth_base}/auth/login",
-            json={"username": username, "password": password},
-        )
+        for login_path in ("/dashboard/auth/login", "/auth/login"):
+            candidate = client.post(
+                f"{auth_base}{login_path}",
+                json={"username": username, "password": password},
+            )
+            resp = candidate
+            if candidate.status_code != 404:
+                break
+    if resp is None:
+        msg = f"No response from server at {auth_base}."
+        raise RuntimeError(msg)
     if resp.status_code != 200:
-        detail = resp.text
+        detail = resp.text[:200]
         try:
             payload = resp.json()
             if isinstance(payload, dict) and "detail" in payload:
                 detail = str(payload["detail"])
         except ValueError:
-            pass
+            # Non-JSON error body (e.g. HTML 404); keep truncated resp.text.
+            detail = resp.text[:200]
         msg = f"Login failed (HTTP {resp.status_code}): {detail}"
         raise RuntimeError(msg)
     data = resp.json()

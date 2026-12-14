@@ -96,7 +96,7 @@ def test_auth_login_password_and_fail_closed(
         def post(self, url: str, **kwargs: object) -> httpx.Response:
             payload = kwargs.get("json") or {}
             if (
-                url == "https://hq.tailnet.ts.net/auth/login"
+                url == "https://hq.tailnet.ts.net/dashboard/auth/login"
                 and isinstance(payload, dict)
                 and payload.get("password") == "good-pw"
             ):
