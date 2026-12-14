@@ -447,3 +447,101 @@ def test_scoped_bot_tokens_and_audit_log_routes(tmp_path: Path) -> None:
     )
     assert revoked.status_code == 200
     assert revoked.json()["revoked"] is True
+
+
+def test_cli_workstation_sessions_and_jti_revocation(tmp_path: Path) -> None:
+    """Verify CLI session metadata (OS, IP, user), admin-all view, and suspend/resume/revoke."""
+    store = SqliteRbacPolicyAdapter(tmp_path / "rbac.db")
+    mgr = DashboardAuthManager(
+        jwt_secret="test-jwt-secret-key-at-least-32-bytes-long",
+        rbac_store=store,
+        admin_user="rjdw",
+        admin_password_hash=Pbkdf2PasswordHasher().hash_password("admin-pass"),
+    )
+    store.upsert_principal(
+        RbacPrincipal(
+            principal_id="alice",
+            hashed_secret=mgr.hash_secret("alice-pass"),
+            roles=frozenset({"user"}),
+        )
+    )
+    app = FastAPI()
+    app.state.auth_manager = mgr
+    app.include_router(create_auth_router(), prefix="/dashboard")
+    client = TestClient(app)
+
+    alice_login = client.post(
+        "/dashboard/auth/login",
+        json={
+            "username": "alice",
+            "password": "alice-pass",
+            "device_label": "alice-macbook (prod)",
+            "os_name": "Darwin 24.1",
+        },
+        headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "100.64.0.12"},
+    )
+    assert alice_login.status_code == 200
+    alice_jwt = alice_login.json()["access_token"]
+    alice_headers = {
+        "X-Forwarded-Proto": "https",
+        "Authorization": f"Bearer {alice_jwt}",
+    }
+
+    admin_login = client.post(
+        "/dashboard/auth/login",
+        json={
+            "username": "rjdw",
+            "password": "admin-pass",
+            "device_label": "thinkpad-x1 (default)",
+            "os_name": "Linux 6.8",
+        },
+        headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "100.64.0.5"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = {
+        "X-Forwarded-Proto": "https",
+        "Authorization": f"Bearer {admin_login.json()['access_token']}",
+    }
+
+    # Regular user sees only their own session even with ?all=true
+    alice_sessions = client.get(
+        "/dashboard/auth/me/sessions?all=true", headers=alice_headers
+    ).json()
+    assert len(alice_sessions) == 1
+    assert alice_sessions[0]["device_label"] == "alice-macbook (prod)"
+    assert alice_sessions[0]["os_name"] == "Darwin 24.1"
+    assert alice_sessions[0]["client_ip"] == "100.64.0.12"
+    assert alice_sessions[0]["status"] == "active"
+    alice_sid = alice_sessions[0]["session_id"]
+
+    # Admin sees all users' sessions with ?all=true
+    all_sessions = client.get(
+        "/dashboard/auth/me/sessions?all=true", headers=admin_headers
+    ).json()
+    assert len(all_sessions) == 2
+
+    # Admin suspends alice's session -> alice's JWT fails closed (401)
+    assert (
+        client.post(
+            f"/dashboard/auth/me/sessions/{alice_sid}/suspend", headers=admin_headers
+        ).json()["suspended"]
+        is True
+    )
+    assert client.get("/dashboard/auth/me", headers=alice_headers).status_code == 401
+
+    # Admin resumes alice's session -> alice's JWT works again (200)
+    assert (
+        client.post(
+            f"/dashboard/auth/me/sessions/{alice_sid}/resume", headers=admin_headers
+        ).json()["resumed"]
+        is True
+    )
+    assert client.get("/dashboard/auth/me", headers=alice_headers).status_code == 200
+
+    # Revoke the session -> subsequent JWT usage fails closed permanently (401)
+    revoke_resp = client.post(
+        f"/dashboard/auth/me/sessions/{alice_sid}/revoke", headers=alice_headers
+    )
+    assert revoke_resp.status_code == 200
+    assert revoke_resp.json()["revoked"] is True
+    assert client.get("/dashboard/auth/me", headers=alice_headers).status_code == 401

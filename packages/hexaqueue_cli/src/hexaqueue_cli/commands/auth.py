@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import logging
+import platform
+import socket
 from typing import Annotated, Any
 
 import httpx
@@ -122,15 +124,23 @@ def _authenticate_with_password(
     base_url: str,
     username: str,
     password: str,
+    *,
+    device_label: str | None = None,
+    os_name: str | None = None,
 ) -> tuple[str, str]:
     """Authenticate username/password against Dashboard /dashboard/auth/login."""
     auth_base = _normalize_auth_base_url(base_url)
+    payload_body: dict[str, str] = {"username": username, "password": password}
+    if device_label:
+        payload_body["device_label"] = device_label
+    if os_name:
+        payload_body["os_name"] = os_name
     resp: httpx.Response | None = None
     with httpx.Client(timeout=10.0) as client:
         for login_path in ("/dashboard/auth/login", "/auth/login"):
             candidate = client.post(
                 f"{auth_base}{login_path}",
-                json={"username": username, "password": password},
+                json=payload_body,
             )
             resp = candidate
             if candidate.status_code != 404:
@@ -261,9 +271,15 @@ def login_cmd(
             console.print("[red]Error:[/red] A valid username is required to log in.")
             raise typer.Exit(code=1)
         password = typer.prompt("Password", hide_input=True)
+        device_label = f"{socket.gethostname()} ({ctx_name})"
+        os_name = f"{platform.system()} {platform.release()}".strip()
         try:
             verified_user, jwt_token = _authenticate_with_password(
-                normalized_base, login_user, password
+                normalized_base,
+                login_user,
+                password,
+                device_label=device_label,
+                os_name=os_name,
             )
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             console.print(f"[red]Error:[/red] {exc}")

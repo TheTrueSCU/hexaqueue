@@ -143,6 +143,29 @@ hxq_audit_log = Table(
     Column("metadata_json", Text, nullable=False),
 )
 
+hxq_cli_sessions = Table(
+    "hxq_cli_sessions",
+    RBAC_METADATA,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("session_id", String(64), nullable=False, unique=True),
+    Column(
+        "principal_pk",
+        Integer,
+        ForeignKey("hxq_rbac_principals.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("device_label", String(256), nullable=False),
+    Column("os_name", String(128), nullable=False, server_default="unknown"),
+    Column("client_ip", String(64), nullable=False, server_default="unknown"),
+    Column("jti", String(128), nullable=False, unique=True),
+    Column("status", String(16), nullable=False, server_default="active"),
+    Column("issued_at", String(64), nullable=False),
+    Column("expires_at", String(64), nullable=False),
+    Column("last_seen_at", String(64), nullable=False),
+    Column("revoked_at", String(64), nullable=True),
+    Column("is_active", Integer, nullable=False),
+)
+
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 
@@ -160,6 +183,7 @@ def run_rbac_migrations(db_url: str, target: str = "head") -> None:
 __all__ = [
     "hxq_api_tokens",
     "hxq_audit_log",
+    "hxq_cli_sessions",
     "hxq_principal_external_identities",
     "hxq_rbac_permissions",
     "hxq_rbac_principal_roles",

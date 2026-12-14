@@ -36,6 +36,7 @@ def test_run_rbac_migrations_creates_all_tables(tmp_path: Path) -> None:
         "hxq_principal_external_identities",
         "hxq_api_tokens",
         "hxq_audit_log",
+        "hxq_cli_sessions",
     }
     assert expected.issubset(tables)
     assert expected.issubset(set(RBAC_METADATA.tables.keys()))
