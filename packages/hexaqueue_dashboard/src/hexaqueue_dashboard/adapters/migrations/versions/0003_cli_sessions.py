@@ -32,7 +32,14 @@ def upgrade() -> None:
                 nullable=False,
             ),
             sa.Column("device_label", sa.String(256), nullable=False),
+            sa.Column(
+                "os_name", sa.String(128), nullable=False, server_default="unknown"
+            ),
+            sa.Column(
+                "client_ip", sa.String(64), nullable=False, server_default="unknown"
+            ),
             sa.Column("jti", sa.String(128), nullable=False, unique=True),
+            sa.Column("status", sa.String(16), nullable=False, server_default="active"),
             sa.Column("issued_at", sa.String(64), nullable=False),
             sa.Column("expires_at", sa.String(64), nullable=False),
             sa.Column("last_seen_at", sa.String(64), nullable=False),

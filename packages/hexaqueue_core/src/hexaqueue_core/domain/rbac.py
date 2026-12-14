@@ -568,7 +568,14 @@ class CliSessionRecord(BaseModel):
     device_label: str = Field(
         ..., min_length=1, description="Workstation hostname / context label"
     )
+    os_name: str = Field(default="unknown", description="Client operating system label")
+    client_ip: str = Field(default="unknown", description="Observed client IP address")
     jti: str = Field(..., min_length=1, description="Unique JWT token ID")
+    status: str = Field(
+        default="active",
+        pattern="^(active|suspended|revoked)$",
+        description="Session lifecycle state (active, suspended, revoked)",
+    )
     issued_at: str = Field(..., min_length=1, description="ISO-8601 UTC issued time")
     expires_at: str = Field(..., min_length=1, description="ISO-8601 UTC expiry time")
     last_seen_at: str = Field(..., min_length=1, description="ISO-8601 UTC last seen")

@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException
 from hexastack_auth.domain.models import Identity
@@ -15,7 +16,7 @@ from nicegui import app as nicegui_app
 from nicegui import ui
 from pydantic import SecretStr
 
-from hexaqueue_core.domain.rbac import AuthzContext
+from hexaqueue_core.domain.rbac import AuthzContext, Permission
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.ui.status import render_live_status_widget
@@ -165,6 +166,75 @@ def open_change_password_dialog(
     dialog.open()
 
 
+def _render_workstation_sessions_section(
+    dialog: Any,
+    auth_manager: DashboardAuthManager,
+    identity: Identity,
+    authz_ctx: AuthzContext,
+) -> None:
+    """Render authenticated CLI/workstation sessions with Suspend/Resume/Revoke controls."""
+    is_admin = authz_ctx.has_permission(Permission.RBAC_PRINCIPALS_MANAGE)
+    ui.label(
+        "All Authenticated Workstations" if is_admin else "Authenticated Workstations"
+    ).classes("text-sm font-semibold")
+    sessions = auth_manager.rbac_store.list_cli_sessions(
+        None if is_admin else identity.user_id
+    )
+    owner_scope = None if is_admin else identity.user_id
+    if not sessions:
+        ui.label("No active CLI/workstation sessions").classes("text-xs text-grey-4")
+        return
+
+    for sess in sessions:
+
+        def _toggle_suspend(
+            sid: str = sess.session_id,
+            label: str = sess.device_label,
+            current_status: str = sess.status,
+        ) -> None:
+            if current_status == "suspended":
+                auth_manager.rbac_store.resume_cli_session(sid, owner_scope)
+                ui.notify(f"Resumed session '{label}'.", type="positive")
+            else:
+                auth_manager.rbac_store.suspend_cli_session(sid, owner_scope)
+                ui.notify(f"Suspended session '{label}'.", type="warning")
+            dialog.close()
+
+        def _revoke_one(
+            sid: str = sess.session_id, label: str = sess.device_label
+        ) -> None:
+            auth_manager.rbac_store.revoke_cli_session(
+                sid, owner_scope, datetime.now(UTC).isoformat()
+            )
+            ui.notify(f"Revoked session '{label}'.", type="info")
+            dialog.close()
+
+        with ui.row().classes("w-full items-center justify-between gap-2 text-xs"):
+            ui.label(
+                f"{sess.principal_id}@{sess.device_label} "
+                f"[{sess.os_name} | {sess.client_ip} | {sess.status}]"
+            ).classes("text-grey-3 truncate")
+            with ui.row().classes("gap-1"):
+                pause_label = "Resume" if sess.status == "suspended" else "Suspend"
+                ui.button(pause_label, on_click=_toggle_suspend).props(
+                    f'dense flat color="amber" aria-label="{pause_label} session {sess.device_label}"'
+                )
+                ui.button("Revoke", on_click=_revoke_one).props(
+                    f'dense flat color="negative" aria-label="Revoke session {sess.device_label}"'
+                )
+
+    def _revoke_all() -> None:
+        count = auth_manager.rbac_store.revoke_all_cli_sessions(
+            identity.user_id, datetime.now(UTC).isoformat()
+        )
+        ui.notify(f"Revoked {count} workstation session(s).", type="info")
+        dialog.close()
+
+    ui.button("Revoke My Sessions", on_click=_revoke_all, icon="link_off").props(
+        'dense color="negative" aria-label="Revoke all my sessions"'
+    )
+
+
 def open_profile_dialog(
     auth_manager: DashboardAuthManager,
     identity: Identity,
@@ -286,45 +356,7 @@ def open_profile_dialog(
                 )
 
         ui.separator()
-        ui.label("Authenticated Workstations").classes("text-sm font-semibold")
-        sessions = auth_manager.rbac_store.list_cli_sessions(identity.user_id)
-        if not sessions:
-            ui.label("No active CLI/workstation sessions").classes(
-                "text-xs text-grey-4"
-            )
-        else:
-            for sess in sessions:
-
-                def _revoke_one(
-                    sid: str = sess.session_id, label: str = sess.device_label
-                ) -> None:
-                    auth_manager.rbac_store.revoke_cli_session(
-                        sid, identity.user_id, datetime.now(UTC).isoformat()
-                    )
-                    ui.notify(f"Disconnected session '{label}'.", type="info")
-                    dialog.close()
-
-                with ui.row().classes(
-                    "w-full items-center justify-between gap-2 text-xs"
-                ):
-                    ui.label(f"{sess.device_label} ({sess.issued_at[:10]})").classes(
-                        "text-grey-3 truncate"
-                    )
-                    ui.button("Disconnect", on_click=_revoke_one).props(
-                        f'dense flat color="negative" aria-label="Disconnect session {sess.device_label}"'
-                    )
-
-            def _revoke_all() -> None:
-                count = auth_manager.rbac_store.revoke_all_cli_sessions(
-                    identity.user_id, datetime.now(UTC).isoformat()
-                )
-                ui.notify(f"Disconnected {count} workstation session(s).", type="info")
-                dialog.close()
-
-            ui.button("Disconnect All", on_click=_revoke_all, icon="link_off").props(
-                'dense color="negative" aria-label="Disconnect all sessions"'
-            )
-
+        _render_workstation_sessions_section(dialog, auth_manager, identity, authz_ctx)
         ui.separator()
 
         def _open_password() -> None:

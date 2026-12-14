@@ -64,6 +64,11 @@ class LoginRequest(BaseModel):
         max_length=256,
         description="Optional non-secret workstation/hostname label for CLI sessions",
     )
+    os_name: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional client operating system label",
+    )
 
 
 class PrincipalUpsertRequest(BaseModel):
@@ -215,6 +220,9 @@ class CliSessionResponse(BaseModel):
     session_id: str
     principal_id: str
     device_label: str
+    os_name: str
+    client_ip: str
+    status: str
     issued_at: str
     expires_at: str
     last_seen_at: str
@@ -611,19 +619,7 @@ def create_auth_router(
         )
         jti = uuid4().hex
         token = manager.issue_token(identity, jti=jti)
-        if payload.device_label and payload.device_label.strip():
-            now = datetime.now(UTC)
-            manager.rbac_store.create_cli_session(
-                CliSessionRecord(
-                    session_id=f"sess-{uuid4().hex[:12]}",
-                    principal_id=identity.user_id,
-                    device_label=payload.device_label.strip()[:256],
-                    jti=jti,
-                    issued_at=now.isoformat(),
-                    expires_at=(now + timedelta(hours=1)).isoformat(),
-                    last_seen_at=now.isoformat(),
-                )
-            )
+        _record_cli_login_session(request, manager, identity, jti, payload)
         response.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=token,
@@ -881,7 +877,40 @@ def create_auth_router(
         }
 
     _register_token_and_audit_routes(router, _require_authenticated)
+    _register_cli_session_routes(router, _require_authenticated)
     return router
+
+
+def _record_cli_login_session(
+    request: Request,
+    manager: DashboardAuthManager,
+    identity: Identity,
+    jti: str,
+    payload: LoginRequest,
+) -> None:
+    """Persist a tracked CLI/workstation session if ``device_label`` was provided."""
+    if not payload.device_label or not payload.device_label.strip():
+        return
+    now = datetime.now(UTC)
+    fwd = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    client_ip = (
+        fwd or (request.client.host if request.client is not None else "") or "unknown"
+    )
+    os_label = (payload.os_name or "").strip()[:128] or "unknown"
+    manager.rbac_store.create_cli_session(
+        CliSessionRecord(
+            session_id=f"sess-{uuid4().hex[:12]}",
+            principal_id=identity.user_id,
+            device_label=payload.device_label.strip()[:256],
+            os_name=os_label,
+            client_ip=client_ip[:64],
+            jti=jti,
+            status="active",
+            issued_at=now.isoformat(),
+            expires_at=(now + timedelta(hours=1)).isoformat(),
+            last_seen_at=now.isoformat(),
+        )
+    )
 
 
 def _register_token_and_audit_routes(
@@ -1065,22 +1094,45 @@ def _register_token_and_audit_routes(
         entries = manager.rbac_store.list_audit_events(actor_id=actor_id, limit=limit)
         return [AuditLogEntryResponse(**e.model_dump()) for e in entries]
 
+
+def _register_cli_session_routes(
+    router: APIRouter,
+    require_authenticated: Callable[[Request, DashboardAuthManager], Identity],
+) -> None:
+    """Register CLI/workstation session listing, suspend, resume, and revoke routes."""
+
+    def _session_owner_filter(identity: Identity) -> str | None:
+        authz = AuthzContext.from_roles(
+            identity.user_id, identity.roles, explicit_permissions=identity.permissions
+        )
+        return (
+            None
+            if authz.has_permission(Permission.RBAC_PRINCIPALS_MANAGE)
+            else identity.user_id
+        )
+
     @router.get(
         "/me/sessions",
         response_model=list[CliSessionResponse],
-        summary="List active CLI/workstation sessions for the authenticated user",
+        summary="List CLI/workstation sessions (own for users, all for admins with ?all=true)",
     )
     def list_my_sessions(
         request: Request,
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+        all: bool = False,
     ) -> list[CliSessionResponse]:
         identity = require_authenticated(request, manager)
-        sessions = manager.rbac_store.list_cli_sessions(identity.user_id)
+        is_admin = _session_owner_filter(identity) is None
+        target_principal = None if (all and is_admin) else identity.user_id
+        sessions = manager.rbac_store.list_cli_sessions(target_principal)
         return [
             CliSessionResponse(
                 session_id=s.session_id,
                 principal_id=s.principal_id,
                 device_label=s.device_label,
+                os_name=s.os_name,
+                client_ip=s.client_ip,
+                status=s.status,
                 issued_at=s.issued_at,
                 expires_at=s.expires_at,
                 last_seen_at=s.last_seen_at,
@@ -1089,6 +1141,36 @@ def _register_token_and_audit_routes(
             )
             for s in sessions
         ]
+
+    @router.post(
+        "/me/sessions/{session_id}/suspend",
+        summary="Temporarily suspend an active CLI/workstation session",
+    )
+    def suspend_my_session(
+        session_id: str,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> dict[str, Any]:
+        identity = require_authenticated(request, manager)
+        suspended = manager.rbac_store.suspend_cli_session(
+            session_id, _session_owner_filter(identity)
+        )
+        return {"suspended": suspended, "session_id": session_id}
+
+    @router.post(
+        "/me/sessions/{session_id}/resume",
+        summary="Resume a suspended CLI/workstation session",
+    )
+    def resume_my_session(
+        session_id: str,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> dict[str, Any]:
+        identity = require_authenticated(request, manager)
+        resumed = manager.rbac_store.resume_cli_session(
+            session_id, _session_owner_filter(identity)
+        )
+        return {"resumed": resumed, "session_id": session_id}
 
     @router.post(
         "/me/sessions/{session_id}/revoke",
@@ -1101,7 +1183,7 @@ def _register_token_and_audit_routes(
     ) -> dict[str, Any]:
         identity = require_authenticated(request, manager)
         revoked = manager.rbac_store.revoke_cli_session(
-            session_id, identity.user_id, datetime.now(UTC).isoformat()
+            session_id, _session_owner_filter(identity), datetime.now(UTC).isoformat()
         )
         return {"revoked": revoked, "session_id": session_id}
 

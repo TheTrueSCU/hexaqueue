@@ -194,12 +194,12 @@ class RbacPolicyPort(ABC):
 
     @abstractmethod
     def list_cli_sessions(
-        self, principal_id: str, *, include_revoked: bool = False
+        self, principal_id: str | None = None, *, include_revoked: bool = False
     ) -> list[CliSessionRecord]:
-        """List CLI/workstation sessions for a principal.
+        """List CLI/workstation sessions for a principal, or all when ``principal_id`` is None.
 
         Args:
-            principal_id: Owning principal identifier.
+            principal_id: Owning principal identifier, or None for all principals (admin).
             include_revoked: Whether to include revoked sessions.
 
         Returns:
@@ -207,18 +207,46 @@ class RbacPolicyPort(ABC):
         """
 
     @abstractmethod
-    def revoke_cli_session(
-        self, session_id: str, principal_id: str, revoked_at: str
+    def suspend_cli_session(
+        self, session_id: str, principal_id: str | None = None
     ) -> bool:
-        """Revoke a single CLI/workstation session owned by ``principal_id``.
+        """Temporarily suspend an active CLI/workstation session.
 
         Args:
             session_id: Target session identifier.
-            principal_id: Owning principal identifier (prevents cross-user revocation).
+            principal_id: Optional owner filter (None = admin override).
+
+        Returns:
+            True if an active session was suspended, False otherwise.
+        """
+
+    @abstractmethod
+    def resume_cli_session(
+        self, session_id: str, principal_id: str | None = None
+    ) -> bool:
+        """Resume a suspended CLI/workstation session back to active.
+
+        Args:
+            session_id: Target session identifier.
+            principal_id: Optional owner filter (None = admin override).
+
+        Returns:
+            True if a suspended session was resumed, False otherwise.
+        """
+
+    @abstractmethod
+    def revoke_cli_session(
+        self, session_id: str, principal_id: str | None, revoked_at: str
+    ) -> bool:
+        """Revoke a single CLI/workstation session.
+
+        Args:
+            session_id: Target session identifier.
+            principal_id: Owning principal identifier, or None for admin override.
             revoked_at: ISO-8601 UTC revocation timestamp.
 
         Returns:
-            True if an active session was revoked, False otherwise.
+            True if a non-revoked session was revoked, False otherwise.
         """
 
     @abstractmethod

@@ -180,47 +180,85 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
         self._cli_sessions[session.session_id] = session
 
     def list_cli_sessions(
-        self, principal_id: str, *, include_revoked: bool = False
+        self, principal_id: str | None = None, *, include_revoked: bool = False
     ) -> list[CliSessionRecord]:
-        """List CLI sessions for a principal in memory."""
+        """List CLI sessions for a principal (or all when principal_id is None)."""
         items = [
             s
             for s in self._cli_sessions.values()
-            if s.principal_id == principal_id and (include_revoked or s.is_active)
+            if (principal_id is None or s.principal_id == principal_id)
+            and (include_revoked or s.status != "revoked")
         ]
         return sorted(items, key=lambda s: s.issued_at, reverse=True)
 
+    def suspend_cli_session(
+        self, session_id: str, principal_id: str | None = None
+    ) -> bool:
+        """Suspend an active CLI session in memory."""
+        existing = self._cli_sessions.get(session_id)
+        if (
+            existing is None
+            or (principal_id is not None and existing.principal_id != principal_id)
+            or existing.status != "active"
+        ):
+            return False
+        self._cli_sessions[session_id] = existing.model_copy(
+            update={"status": "suspended", "is_active": False}
+        )
+        return True
+
+    def resume_cli_session(
+        self, session_id: str, principal_id: str | None = None
+    ) -> bool:
+        """Resume a suspended CLI session in memory."""
+        existing = self._cli_sessions.get(session_id)
+        if (
+            existing is None
+            or (principal_id is not None and existing.principal_id != principal_id)
+            or existing.status != "suspended"
+        ):
+            return False
+        self._cli_sessions[session_id] = existing.model_copy(
+            update={"status": "active", "is_active": True}
+        )
+        return True
+
     def revoke_cli_session(
-        self, session_id: str, principal_id: str, revoked_at: str
+        self, session_id: str, principal_id: str | None, revoked_at: str
     ) -> bool:
         """Revoke a CLI session in memory."""
         existing = self._cli_sessions.get(session_id)
         if (
             existing is None
-            or existing.principal_id != principal_id
-            or not existing.is_active
+            or (principal_id is not None and existing.principal_id != principal_id)
+            or existing.status == "revoked"
         ):
             return False
         self._cli_sessions[session_id] = existing.model_copy(
-            update={"is_active": False, "revoked_at": revoked_at}
+            update={"status": "revoked", "is_active": False, "revoked_at": revoked_at}
         )
         return True
 
     def revoke_all_cli_sessions(self, principal_id: str, revoked_at: str) -> int:
-        """Revoke all active CLI sessions for a principal in memory."""
+        """Revoke all non-revoked CLI sessions for a principal in memory."""
         count = 0
         for sid, existing in list(self._cli_sessions.items()):
-            if existing.principal_id == principal_id and existing.is_active:
+            if existing.principal_id == principal_id and existing.status != "revoked":
                 self._cli_sessions[sid] = existing.model_copy(
-                    update={"is_active": False, "revoked_at": revoked_at}
+                    update={
+                        "status": "revoked",
+                        "is_active": False,
+                        "revoked_at": revoked_at,
+                    }
                 )
                 count += 1
         return count
 
     def is_jti_revoked(self, jti: str) -> bool:
-        """Return True if a JWT jti belongs to a revoked CLI session."""
+        """Return True if a JWT jti belongs to a suspended or revoked CLI session."""
         return any(
-            s.jti == jti and not s.is_active for s in self._cli_sessions.values()
+            s.jti == jti and (not s.is_active or s.status != "active")
+            for s in self._cli_sessions.values()
         )
 
 
@@ -312,7 +350,10 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
                     session_id TEXT NOT NULL UNIQUE,
                     principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
                     device_label TEXT NOT NULL,
+                    os_name TEXT NOT NULL DEFAULT 'unknown',
+                    client_ip TEXT NOT NULL DEFAULT 'unknown',
                     jti TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL DEFAULT 'active',
                     issued_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
                     last_seen_at TEXT NOT NULL,
@@ -722,15 +763,18 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
         self._conn.execute(
             """
             INSERT INTO hxq_cli_sessions (
-                session_id, principal_pk, device_label, jti,
-                issued_at, expires_at, last_seen_at, revoked_at, is_active
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                session_id, principal_pk, device_label, os_name, client_ip, jti,
+                status, issued_at, expires_at, last_seen_at, revoked_at, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session.session_id,
                 int(row[0]),
                 session.device_label,
+                session.os_name,
+                session.client_ip,
                 session.jti,
+                session.status,
                 session.issued_at,
                 session.expires_at,
                 session.last_seen_at,
@@ -741,58 +785,128 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
         self._conn.commit()
 
     def list_cli_sessions(
-        self, principal_id: str, *, include_revoked: bool = False
+        self, principal_id: str | None = None, *, include_revoked: bool = False
     ) -> list[CliSessionRecord]:
-        """List CLI sessions for a principal in SQLite."""
+        """List CLI sessions for a principal (or all when principal_id is None) in SQLite."""
         sql = """
-            SELECT s.session_id, p.principal_id, s.device_label, s.jti,
-                   s.issued_at, s.expires_at, s.last_seen_at, s.revoked_at, s.is_active
+            SELECT s.session_id, p.principal_id, s.device_label, s.os_name, s.client_ip,
+                   s.jti, s.status, s.issued_at, s.expires_at, s.last_seen_at,
+                   s.revoked_at, s.is_active
             FROM hxq_cli_sessions s
             JOIN hxq_rbac_principals p ON p.id = s.principal_pk
-            WHERE p.principal_id = ?
+            WHERE 1 = 1
         """
+        params: list[Any] = []
+        if principal_id is not None:
+            sql += " AND p.principal_id = ?"
+            params.append(principal_id)
         if not include_revoked:
-            sql += " AND s.is_active = 1"
+            sql += " AND s.status != 'revoked'"
         sql += " ORDER BY s.issued_at DESC"
-        rows = self._conn.execute(sql, (principal_id,)).fetchall()
+        rows = self._conn.execute(sql, tuple(params)).fetchall()
         return [
             CliSessionRecord(
                 session_id=str(r[0]),
                 principal_id=str(r[1]),
                 device_label=str(r[2]),
-                jti=str(r[3]),
-                issued_at=str(r[4]),
-                expires_at=str(r[5]),
-                last_seen_at=str(r[6]),
-                revoked_at=str(r[7]) if r[7] is not None else None,
-                is_active=bool(r[8]),
+                os_name=str(r[3]),
+                client_ip=str(r[4]),
+                jti=str(r[5]),
+                status=str(r[6]),
+                issued_at=str(r[7]),
+                expires_at=str(r[8]),
+                last_seen_at=str(r[9]),
+                revoked_at=str(r[10]) if r[10] is not None else None,
+                is_active=bool(r[11]),
             )
             for r in rows
         ]
 
-    def revoke_cli_session(
-        self, session_id: str, principal_id: str, revoked_at: str
+    def suspend_cli_session(
+        self, session_id: str, principal_id: str | None = None
     ) -> bool:
-        """Revoke a single CLI session owned by principal_id in SQLite."""
-        cur = self._conn.execute(
-            """
-            UPDATE hxq_cli_sessions
-            SET is_active = 0, revoked_at = ?
-            WHERE session_id = ? AND is_active = 1
-              AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = ?)
-            """,
-            (revoked_at, session_id, principal_id),
-        )
+        """Suspend an active CLI session in SQLite."""
+        if principal_id is not None:
+            cur = self._conn.execute(
+                """
+                UPDATE hxq_cli_sessions
+                SET status = 'suspended', is_active = 0
+                WHERE session_id = ? AND status = 'active'
+                  AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = ?)
+                """,
+                (session_id, principal_id),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                UPDATE hxq_cli_sessions
+                SET status = 'suspended', is_active = 0
+                WHERE session_id = ? AND status = 'active'
+                """,
+                (session_id,),
+            )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def resume_cli_session(
+        self, session_id: str, principal_id: str | None = None
+    ) -> bool:
+        """Resume a suspended CLI session in SQLite."""
+        if principal_id is not None:
+            cur = self._conn.execute(
+                """
+                UPDATE hxq_cli_sessions
+                SET status = 'active', is_active = 1
+                WHERE session_id = ? AND status = 'suspended'
+                  AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = ?)
+                """,
+                (session_id, principal_id),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                UPDATE hxq_cli_sessions
+                SET status = 'active', is_active = 1
+                WHERE session_id = ? AND status = 'suspended'
+                """,
+                (session_id,),
+            )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def revoke_cli_session(
+        self, session_id: str, principal_id: str | None, revoked_at: str
+    ) -> bool:
+        """Revoke a single CLI session in SQLite."""
+        if principal_id is not None:
+            cur = self._conn.execute(
+                """
+                UPDATE hxq_cli_sessions
+                SET status = 'revoked', is_active = 0, revoked_at = ?
+                WHERE session_id = ? AND status != 'revoked'
+                  AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = ?)
+                """,
+                (revoked_at, session_id, principal_id),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                UPDATE hxq_cli_sessions
+                SET status = 'revoked', is_active = 0, revoked_at = ?
+                WHERE session_id = ? AND status != 'revoked'
+                """,
+                (revoked_at, session_id),
+            )
         self._conn.commit()
         return cur.rowcount > 0
 
     def revoke_all_cli_sessions(self, principal_id: str, revoked_at: str) -> int:
-        """Revoke all active CLI sessions for principal_id in SQLite."""
+        """Revoke all non-revoked CLI sessions for principal_id in SQLite."""
         cur = self._conn.execute(
             """
             UPDATE hxq_cli_sessions
-            SET is_active = 0, revoked_at = ?
-            WHERE is_active = 1
+            SET status = 'revoked', is_active = 0, revoked_at = ?
+            WHERE status != 'revoked'
               AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = ?)
             """,
             (revoked_at, principal_id),
@@ -801,12 +915,12 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
         return int(cur.rowcount or 0)
 
     def is_jti_revoked(self, jti: str) -> bool:
-        """Return True if a JWT jti belongs to a revoked CLI session in SQLite."""
+        """Return True if a JWT jti belongs to a suspended or revoked session in SQLite."""
         row = self._conn.execute(
-            "SELECT is_active FROM hxq_cli_sessions WHERE jti = ?",
+            "SELECT status, is_active FROM hxq_cli_sessions WHERE jti = ?",
             (jti,),
         ).fetchone()
-        return row is not None and not bool(row[0])
+        return row is not None and (str(row[0]) != "active" or not bool(row[1]))
 
 
 class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
@@ -982,7 +1096,10 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
                     principal_pk NUMBER NOT NULL
                         REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
                     device_label VARCHAR2(256) NOT NULL,
+                    os_name VARCHAR2(128) DEFAULT 'unknown' NOT NULL,
+                    client_ip VARCHAR2(64) DEFAULT 'unknown' NOT NULL,
                     jti VARCHAR2(128) NOT NULL UNIQUE,
+                    status VARCHAR2(16) DEFAULT 'active' NOT NULL,
                     issued_at VARCHAR2(64) NOT NULL,
                     expires_at VARCHAR2(64) NOT NULL,
                     last_seen_at VARCHAR2(64) NOT NULL,
@@ -1277,15 +1394,18 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
                 cur.execute(
                     """
                     INSERT INTO hxq_cli_sessions (
-                        session_id, principal_pk, device_label, jti,
-                        issued_at, expires_at, last_seen_at, revoked_at, is_active
-                    ) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9)
+                        session_id, principal_pk, device_label, os_name, client_ip, jti,
+                        status, issued_at, expires_at, last_seen_at, revoked_at, is_active
+                    ) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12)
                     """,
                     (
                         session.session_id,
                         int(row[0]),
                         session.device_label,
+                        session.os_name,
+                        session.client_ip,
                         session.jti,
+                        session.status,
                         session.issued_at,
                         session.expires_at,
                         session.last_seen_at,
@@ -1300,36 +1420,44 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
             conn.close()
 
     def list_cli_sessions(
-        self, principal_id: str, *, include_revoked: bool = False
+        self, principal_id: str | None = None, *, include_revoked: bool = False
     ) -> list[CliSessionRecord]:
-        """List CLI sessions for a principal in Oracle ADB."""
+        """List CLI sessions for a principal (or all when principal_id is None) in Oracle ADB."""
         conn = self._connect()
         try:
             self._ensure_schema(conn)
             cur = conn.cursor()
             try:
                 sql = """
-                    SELECT s.session_id, p.principal_id, s.device_label, s.jti,
-                           s.issued_at, s.expires_at, s.last_seen_at, s.revoked_at, s.is_active
+                    SELECT s.session_id, p.principal_id, s.device_label, s.os_name, s.client_ip,
+                           s.jti, s.status, s.issued_at, s.expires_at, s.last_seen_at,
+                           s.revoked_at, s.is_active
                     FROM hxq_cli_sessions s
                     JOIN hxq_rbac_principals p ON p.id = s.principal_pk
-                    WHERE p.principal_id = :1
+                    WHERE 1 = 1
                 """
+                params: list[Any] = []
+                if principal_id is not None:
+                    sql += " AND p.principal_id = :1"
+                    params.append(principal_id)
                 if not include_revoked:
-                    sql += " AND s.is_active = 1"
+                    sql += " AND s.status != 'revoked'"
                 sql += " ORDER BY s.issued_at DESC"
-                cur.execute(sql, (principal_id,))
+                cur.execute(sql, tuple(params))
                 return [
                     CliSessionRecord(
                         session_id=str(r[0]),
                         principal_id=str(r[1]),
                         device_label=str(r[2]),
-                        jti=str(r[3]),
-                        issued_at=str(r[4]),
-                        expires_at=str(r[5]),
-                        last_seen_at=str(r[6]),
-                        revoked_at=str(r[7]) if r[7] is not None else None,
-                        is_active=bool(r[8]),
+                        os_name=str(r[3]),
+                        client_ip=str(r[4]),
+                        jti=str(r[5]),
+                        status=str(r[6]),
+                        issued_at=str(r[7]),
+                        expires_at=str(r[8]),
+                        last_seen_at=str(r[9]),
+                        revoked_at=str(r[10]) if r[10] is not None else None,
+                        is_active=bool(r[11]),
                     )
                     for r in cur.fetchall()
                 ]
@@ -1338,24 +1466,104 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
         finally:
             conn.close()
 
-    def revoke_cli_session(
-        self, session_id: str, principal_id: str, revoked_at: str
+    def suspend_cli_session(
+        self, session_id: str, principal_id: str | None = None
     ) -> bool:
-        """Revoke a single CLI session owned by principal_id in Oracle ADB."""
+        """Suspend an active CLI session in Oracle ADB."""
         conn = self._connect()
         try:
             self._ensure_schema(conn)
             cur = conn.cursor()
             try:
-                cur.execute(
-                    """
-                    UPDATE hxq_cli_sessions
-                    SET is_active = 0, revoked_at = :1
-                    WHERE session_id = :2 AND is_active = 1
-                      AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = :3)
-                    """,
-                    (revoked_at, session_id, principal_id),
-                )
+                if principal_id is not None:
+                    cur.execute(
+                        """
+                        UPDATE hxq_cli_sessions
+                        SET status = 'suspended', is_active = 0
+                        WHERE session_id = :1 AND status = 'active'
+                          AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = :2)
+                        """,
+                        (session_id, principal_id),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE hxq_cli_sessions
+                        SET status = 'suspended', is_active = 0
+                        WHERE session_id = :1 AND status = 'active'
+                        """,
+                        (session_id,),
+                    )
+                conn.commit()
+                return bool(cur.rowcount and cur.rowcount > 0)
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def resume_cli_session(
+        self, session_id: str, principal_id: str | None = None
+    ) -> bool:
+        """Resume a suspended CLI session in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                if principal_id is not None:
+                    cur.execute(
+                        """
+                        UPDATE hxq_cli_sessions
+                        SET status = 'active', is_active = 1
+                        WHERE session_id = :1 AND status = 'suspended'
+                          AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = :2)
+                        """,
+                        (session_id, principal_id),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE hxq_cli_sessions
+                        SET status = 'active', is_active = 1
+                        WHERE session_id = :1 AND status = 'suspended'
+                        """,
+                        (session_id,),
+                    )
+                conn.commit()
+                return bool(cur.rowcount and cur.rowcount > 0)
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def revoke_cli_session(
+        self, session_id: str, principal_id: str | None, revoked_at: str
+    ) -> bool:
+        """Revoke a single CLI session in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                if principal_id is not None:
+                    cur.execute(
+                        """
+                        UPDATE hxq_cli_sessions
+                        SET status = 'revoked', is_active = 0, revoked_at = :1
+                        WHERE session_id = :2 AND status != 'revoked'
+                          AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = :3)
+                        """,
+                        (revoked_at, session_id, principal_id),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE hxq_cli_sessions
+                        SET status = 'revoked', is_active = 0, revoked_at = :1
+                        WHERE session_id = :2 AND status != 'revoked'
+                        """,
+                        (revoked_at, session_id),
+                    )
                 conn.commit()
                 return bool(cur.rowcount and cur.rowcount > 0)
             finally:
@@ -1364,7 +1572,7 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
             conn.close()
 
     def revoke_all_cli_sessions(self, principal_id: str, revoked_at: str) -> int:
-        """Revoke all active CLI sessions for principal_id in Oracle ADB."""
+        """Revoke all non-revoked CLI sessions for principal_id in Oracle ADB."""
         conn = self._connect()
         try:
             self._ensure_schema(conn)
@@ -1373,8 +1581,8 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
                 cur.execute(
                     """
                     UPDATE hxq_cli_sessions
-                    SET is_active = 0, revoked_at = :1
-                    WHERE is_active = 1
+                    SET status = 'revoked', is_active = 0, revoked_at = :1
+                    WHERE status != 'revoked'
                       AND principal_pk = (SELECT id FROM hxq_rbac_principals WHERE principal_id = :2)
                     """,
                     (revoked_at, principal_id),
@@ -1387,18 +1595,18 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
             conn.close()
 
     def is_jti_revoked(self, jti: str) -> bool:
-        """Return True if a JWT jti belongs to a revoked CLI session in Oracle ADB."""
+        """Return True if a JWT jti belongs to a suspended or revoked session in Oracle ADB."""
         conn = self._connect()
         try:
             self._ensure_schema(conn)
             cur = conn.cursor()
             try:
                 cur.execute(
-                    "SELECT is_active FROM hxq_cli_sessions WHERE jti = :1",
+                    "SELECT status, is_active FROM hxq_cli_sessions WHERE jti = :1",
                     (jti,),
                 )
                 row = cur.fetchone()
-                return row is not None and not bool(row[0])
+                return row is not None and (str(row[0]) != "active" or not bool(row[1]))
             finally:
                 cur.close()
         finally:
