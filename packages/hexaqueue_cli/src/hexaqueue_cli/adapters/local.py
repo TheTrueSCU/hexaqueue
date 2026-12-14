@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 """
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator, Sequence
 from contextlib import ExitStack
@@ -18,10 +19,12 @@ from uuid import uuid4
 import httpx
 from pydantic import SecretStr
 
+from hexaqueue_cli.adapters.context_store import get_default_context_store
 from hexaqueue_cli.domain.models import ClusterStatsReport
 from hexaqueue_cli.domain.session import (
     LocalCliSession,
     get_default_session,
+    resolve_active_context,
     resolve_controller_url,
 )
 from hexaqueue_cli.ports.client import ClientPort
@@ -82,6 +85,8 @@ from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
 from hexaqueue_worker.domain.pty import PtySessionInfo, PtySessionRequest
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
+_LOGGER = logging.getLogger(__name__)
+
 
 class LocalClientAdapter(ClientPort):
     """CQRS-backed CLI client adapter supporting in-process and remote controller execution.
@@ -108,24 +113,47 @@ class LocalClientAdapter(ClientPort):
         controller_url: str | None = None,
         admin_token: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        context_name: str | None = None,
     ) -> None:
+        selected_ctx = resolve_active_context(context_name)
+        explicit_or_env_url = resolve_controller_url(
+            controller_url
+            or (selected_ctx.controller_url if context_name and selected_ctx else None)
+        )
         resolved_url = (
-            resolve_controller_url(controller_url)
-            if controller_url is not None or session is None
+            explicit_or_env_url
+            if controller_url is not None or context_name is not None or session is None
             else None
         )
         self._controller_url = resolved_url
         self._is_remote = resolved_url is not None
+        self._context_user_id = (
+            selected_ctx.user_id
+            if selected_ctx is not None and resolved_url == selected_ctx.controller_url
+            else "default"
+        )
 
         if resolved_url is not None:
-            raw_token = admin_token or os.environ.get("HEXAQUEUE_ADMIN_TOKEN") or None
+            ctx_token = (
+                selected_ctx.token.get_secret_value()
+                if selected_ctx is not None
+                and selected_ctx.token is not None
+                and resolved_url == selected_ctx.controller_url
+                else None
+            )
+            raw_token = (
+                admin_token
+                or os.environ.get("HEXAQUEUE_ADMIN_TOKEN")
+                or ctx_token
+                or None
+            )
             secret = SecretStr(raw_token) if raw_token else None
             self._session: LocalCliSession | None = None
             self._remote_controller: HttpSchedulerControllerAdapter | None = (
                 HttpSchedulerControllerAdapter(
                     base_url=resolved_url,
                     admin_token=secret,
-                    user_id="default",
+                    user_id=self._context_user_id,
                     elevate=False,
                     transport=transport,
                 )
@@ -134,7 +162,7 @@ class LocalClientAdapter(ClientPort):
                 HttpCollateralServiceAdapter(
                     base_url=resolved_url,
                     admin_token=secret,
-                    user_id="default",
+                    user_id=self._context_user_id,
                     elevate=False,
                     transport=transport,
                 )
@@ -193,15 +221,16 @@ class LocalClientAdapter(ClientPort):
         elevate: bool = False,
     ) -> RunStatusReport:
         """Submit a DAG pipeline run through the CQRS execution pipeline."""
+        effective_user = self._context_user_id if user_id == "default" else user_id
         cmd = SubmitRunCommand(
             run_spec=submission.run_spec,
             jobs=submission.jobs,
             dependencies=submission.dependencies,
-            user_id=user_id,
+            user_id=effective_user,
             elevate=elevate,
         )
         res: RunStatusReport = await self._execute_async(
-            cmd, user_id=user_id, elevate=elevate
+            cmd, user_id=effective_user, elevate=elevate
         )
         return res
 
@@ -212,14 +241,17 @@ class LocalClientAdapter(ClientPort):
         elevate: bool = False,
     ) -> RunStatusReport:
         """Compile and submit a hierarchical suite pipeline run."""
+        effective_user = self._context_user_id if user_id == "default" else user_id
         if self._is_remote:
             ctrl = self._require_remote_controller()
-            with ctrl.acting_as(user_id, elevate):
+            with ctrl.acting_as(effective_user, elevate):
                 return await ctrl.submit_suite(suite)
 
-        cmd = SubmitSuiteCommand(suite_spec=suite, user_id=user_id, elevate=elevate)
+        cmd = SubmitSuiteCommand(
+            suite_spec=suite, user_id=effective_user, elevate=elevate
+        )
         res: RunStatusReport = await self._execute_async(
-            cmd, user_id=user_id, elevate=elevate
+            cmd, user_id=effective_user, elevate=elevate
         )
         return res
 
@@ -819,6 +851,59 @@ class LocalClientAdapter(ClientPort):
         return res
 
 
+async def list_federated_nodes(
+    *,
+    include_local: bool = True,
+    user_id: str = "default",
+    elevate: bool = False,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[NodeTelemetryPulse]:
+    """Query local workers and all configured remote cluster contexts, tagging each node.
+
+    Args:
+        include_local: Include in-process local session workers.
+        user_id: Fallback requesting user identity when a context has no bound user.
+        elevate: Administrative elevation flag.
+        transport: Optional custom ``httpx.AsyncBaseTransport`` for hermetic testing.
+
+    Returns:
+        Merged list of NodeTelemetryPulse items tagged with ``context:<name>``.
+    """
+    merged: list[NodeTelemetryPulse] = []
+
+    if include_local:
+        local_client = LocalClientAdapter(session=get_default_session())
+        for node in await local_client.get_nodes(user_id=user_id, elevate=elevate):
+            merged.append(
+                node.model_copy(update={"worker_id": f"local:{node.worker_id}"})
+            )
+
+    cfg = get_default_context_store().load()
+    for name in sorted(cfg.contexts):
+        ctx = cfg.contexts[name]
+        effective_user = ctx.user_id if user_id == "default" else user_id
+        remote_client = LocalClientAdapter(
+            controller_url=ctx.controller_url,
+            admin_token=ctx.token.get_secret_value() if ctx.token is not None else None,
+            transport=transport,
+            context_name=name,
+        )
+        try:
+            remote_nodes = await remote_client.get_nodes(
+                user_id=effective_user, elevate=elevate
+            )
+        except Exception as exc:
+            _LOGGER.debug("Skipping unreachable federated context '%s': %s", name, exc)
+            continue
+        for node in remote_nodes:
+            merged.append(
+                node.model_copy(update={"worker_id": f"{name}:{node.worker_id}"})
+            )
+
+    return merged
+
+
 __all__ = [
+    "list_federated_nodes",
     "LocalClientAdapter",
 ]

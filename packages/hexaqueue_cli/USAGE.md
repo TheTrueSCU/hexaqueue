@@ -73,6 +73,7 @@ Usage: hq [OPTIONS] COMMAND [ARGS]...
 │ dashboard   Manage the Hexaqueue dashboard SSH tunnel and open the UI        │
 │ cluster     Manage and monitor remote cluster nodes, SSH tunnels, and CSP    │
 │             controllers                                                      │
+│ context     Manage named remote Hexaqueue cluster contexts                   │
 │ run         Pipeline run management commands.                                │
 │ workflow    Hexaflow distributed workflow orchestration and cluster          │
 │             scheduling commands.                                             │
@@ -172,6 +173,71 @@ Usage: hq auth [OPTIONS] COMMAND [ARGS]...
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
 │ rotate-password  Verify existing password and rotate to a confirmed new      │
 │                  password.                                                   │
+│ login            Bind workstation CLI credentials to a Hexaqueue cluster     │
+│                  context.                                                    │
+│ whoami           Show the active (or specified) cluster context and bound    │
+│                  Hexaqueue identity.                                         │
+│ logout           Clear stored credentials from a cluster context.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq auth Hexaqueue`
+
+```text
+Usage: hq auth [OPTIONS] COMMAND [ARGS]...
+Try 'hq auth --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'Hexaqueue'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq auth login`
+
+```text
+Usage: hq auth login [OPTIONS]
+
+ Bind workstation CLI credentials to a Hexaqueue cluster context.
+
+ Args:
+ cluster: Named cluster context to update or create.
+ url: Controller URL when creating or updating a context.
+ user: Hexaqueue principal ID to associate with the context.
+ token: Optional bearer/admin token (wrapped in SecretStr).
+ prompt_token: Prompt with hidden input when ``--token`` is not passed.
+ use: Whether to set this context active.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --cluster       -c                       <str>   Target context name         │
+│                                                  (defaults to active or      │
+│                                                  'default')                  │
+│ --url                                    <str>   Remote controller URL       │
+│                                                  (creates or updates         │
+│                                                  context)                    │
+│ --user          -u                       <str>   Hexaqueue principal         │
+│                                                  username to bind            │
+│                                                  [default: default]          │
+│ --token                                  <str>   Bearer/admin token (omit to │
+│                                                  enter interactively)        │
+│ --prompt-token      --no-prompt-token    <bool>  Prompt interactively for    │
+│                                                  token                       │
+│                                                  [default: no-prompt-token]  │
+│ --use               --no-use             <bool>  Activate this context after │
+│                                                  login                       │
+│                                                  [default: use]              │
+│ --help                                   <bool>  Show this message and exit. │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq auth logout`
+
+```text
+Usage: hq auth logout [OPTIONS]
+
+ Clear stored credentials from a cluster context.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --cluster  -c      <str>   Context name to clear credentials from            │
+│ --help             <bool>  Show this message and exit.                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -193,6 +259,19 @@ Usage: hq auth rotate-password [OPTIONS]
 │                            HEXAQUEUE_DASHBOARD_URL)                          │
 │ --offline          <bool>  Bypass HTTP and update Oracle ADB / SQLite        │
 │                            directly                                          │
+│ --help             <bool>  Show this message and exit.                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq auth whoami`
+
+```text
+Usage: hq auth whoami [OPTIONS]
+
+ Show the active (or specified) cluster context and bound Hexaqueue identity.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --cluster  -c      <str>   Inspect a specific saved context                  │
 │ --help             <bool>  Show this message and exit.                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
@@ -1117,6 +1196,106 @@ Try 'hq collateral --help' for help.
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `hq context`
+
+```text
+Usage: hq context [OPTIONS] COMMAND [ARGS]...
+
+ Manage named remote Hexaqueue cluster contexts
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ list     List saved cluster contexts and highlight the active selection.     │
+│ use      Select the active cluster context (or 'local' for in-process mode). │
+│ add      Add or update a named cluster context.                              │
+│ remove   Delete a saved cluster context.                                     │
+│ current  Display the currently active cluster context.                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq context add`
+
+```text
+Usage: hq context add [OPTIONS] {name}
+
+ Add or update a named cluster context.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    name      <str>  Unique context name (e.g. 'oci-prod') [required]       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ *  --url                            <str>   Remote controller base URL (e.g. │
+│                                             Tailscale Serve HTTPS URL)       │
+│                                             [required]                       │
+│    --user           -u              <str>   Default Hexaqueue principal ID   │
+│                                             for this context                 │
+│                                             [default: default]               │
+│    --dashboard-url                  <str>   Optional companion dashboard URL │
+│    --use                --no-use    <bool>  Activate this context            │
+│                                             immediately                      │
+│                                             [default: use]                   │
+│    --help                           <bool>  Show this message and exit.      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq context current`
+
+```text
+Usage: hq context current [OPTIONS]
+
+ Display the currently active cluster context.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq context list`
+
+```text
+Usage: hq context list [OPTIONS]
+
+ List saved cluster contexts and highlight the active selection.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq context remove`
+
+```text
+Usage: hq context remove [OPTIONS] {name}
+
+ Delete a saved cluster context.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    name      <str>  Context name to remove [required]                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq context use`
+
+```text
+Usage: hq context use [OPTIONS] {name}
+
+ Select the active cluster context (or 'local' for in-process mode).
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    name      <str>  Context name to activate, or 'local' to clear the      │
+│                       active remote context                                  │
+│                       [required]                                             │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `hq dashboard`
 
 ```text
@@ -1475,20 +1654,27 @@ Usage: hq node list [OPTIONS]
  format_type: Chosen serialization output format.
  user: Requesting user identity.
  admin: Explicit administrative elevation flag.
+ context: Optional named cluster context override.
+ all_clusters: Merge local workers alongside all saved remote contexts.
  url: Optional remote controller base URL.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --format                -f      <str>   Output presentation format (table,   │
-│                                         json, markdown, rich, plain, auto).  │
-│                                         [default: table]                     │
-│ --user                  -u      <str>   Requesting user identity             │
-│                                         [default: default]                   │
-│ --admin                         <bool>  Assert explicit administrative       │
-│                                         elevation                            │
-│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
-│                                         set HEXAQUEUE_CONTROLLER_URL /       │
-│                                         HEXAQUEUE_URL).                      │
-│ --help                          <bool>  Show this message and exit.          │
+│ --format                    -f      <str>   Output presentation format       │
+│                                             (table, json, markdown, rich,    │
+│                                             plain, auto).                    │
+│                                             [default: table]                 │
+│ --user                      -u      <str>   Requesting user identity         │
+│                                             [default: default]               │
+│ --admin                             <bool>  Assert explicit administrative   │
+│                                             elevation                        │
+│ --context                   -c      <str>   Named cluster context to query   │
+│ --all-clusters,--federated          <bool>  Federate local workers with all  │
+│                                             configured remote cluster        │
+│                                             contexts                         │
+│ --url,--controller-url              <str>   Remote Hexaqueue controller URL  │
+│                                             (or set HEXAQUEUE_CONTROLLER_URL │
+│                                             / HEXAQUEUE_URL).                │
+│ --help                              <bool>  Show this message and exit.      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
