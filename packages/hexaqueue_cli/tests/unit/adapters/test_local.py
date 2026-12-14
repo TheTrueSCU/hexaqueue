@@ -461,7 +461,7 @@ async def test_list_federated_nodes_merges_local_and_remote_contexts(
     )
 
     def _handler(request: httpx.Request) -> httpx.Response:
-        if "down.example.ts.net" in str(request.url):
+        if request.url.host == "down.example.ts.net":
             raise httpx.ConnectError("unreachable")
         pulse = NodeTelemetryPulse(
             worker_id="oci-worker-01",
