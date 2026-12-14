@@ -1025,10 +1025,22 @@ def mount_dashboard_ui(
     pwa_scope = f"{mount_dir}/"
     pwa_manifest_path = f"{pwa_scope}manifest.webmanifest"
     pwa_sw_path = f"{pwa_scope}sw.js"
+    pwa_offline_path = f"{pwa_scope}offline.html"
     pwa_name = os.environ.get("HEXAQUEUE_PWA_NAME", "Hexaqueue Operator Console")
     pwa_short_name = os.environ.get("HEXAQUEUE_PWA_SHORT_NAME", "Hexaqueue")
     pwa_theme_color = os.environ.get("HEXAQUEUE_PWA_THEME_COLOR", "#0f172a")
     pwa_background_color = os.environ.get("HEXAQUEUE_PWA_BACKGROUND_COLOR", "#1d4ed8")
+    pwa_offline_title = os.environ.get(
+        "HEXAQUEUE_PWA_OFFLINE_TITLE", "Hexaqueue Console Unreachable"
+    )
+    pwa_offline_message = os.environ.get(
+        "HEXAQUEUE_PWA_OFFLINE_MESSAGE",
+        "Unable to reach the Hexaqueue controller. Check your network or Tailscale connection and try again.",
+    )
+    pwa_offline_retry_label = os.environ.get(
+        "HEXAQUEUE_PWA_OFFLINE_RETRY_LABEL", "Retry Connection"
+    )
+    pwa_offline_bg_color = os.environ.get("HEXAQUEUE_PWA_OFFLINE_BG_COLOR", "#020617")
     if pwa_enabled:
         mount_pwa_assets(
             app,
@@ -1041,6 +1053,15 @@ def mount_dashboard_ui(
             icon_url=favicon_url,
             manifest_path=pwa_manifest_path,
             sw_path=pwa_sw_path,
+            offline_path=pwa_offline_path,
+            offline_title=pwa_offline_title,
+            offline_message=pwa_offline_message,
+            offline_retry_label=pwa_offline_retry_label,
+            offline_icon_url=favicon_url,
+            offline_theme_color=pwa_theme_color,
+            offline_background_color=pwa_offline_bg_color,
+            offline_accent_color=pwa_background_color,
+            offline_auto_retry_seconds=15,
         )
 
     @ui_page(
