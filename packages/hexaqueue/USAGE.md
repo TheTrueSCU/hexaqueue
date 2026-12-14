@@ -173,8 +173,8 @@ Usage: hq auth [OPTIONS] COMMAND [ARGS]...
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
 │ rotate-password  Verify existing password and rotate to a confirmed new      │
 │                  password.                                                   │
-│ login            Bind workstation CLI credentials to a Hexaqueue cluster     │
-│                  context.                                                    │
+│ login            Authenticate and bind workstation CLI credentials to a      │
+│                  Hexaqueue cluster context.                                  │
 │ whoami           Show the active (or specified) cluster context and bound    │
 │                  Hexaqueue identity.                                         │
 │ logout           Clear stored credentials from a cluster context.            │
@@ -196,31 +196,38 @@ Try 'hq auth --help' for help.
 ```text
 Usage: hq auth login [OPTIONS]
 
- Bind workstation CLI credentials to a Hexaqueue cluster context.
+ Authenticate and bind workstation CLI credentials to a Hexaqueue cluster
+ context.
 
  Args:
  cluster: Named cluster context to update or create.
- url: Controller URL when creating or updating a context.
- user: Hexaqueue principal ID to associate with the context.
+ url: Controller or dashboard URL when creating or updating a context.
+ user: Hexaqueue principal ID to authenticate as.
  token: Optional bearer/admin token (wrapped in SecretStr).
- prompt_token: Prompt with hidden input when ``--token`` is not passed.
+ prompt_token: Prompt for a token instead of username/password.
+ verify: Verify credentials against the remote server before saving.
  use: Whether to set this context active.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
 │ --cluster       -c                       <str>   Target context name         │
 │                                                  (defaults to active or      │
 │                                                  'default')                  │
-│ --url                                    <str>   Remote controller URL       │
-│                                                  (creates or updates         │
-│                                                  context)                    │
+│ --url                                    <str>   Remote controller or        │
+│                                                  dashboard URL (creates or   │
+│                                                  updates context)            │
 │ --user          -u                       <str>   Hexaqueue principal         │
-│                                                  username to bind            │
+│                                                  username                    │
 │                                                  [default: default]          │
 │ --token                                  <str>   Bearer/admin token (omit to │
-│                                                  enter interactively)        │
-│ --prompt-token      --no-prompt-token    <bool>  Prompt interactively for    │
-│                                                  token                       │
+│                                                  authenticate interactively) │
+│ --prompt-token      --no-prompt-token    <bool>  Prompt interactively for a  │
+│                                                  bearer/admin token instead  │
+│                                                  of username/password        │
 │                                                  [default: no-prompt-token]  │
+│ --verify            --no-verify          <bool>  Verify credentials against  │
+│                                                  the remote server before    │
+│                                                  saving                      │
+│                                                  [default: verify]           │
 │ --use               --no-use             <bool>  Activate this context after │
 │                                                  login                       │
 │                                                  [default: use]              │
