@@ -373,21 +373,66 @@ def _apply_role_switch(
     _sync_filter_controls(ui_state)
 
 
-def _render_tab_fieldset(
-    legend_label: str, buttons: list[tuple[str, str, str, str, Any]]
-) -> None:
-    """Render a native `<fieldset>` + `<legend>` tab group container."""
-    with ui.element("fieldset").classes(
-        "border border-slate-700 rounded px-3 pb-2 pt-1 flex flex-wrap items-center gap-2"
-    ):
-        with ui.element("legend").classes(
-            "px-2 text-xs font-semibold uppercase tracking-wider text-slate-300"
-        ):
-            ui.label(legend_label)
-        for label, icon, color, aria_label, on_click in buttons:
-            ui.button(label, on_click=on_click, icon=icon, color=color).props(
-                f'size="sm" aria-label="{aria_label}"'
-            )
+_TAB_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
+    (
+        "jobs",
+        "Jobs",
+        "list_alt",
+        "Switch to Jobs view",
+        ("runs.read.any", "jobs.read.own", "jobs.read.project", "jobs.read.any"),
+    ),
+    (
+        "runs",
+        "Runs & DAG",
+        "account_tree",
+        "Switch to Runs and DAG view",
+        ("runs.read.any", "runs.read.own", "runs.read.project"),
+    ),
+    (
+        "history",
+        "History Explorer",
+        "history",
+        "Switch to History Explorer view",
+        ("runs.read.any", "jobs.read.own", "jobs.read.project", "jobs.read.any"),
+    ),
+    (
+        "collateral",
+        "Collateral & Quarantine",
+        "verified_user",
+        "Switch to Collateral and Quarantine view",
+        ("collateral.read.own", "collateral.read.project", "collateral.read.any"),
+    ),
+    (
+        "nodes",
+        "Active Nodes & Topology",
+        "hub",
+        "Switch to Active Nodes and Topology view",
+        ("cluster.topology.read",),
+    ),
+    (
+        "fairshare",
+        "Fair-Share & Quotas",
+        "pie_chart",
+        "Switch to Fair-Share and Quotas view",
+        ("fairshare.read.own", "fairshare.read.any"),
+    ),
+)
+
+
+def _resolve_authz_for_ui(
+    identity: Identity | None,
+    active_role: str,
+    *,
+    is_admin_view: bool = False,
+) -> AuthzContext:
+    """Resolve compiled AuthzContext for dashboard tab and KPI visibility."""
+    if identity is not None:
+        return AuthzContext.from_roles(
+            identity.user_id,
+            identity.roles or {"user"},
+            active_role=active_role,
+        )
+    return AuthzContext.from_roles("default", ["admin"] if is_admin_view else ["user"])
 
 
 def _render_kpi_and_tabs(
@@ -401,21 +446,27 @@ def _render_kpi_and_tabs(
     ui_state: ConsoleUIState,
     on_switch_view: Any,
     *,
+    identity: Identity | None = None,
     is_admin_view: bool = True,
 ) -> None:
-    """Render summary KPI cards and role-grouped view tabs above the filter bar.
+    """Render summary KPI cards and permission-gated view tabs above the filter bar.
 
     Args:
         snapshot: Current cluster snapshot tuple.
-        ui_state: Unified ConsoleUIState holding active tab and filters.
+        ui_state: Unified ConsoleUIState holding active tab, active role, and filters.
         on_switch_view: Callback to switch active tab and optional status filter.
-        is_admin_view: Whether admin-only KPIs and tab group are visible.
+        identity: Optional authenticated Identity used for RBAC permission gating.
+        is_admin_view: Fallback elevation flag when ``identity`` is omitted.
 
     Notes/Architectural Intent:
         Rendered in its own refreshable slot above the persistent filter row so
-        tab-scoped filters appear visually below the tabs without losing focus,
-        with `<fieldset>`/`<legend>` containers separating User and Admin tabs.
+        tab-scoped filters appear visually below the tabs without losing focus.
+        Tab visibility is driven directly by compiled ``AuthzContext`` permissions
+        rather than binary User/Admin boxes.
     """
+    authz = _resolve_authz_for_ui(
+        identity, ui_state.active_role, is_admin_view=is_admin_view
+    )
     stats, nodes, jobs, _runs, _fp = snapshot
     total_cnt, running_cnt, pending_cnt, is_filtered = compute_filtered_kpi_counts(
         jobs,
@@ -444,7 +495,7 @@ def _render_kpi_and_tabs(
             lambda: on_switch_view("jobs", status_filter="PENDING"),
         ),
     ]
-    if is_admin_view:
+    if authz.has_permission("cluster.topology.read"):
         kpi_cards.append(
             (
                 f"Active Nodes: {len(nodes)}",
@@ -454,61 +505,18 @@ def _render_kpi_and_tabs(
         )
     _render_kpi_cards(kpi_cards)
 
-    with ui.row().classes("w-full items-stretch flex-wrap gap-3 mt-4"):
+    with ui.row().classes("w-full items-center flex-wrap gap-2 mt-4"):
         tab = ui_state.tab
-        _render_tab_fieldset(
-            "User",
-            [
-                (
-                    "Jobs",
-                    "list_alt",
-                    "primary" if tab == "jobs" else "grey-8",
-                    "Switch to Jobs view",
-                    lambda: on_switch_view("jobs"),
-                ),
-                (
-                    "Runs & DAG",
-                    "account_tree",
-                    "primary" if tab == "runs" else "grey-8",
-                    "Switch to Runs and DAG view",
-                    lambda: on_switch_view("runs"),
-                ),
-                (
-                    "History Explorer",
-                    "history",
-                    "primary" if tab == "history" else "grey-8",
-                    "Switch to History Explorer view",
-                    lambda: on_switch_view("history"),
-                ),
-                (
-                    "Collateral & Quarantine",
-                    "verified_user",
-                    "primary" if tab == "collateral" else "grey-8",
-                    "Switch to Collateral and Quarantine view",
-                    lambda: on_switch_view("collateral"),
-                ),
-            ],
-        )
-        if is_admin_view:
-            _render_tab_fieldset(
-                "Admin",
-                [
-                    (
-                        "Active Nodes & Topology",
-                        "hub",
-                        "primary" if tab == "nodes" else "grey-8",
-                        "Switch to Active Nodes and Topology view",
-                        lambda: on_switch_view("nodes"),
-                    ),
-                    (
-                        "Fair-Share & Quotas",
-                        "pie_chart",
-                        "primary" if tab == "fairshare" else "grey-8",
-                        "Switch to Fair-Share and Quotas view",
-                        lambda: on_switch_view("fairshare"),
-                    ),
-                ],
-            )
+        for tab_key, label, icon, aria_label, required_perms in _TAB_SPECS:
+            if not any(authz.has_permission(p) for p in required_perms):
+                continue
+            color = "primary" if tab == tab_key else "grey-8"
+            ui.button(
+                label,
+                on_click=lambda _e=None, k=tab_key: on_switch_view(k),
+                icon=icon,
+                color=color,
+            ).props(f'size="sm" aria-label="{aria_label}"')
 
     if tab == "jobs":
         ui.label("Jobs").classes("text-lg font-semibold mt-4")
@@ -924,6 +932,7 @@ async def _render_console_panel(
             snapshot_box[0],
             ui_state,
             _switch_view,
+            identity=identity,
             is_admin_view=_resolve_is_admin_view(identity, ui_state.active_role),
         )
 

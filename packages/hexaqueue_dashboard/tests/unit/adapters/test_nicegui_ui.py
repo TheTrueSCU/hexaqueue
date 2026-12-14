@@ -156,15 +156,78 @@ async def test_console_panel_refresh_and_filters(
     assert body_h is False
 
 
-def test_role_view_gating_and_fieldset_tab_groups(
+@pytest.mark.parametrize(
+    ("active_role", "expected_tabs", "forbidden_tabs"),
+    [
+        (
+            "viewer",
+            ["Jobs", "Runs & DAG", "History Explorer"],
+            [
+                "Collateral & Quarantine",
+                "Active Nodes & Topology",
+                "Fair-Share & Quotas",
+            ],
+        ),
+        (
+            "user",
+            ["Jobs", "Runs & DAG", "History Explorer", "Collateral & Quarantine"],
+            ["Active Nodes & Topology", "Fair-Share & Quotas"],
+        ),
+        (
+            "finops",
+            ["Jobs", "Runs & DAG", "History Explorer", "Fair-Share & Quotas"],
+            ["Collateral & Quarantine", "Active Nodes & Topology"],
+        ),
+        (
+            "operator",
+            [
+                "Jobs",
+                "Runs & DAG",
+                "History Explorer",
+                "Collateral & Quarantine",
+                "Active Nodes & Topology",
+                "Fair-Share & Quotas",
+            ],
+            [],
+        ),
+        (
+            "auditor",
+            [
+                "Jobs",
+                "Runs & DAG",
+                "History Explorer",
+                "Collateral & Quarantine",
+                "Active Nodes & Topology",
+                "Fair-Share & Quotas",
+            ],
+            [],
+        ),
+        (
+            "admin",
+            [
+                "Jobs",
+                "Runs & DAG",
+                "History Explorer",
+                "Collateral & Quarantine",
+                "Active Nodes & Topology",
+                "Fair-Share & Quotas",
+            ],
+            [],
+        ),
+    ],
+)
+def test_role_view_gating_and_permission_tabs(
     monkeypatch: pytest.MonkeyPatch,
     fake_el: Any,
+    active_role: str,
+    expected_tabs: list[str],
+    forbidden_tabs: list[str],
 ) -> None:
-    """Verify Viewing-as role bounding and User/Admin `<fieldset>` tab groups."""
+    """Verify Viewing-as role bounding and permission-gated flat tab bar across roles."""
     from hexaqueue_core.domain.cqrs import ClusterStatsReport
     from hexaqueue_dashboard.adapters.ui.state import ConsoleUIState
 
-    admin_ident = Identity(user_id="rjdw", roles=frozenset({"admin", "user"}))
+    admin_ident = Identity(user_id="rjdw", roles=frozenset({"admin"}))
     user_ident = Identity(user_id="bob", roles=frozenset({"user"}))
 
     assert nicegui_ui._resolve_is_admin_view(admin_ident, "admin") is True
@@ -191,22 +254,16 @@ def test_role_view_gating_and_fieldset_tab_groups(
         active_workers=0,
     )
     snapshot = (stats, [], [], [], "{}")
-    ui_state = ConsoleUIState()
+    ui_state = ConsoleUIState(active_role=active_role)
 
     nicegui_ui._render_kpi_and_tabs(
-        snapshot, ui_state, lambda *_a, **_k: None, is_admin_view=False
+        snapshot, ui_state, lambda *_a, **_k: None, identity=admin_ident
     )
-    assert "Active Nodes & Topology" not in seen_buttons
-    assert seen_elements.count("fieldset") == 1
-
-    seen_buttons.clear()
-    seen_elements.clear()
-    nicegui_ui._render_kpi_and_tabs(
-        snapshot, ui_state, lambda *_a, **_k: None, is_admin_view=True
-    )
-    assert "Active Nodes & Topology" in seen_buttons
-    assert "Fair-Share & Quotas" in seen_buttons
-    assert seen_elements.count("fieldset") == 2
+    assert "fieldset" not in seen_elements
+    for tab in expected_tabs:
+        assert tab in seen_buttons
+    for tab in forbidden_tabs:
+        assert tab not in seen_buttons
 
 
 def test_apply_body_refresh_updates_nodes_table_in_place() -> None:
