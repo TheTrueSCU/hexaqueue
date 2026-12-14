@@ -264,3 +264,45 @@ def test_apply_body_refresh_updates_nodes_table_in_place() -> None:
     ui_state.node_table_ref["workers"] = ("node-other",)
     nicegui_ui._apply_body_refresh(ui_state, next_data, body, force=False)
     assert body.refreshed == 2
+
+
+def test_pwa_offline_fallback_mounted_on_dashboard_app() -> None:
+    """Verify Hexaqueue PWA mounts branded /dashboard/offline.html and sw.js."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hexastack_ui.adapters.nicegui.pwa import mount_pwa_assets
+
+    app = FastAPI()
+    mount_pwa_assets(
+        app,
+        name="Hexaqueue Operator Console",
+        short_name="Hexaqueue",
+        start_url="/dashboard/ui",
+        scope="/dashboard/",
+        theme_color="#0f172a",
+        background_color="#1d4ed8",
+        manifest_path="/dashboard/manifest.webmanifest",
+        sw_path="/dashboard/sw.js",
+        offline_path="/dashboard/offline.html",
+        offline_title="Hexaqueue Console Unreachable",
+        offline_message=(
+            "Unable to reach the Hexaqueue controller. "
+            "Check your network or Tailscale connection and try again."
+        ),
+        offline_retry_label="Retry Connection",
+        offline_theme_color="#0f172a",
+        offline_background_color="#020617",
+        offline_accent_color="#1d4ed8",
+        offline_auto_retry_seconds=15,
+    )
+    with TestClient(app) as client:
+        offline_resp = client.get("/dashboard/offline.html")
+        assert offline_resp.status_code == 200
+        body = offline_resp.text
+        assert "Hexaqueue Console Unreachable" in body
+        assert "Retry Connection" in body
+        assert "Tailscale" in body
+
+        sw_resp = client.get("/dashboard/sw.js")
+        assert sw_resp.status_code == 200
+        assert "/dashboard/offline.html" in sw_resp.text
