@@ -383,7 +383,7 @@ jobs:
         with:
           mode: changed-slices
           base-ref: ${{ github.base_ref }}
-          slices: "1"
+          slices: "8"
           max-weight: "0"
 
   mutation-verification:
