@@ -1,5 +1,6 @@
 """Tests for compute worker node telemetry, registration, and heartbeat endpoints."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -73,3 +74,53 @@ def test_nodes_registration_heartbeat_and_profiles(
     prof_data = resp_profiles.json()
     total_nodes = prof_data["total_nodes"]
     assert total_nodes >= 1
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("finops", 403),
+        ("user", 200),
+        ("team_lead", 200),
+        ("auditor", 200),
+        ("operator", 200),
+        ("admin", 200),
+    ],
+)
+def test_get_nodes_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify GET /v1/nodes enforces NODES_READ across all 8 RBAC roles."""
+    resp = hermetic_api_client.get(
+        "/v1/nodes",
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("guest", 403),
+        ("viewer", 403),
+        ("user", 403),
+        ("team_lead", 403),
+        ("finops", 403),
+        ("auditor", 403),
+        ("operator", 200),
+        ("admin", 200),
+    ],
+)
+def test_node_ssh_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify POST /v1/nodes/{id}/ssh enforces NODES_SSH across all 8 RBAC roles."""
+    resp = hermetic_api_client.post(
+        "/v1/nodes/node-local-01/ssh",
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status

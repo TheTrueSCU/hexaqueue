@@ -7,6 +7,7 @@ Notes/Architectural Intent:
 
 import os
 import tomllib
+from contextvars import ContextVar
 from pathlib import Path
 
 from pydantic import SecretStr
@@ -112,6 +113,45 @@ def get_active_controller_url() -> str | None:
         without mutating process-wide environment variables.
     """
     return _ACTIVE_CONTROLLER_URL
+
+
+_ACTIVE_ROLE: ContextVar[str | None] = ContextVar("hexaqueue_active_role", default=None)
+
+
+def set_active_role(role: str | None) -> None:
+    """Set or clear the step-down RBAC active role override for CLI invocations.
+
+    Args:
+        role: Target RBAC role name (e.g. ``viewer``, ``user``), or ``None`` to clear.
+
+    Notes/Architectural Intent:
+        Stores the override in a ``ContextVar`` so ``hq --role ... <subcmd>``
+        propagates safely across async tasks without mutating globals or env vars.
+    """
+    cleaned = role.strip().lower() if isinstance(role, str) else ""
+    _ACTIVE_ROLE.set(cleaned or None)
+
+
+def resolve_active_role(explicit_role: str | None = None) -> str | None:
+    """Resolve effective step-down RBAC role using CLI precedence rules.
+
+    Args:
+        explicit_role: Explicit role override passed to an adapter or command.
+
+    Returns:
+        Normalized role string when set, otherwise ``None``.
+
+    Notes/Architectural Intent:
+        Precedence: explicit argument > root ``--role`` flag > ``HEXAQUEUE_ACTIVE_ROLE``.
+    """
+    for candidate in (
+        explicit_role,
+        _ACTIVE_ROLE.get(),
+        os.environ.get("HEXAQUEUE_ACTIVE_ROLE"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip().lower()
+    return None
 
 
 def set_active_controller_url(url: str | None) -> None:
@@ -237,7 +277,9 @@ __all__ = [
     "get_default_session",
     "LocalCliSession",
     "resolve_active_context",
+    "resolve_active_role",
     "resolve_controller_url",
     "set_active_controller_url",
+    "set_active_role",
     "set_default_session",
 ]

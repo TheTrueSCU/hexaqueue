@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from datetime import UTC, datetime
 from typing import Self
 
+from hexastack_core.domain import Generic
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hexaqueue_core.domain.container import ContainerSpec
@@ -46,7 +47,7 @@ class JobLifecycleEvent(BaseModel):
     )
 
 
-class JobSpec(BaseModel):
+class JobSpec(Generic):
     """Specification of a concrete leaf job to be dispatched and executed.
 
     Args:

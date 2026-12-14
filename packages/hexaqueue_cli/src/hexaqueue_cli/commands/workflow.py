@@ -19,7 +19,8 @@ from hexaflow.dsl.builder import Workflow
 from hexastack_core.adapters.storage import LocalStorageAdapter
 from rich.console import Console
 
-from hexaqueue_cli.adapters.presenter import CliPresenter
+from hexaqueue_cli.adapters.presenters import present_dto
+from hexaqueue_cli.domain.models import WorkflowStateReport
 from hexaqueue_cli.infra.options import format_option, resolve_format
 from hexaqueue_core.domain.notification import (
     NotificationPolicy,
@@ -35,7 +36,6 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
-presenter = CliPresenter(console=console)
 
 
 def load_workflow_from_target(target: str) -> WorkflowDefinition:
@@ -343,7 +343,11 @@ def _render_workflow_state(
 ) -> None:
     """Render workflow status summary and step checkpoint table."""
     checkpoints = store.get_checkpoints(state.run_id)
-    presenter.render_workflow_state(state, checkpoints, format_type=format_type)
+    present_dto(
+        WorkflowStateReport(state=state, checkpoints=checkpoints),
+        format_type,
+        console=console,
+    )
 
 
 __all__ = [

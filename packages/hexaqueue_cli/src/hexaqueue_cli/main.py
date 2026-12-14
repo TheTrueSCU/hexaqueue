@@ -18,6 +18,7 @@ from rich.live import Live
 
 from hexaqueue_cli.adapters.local import LocalClientAdapter
 from hexaqueue_cli.adapters.presenter import CliPresenter
+from hexaqueue_cli.adapters.presenters import present_dto
 from hexaqueue_cli.commands.admin import app as admin_app
 from hexaqueue_cli.commands.auth import app as auth_app
 from hexaqueue_cli.commands.cluster import app as cluster_app
@@ -33,7 +34,11 @@ from hexaqueue_cli.commands.server import app as server_app
 from hexaqueue_cli.commands.suite import app as suite_app
 from hexaqueue_cli.commands.suite import run_suite_cmd
 from hexaqueue_cli.commands.workflow import app as workflow_app
-from hexaqueue_cli.domain.session import set_active_controller_url
+from hexaqueue_cli.domain.models import ClusterTopReport, JobListReport, NodesListReport
+from hexaqueue_cli.domain.session import (
+    set_active_controller_url,
+    set_active_role,
+)
 from hexaqueue_cli.infra.options import (
     format_option,
     parse_group_path,
@@ -69,17 +74,24 @@ console = Console()
 @app.callback()
 def main_callback(
     url: str | None = url_option(),
+    role: str | None = typer.Option(
+        None,
+        "--role",
+        help="Step-down active RBAC role for this invocation (e.g. viewer, user)",
+    ),
 ) -> None:
-    """Configure global controller connection options for CLI invocations.
+    """Configure global controller connection and RBAC options for CLI invocations.
 
     Args:
         url: Optional remote Hexaqueue controller base URL override.
+        role: Optional step-down RBAC active role override.
 
     Notes/Architectural Intent:
-        Resets and stores the root controller URL override on each invocation so
-        ``hq --url ... <subcmd>`` propagates cleanly without cross-invocation leaks.
+        Resets and stores root overrides on each invocation so
+        ``hq --url ... --role ... <subcmd>`` propagates cleanly without leaks.
     """
     set_active_controller_url(url)
+    set_active_role(role)
 
 
 @app.command("submit")
@@ -172,13 +184,12 @@ def jobs_cmd(
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _jobs() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
             jobs = await client.list_jobs(run_id=run_id, user_id=user, elevate=admin)
-            presenter.render_jobs_table(jobs, resolved_fmt)
+            present_dto(JobListReport(jobs=jobs), resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error listing jobs:[/] {e}")
             raise typer.Exit(code=1) from e
@@ -211,20 +222,19 @@ def status_cmd(
         Attempts run status resolution first, falling back to individual job inspection.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _status() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
             report = await client.get_run_status(target_id, user_id=user, elevate=admin)
-            presenter.render_run_status(report, resolved_fmt)
+            present_dto(report, resolved_fmt, console=console)
             return
         except Exception:
             pass
 
         try:
             job = await client.get_job(target_id, user_id=user, elevate=admin)
-            presenter.render_job(job, resolved_fmt)
+            present_dto(job, resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error querying status for '{target_id}':[/] {e}")
             raise typer.Exit(code=1) from e
@@ -524,13 +534,12 @@ def stat_cmd(
         Provides rapid cluster health and queue backlog telemetry.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _stat() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
             stats = await client.get_cluster_stats(user_id=user, elevate=admin)
-            presenter.render_cluster_stats(stats, resolved_fmt)
+            present_dto(stats, resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error retrieving cluster stats:[/] {e}")
             raise typer.Exit(code=1) from e
@@ -561,13 +570,12 @@ def nodes_cmd(
         Surfaces real-time hardware telemetry per worker compute node.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _nodes() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
             nodes = await client.get_nodes(user_id=user, elevate=admin)
-            presenter.render_nodes_table(nodes, resolved_fmt)
+            present_dto(NodesListReport(nodes=nodes), resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error retrieving compute nodes:[/] {e}")
             raise typer.Exit(code=1) from e
@@ -598,7 +606,6 @@ def quota_cmd(
         Exposes fair-share tree and quota consumption under active multi-tenant hierarchy.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _quota() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -606,7 +613,7 @@ def quota_cmd(
             report = await client.get_fairshare_tree(
                 requesting_user=user, is_admin=admin
             )
-            presenter.render_fairshare_tree(report, resolved_fmt)
+            present_dto(report, resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error querying quota allowances:[/] {e}")
             raise typer.Exit(code=1) from e
@@ -650,7 +657,11 @@ def top_cmd(
             stats = await client.get_cluster_stats(user_id=user, elevate=admin)
             nodes = await client.get_nodes(user_id=user, elevate=admin)
             jobs = await client.list_jobs(user_id=user, elevate=admin)
-            presenter.render_top_dashboard(stats, nodes, jobs)
+            present_dto(
+                ClusterTopReport(stats=stats, nodes=nodes, jobs=jobs),
+                "rich",
+                console=console,
+            )
             return
 
         stats = await client.get_cluster_stats(user_id=user, elevate=admin)
@@ -793,7 +804,6 @@ def why_cmd(
     url: str | None = url_option(),
 ) -> None:
     """Explain why a job is currently waiting in the queue."""
-    presenter = CliPresenter(console=console)
 
     async def _why() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -801,7 +811,7 @@ def why_cmd(
             report = await client.explain_job(
                 job_id, requesting_user=user, is_admin=admin
             )
-            presenter.render_why_summary(report)
+            present_dto(report, "why", console=console)
         except Exception as e:
             console.print(
                 f"[bold red]Error querying explanation for '{job_id}':[/] {e}"
@@ -823,7 +833,6 @@ def explain_cmd(
 ) -> None:
     """Display rich priority math and resource blocker breakdown for a job."""
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _explain() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -831,7 +840,7 @@ def explain_cmd(
             report = await client.explain_job(
                 job_id, requesting_user=user, is_admin=admin
             )
-            presenter.render_explain_report(report, resolved_fmt)
+            present_dto(report, resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error explaining job '{job_id}':[/] {e}")
             raise typer.Exit(code=1) from e
@@ -850,7 +859,6 @@ def fairshare_cmd(
 ) -> None:
     """Inspect hierarchical fair-share tree, historical usage, and decay factors."""
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _fairshare() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -858,7 +866,7 @@ def fairshare_cmd(
             report = await client.get_fairshare_tree(
                 requesting_user=user, is_admin=admin
             )
-            presenter.render_fairshare_tree(report, resolved_fmt)
+            present_dto(report, resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error querying fair-share tree:[/] {e}")
             raise typer.Exit(code=1) from e

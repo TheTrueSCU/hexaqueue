@@ -15,7 +15,8 @@ import typer
 from rich.console import Console
 
 from hexaqueue_cli.adapters.local import LocalClientAdapter
-from hexaqueue_cli.adapters.presenter import CliPresenter
+from hexaqueue_cli.adapters.presenters import present_dto
+from hexaqueue_cli.domain.models import CollateralListReport
 from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
 from hexaqueue_core.domain.collateral import CollateralKind, CollateralTier
 
@@ -162,13 +163,14 @@ def list_collateral_cmd(
         inspect all cluster collateral bundles.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _list() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
             bundles = await client.list_collateral(user_id=user, elevate=admin)
-            presenter.render_collateral_list(bundles, resolved_fmt)
+            present_dto(
+                CollateralListReport(bundles=bundles), resolved_fmt, console=console
+            )
         except Exception as exc:
             console.print(f"[bold red]Error listing collateral:[/] {exc}")
             raise typer.Exit(code=1) from exc
@@ -200,7 +202,6 @@ def inspect_collateral_cmd(
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _inspect() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -208,7 +209,7 @@ def inspect_collateral_cmd(
             bundle = await client.get_collateral(
                 collateral_id, user_id=user, elevate=admin
             )
-            presenter.render_collateral_detail(bundle, resolved_fmt)
+            present_dto(bundle, resolved_fmt, console=console)
         except Exception as exc:
             console.print(
                 f"[bold red]Error inspecting collateral '{collateral_id}':[/] {exc}"
@@ -242,7 +243,6 @@ def promote_collateral_cmd(
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _promote() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -254,7 +254,7 @@ def promote_collateral_cmd(
                 console.print(
                     f"[bold green]✓[/] Collateral '[bold cyan]{bundle.id}[/]' promoted to PERMANENT."
                 )
-            presenter.render_collateral_detail(bundle, resolved_fmt)
+            present_dto(bundle, resolved_fmt, console=console)
         except Exception as exc:
             console.print(
                 f"[bold red]Error promoting collateral '{collateral_id}':[/] {exc}"
@@ -288,7 +288,6 @@ def pin_collateral_cmd(
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _pin() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -301,7 +300,7 @@ def pin_collateral_cmd(
                     f"[bold green]✓[/] Pinned collateral '[bold cyan]{bundle.id}[/]' "
                     f"(active pins: {bundle.active_pin_count})."
                 )
-            presenter.render_collateral_detail(bundle, resolved_fmt)
+            present_dto(bundle, resolved_fmt, console=console)
         except Exception as exc:
             console.print(
                 f"[bold red]Error pinning collateral '{collateral_id}':[/] {exc}"
@@ -335,7 +334,6 @@ def unpin_collateral_cmd(
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _unpin() -> None:
         client = LocalClientAdapter(controller_url=url)
@@ -348,7 +346,7 @@ def unpin_collateral_cmd(
                     f"[bold green]✓[/] Unpinned collateral '[bold cyan]{bundle.id}[/]' "
                     f"(active pins: {bundle.active_pin_count})."
                 )
-            presenter.render_collateral_detail(bundle, resolved_fmt)
+            present_dto(bundle, resolved_fmt, console=console)
         except Exception as exc:
             console.print(
                 f"[bold red]Error unpinning collateral '{collateral_id}':[/] {exc}"

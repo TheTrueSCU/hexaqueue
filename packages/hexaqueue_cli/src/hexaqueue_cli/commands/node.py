@@ -13,7 +13,8 @@ import typer
 from rich.console import Console
 
 from hexaqueue_cli.adapters.local import LocalClientAdapter, list_federated_nodes
-from hexaqueue_cli.adapters.presenter import CliPresenter
+from hexaqueue_cli.adapters.presenters import present_dto
+from hexaqueue_cli.domain.models import NodesListReport
 from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
 
 app = typer.Typer(
@@ -55,13 +56,12 @@ def list_nodes_cmd(
         url: Optional remote controller base URL.
     """
     resolved_fmt = resolve_format(format_type)
-    presenter = CliPresenter(console=console)
 
     async def _nodes() -> None:
         if all_clusters:
             try:
                 nodes = await list_federated_nodes(user_id=user, elevate=admin)
-                presenter.render_nodes_table(nodes, resolved_fmt)
+                present_dto(NodesListReport(nodes=nodes), resolved_fmt, console=console)
             except Exception as exc:
                 console.print(f"[bold red]Error fetching federated nodes:[/] {exc}")
                 raise typer.Exit(code=1) from exc
@@ -75,7 +75,7 @@ def list_nodes_cmd(
         effective_user = client._context_user_id if user == "default" else user
         try:
             nodes = await client.get_nodes(user_id=effective_user, elevate=admin)
-            presenter.render_nodes_table(nodes, resolved_fmt)
+            present_dto(NodesListReport(nodes=nodes), resolved_fmt, console=console)
         except Exception as exc:
             console.print(f"[bold red]Error fetching worker nodes:[/] {exc}")
             raise typer.Exit(code=1) from exc

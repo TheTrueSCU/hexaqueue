@@ -38,6 +38,8 @@ Usage: hq [OPTIONS] COMMAND [ARGS]...
 │ --url,--controller-url        <str>   Remote Hexaqueue controller URL (or    │
 │                                       set HEXAQUEUE_CONTROLLER_URL /         │
 │                                       HEXAQUEUE_URL).                        │
+│ --role                        <str>   Step-down active RBAC role for this    │
+│                                       invocation (e.g. viewer, user)         │
 │ --install-completion          <bool>  Install completion for the current     │
 │                                       shell.                                 │
 │ --show-completion             <bool>  Show completion for the current shell, │

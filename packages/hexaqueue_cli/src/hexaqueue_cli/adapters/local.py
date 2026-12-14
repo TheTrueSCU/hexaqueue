@@ -20,11 +20,13 @@ import httpx
 from pydantic import SecretStr
 
 from hexaqueue_cli.adapters.context_store import get_default_context_store
+from hexaqueue_cli.adapters.presenters import create_hexaqueue_presenter_registry
 from hexaqueue_cli.domain.models import ClusterStatsReport
 from hexaqueue_cli.domain.session import (
     LocalCliSession,
     get_default_session,
     resolve_active_context,
+    resolve_active_role,
     resolve_controller_url,
 )
 from hexaqueue_cli.ports.client import ClientPort
@@ -88,6 +90,25 @@ from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 _LOGGER = logging.getLogger(__name__)
 
 
+def _resolve_remote_tokens(
+    admin_token: str | None,
+    ctx_token: str | None,
+) -> tuple[SecretStr | None, SecretStr | None]:
+    """Separate admin/JWT tokens from ``hxq_`` scoped bot API tokens."""
+    raw_token = (
+        admin_token or os.environ.get("HEXAQUEUE_ADMIN_TOKEN") or ctx_token or None
+    )
+    is_bot_token = bool(raw_token and raw_token.startswith("hxq_"))
+    explicit_admin = admin_token or os.environ.get("HEXAQUEUE_ADMIN_TOKEN")
+    resolved_admin = (
+        SecretStr(raw_token)
+        if raw_token and not is_bot_token
+        else (SecretStr(explicit_admin) if explicit_admin else None)
+    )
+    resolved_api = SecretStr(raw_token) if raw_token and is_bot_token else None
+    return resolved_admin, resolved_api
+
+
 class LocalClientAdapter(ClientPort):
     """CQRS-backed CLI client adapter supporting in-process and remote controller execution.
 
@@ -114,6 +135,7 @@ class LocalClientAdapter(ClientPort):
         admin_token: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         context_name: str | None = None,
+        active_role: str | None = None,
     ) -> None:
         selected_ctx = resolve_active_context(context_name)
         explicit_or_env_url = resolve_controller_url(
@@ -141,18 +163,17 @@ class LocalClientAdapter(ClientPort):
                 and resolved_url == selected_ctx.controller_url
                 else None
             )
-            raw_token = (
-                admin_token
-                or os.environ.get("HEXAQUEUE_ADMIN_TOKEN")
-                or ctx_token
-                or None
+            resolved_admin_token, resolved_api_token = _resolve_remote_tokens(
+                admin_token, ctx_token
             )
-            secret = SecretStr(raw_token) if raw_token else None
+            resolved_role = resolve_active_role(active_role)
             self._session: LocalCliSession | None = None
             self._remote_controller: HttpSchedulerControllerAdapter | None = (
                 HttpSchedulerControllerAdapter(
                     base_url=resolved_url,
-                    admin_token=secret,
+                    admin_token=resolved_admin_token,
+                    api_token=resolved_api_token,
+                    active_role=resolved_role,
                     user_id=self._context_user_id,
                     elevate=False,
                     transport=transport,
@@ -161,7 +182,9 @@ class LocalClientAdapter(ClientPort):
             self._remote_collateral: HttpCollateralServiceAdapter | None = (
                 HttpCollateralServiceAdapter(
                     base_url=resolved_url,
-                    admin_token=secret,
+                    admin_token=resolved_admin_token,
+                    api_token=resolved_api_token,
+                    active_role=resolved_role,
                     user_id=self._context_user_id,
                     elevate=False,
                     transport=transport,
@@ -170,6 +193,7 @@ class LocalClientAdapter(ClientPort):
             self._pipeline: Any = create_hexaqueue_execution_pipeline(
                 controller=self._remote_controller,
                 collateral_service=self._remote_collateral,
+                presenter_registry=create_hexaqueue_presenter_registry(),
             )
         else:
             local_session = session or get_default_session()
@@ -199,6 +223,10 @@ class LocalClientAdapter(ClientPort):
             raise RuntimeError(msg)
         return self._remote_collateral
 
+    def _effective_user(self, user_id: str) -> str:
+        """Resolve default CLI user identity to the active cluster context user."""
+        return self._context_user_id if user_id == "default" else user_id
+
     async def _execute_async(
         self,
         message: Any,
@@ -207,11 +235,16 @@ class LocalClientAdapter(ClientPort):
         elevate: bool = False,
     ) -> Any:
         """Execute a CQRS command or query with remote caller identity binding."""
+        effective_user = self._effective_user(user_id)
         with ExitStack() as stack:
             if self._remote_controller is not None:
-                stack.enter_context(self._remote_controller.acting_as(user_id, elevate))
+                stack.enter_context(
+                    self._remote_controller.acting_as(effective_user, elevate)
+                )
             if self._remote_collateral is not None:
-                stack.enter_context(self._remote_collateral.acting_as(user_id, elevate))
+                stack.enter_context(
+                    self._remote_collateral.acting_as(effective_user, elevate)
+                )
             return await self._pipeline.execute_async(message)
 
     async def submit_run(
@@ -262,9 +295,10 @@ class LocalClientAdapter(ClientPort):
         elevate: bool = False,
     ) -> RunStatusReport:
         """Retrieve aggregate status for a pipeline run."""
+        effective_user = self._effective_user(user_id)
         if self._is_remote:
             ctrl = self._require_remote_controller()
-            with ctrl.acting_as(user_id, elevate):
+            with ctrl.acting_as(effective_user, elevate):
                 return await ctrl.get_run_status(run_id)
 
         qry = GetRunStatusQuery(run_id=run_id, user_id=user_id, elevate=elevate)
@@ -304,9 +338,10 @@ class LocalClientAdapter(ClientPort):
         elevate: bool = False,
     ) -> list[RunStatusReport]:
         """List registered pipeline runs visible to the caller."""
+        effective_user = self._effective_user(user_id)
         if self._is_remote:
             ctrl = self._require_remote_controller()
-            with ctrl.acting_as(user_id, elevate):
+            with ctrl.acting_as(effective_user, elevate):
                 return await ctrl.list_runs(limit=limit)
 
         qry = ListRunsQuery(limit=limit, user_id=user_id, elevate=elevate)
@@ -439,9 +474,10 @@ class LocalClientAdapter(ClientPort):
         elevate: bool = False,
     ) -> str:
         """Retrieve presigned direct download URL for job execution logs."""
+        effective_user = self._effective_user(user_id)
         if self._is_remote:
             ctrl = self._require_remote_controller()
-            with ctrl.acting_as(user_id, elevate):
+            with ctrl.acting_as(effective_user, elevate):
                 return await ctrl.get_job_log_download_url(
                     job_id, expires_in_seconds=expires_in_seconds
                 )
@@ -544,18 +580,19 @@ class LocalClientAdapter(ClientPort):
         is_admin: bool = False,
     ) -> SchedulingDecisionReport:
         """Generate or fetch redacted explainability report for a job."""
+        effective_user = self._effective_user(requesting_user)
         if self._is_remote:
             ctrl = self._require_remote_controller()
-            with ctrl.acting_as(requesting_user, is_admin):
+            with ctrl.acting_as(effective_user, is_admin):
                 return await ctrl.explain_job(job_id)
 
         qry = ExplainJobQuery(
             job_id=job_id,
-            requesting_user=requesting_user,
+            requesting_user=effective_user,
             is_admin=is_admin,
         )
         res: SchedulingDecisionReport = await self._execute_async(
-            qry, user_id=requesting_user, elevate=is_admin
+            qry, user_id=effective_user, elevate=is_admin
         )
         return res
 
@@ -565,17 +602,18 @@ class LocalClientAdapter(ClientPort):
         is_admin: bool = False,
     ) -> FairShareTreeReport:
         """Retrieve hierarchical fair-share tree report with multi-tenant redaction."""
+        effective_user = self._effective_user(requesting_user)
         if self._is_remote:
             ctrl = self._require_remote_controller()
-            with ctrl.acting_as(requesting_user, is_admin):
+            with ctrl.acting_as(effective_user, is_admin):
                 report = await ctrl.get_fairshare_tree()
         else:
             qry = GetFairShareTreeQuery(
-                requesting_user=requesting_user,
+                requesting_user=effective_user,
                 is_admin=is_admin,
             )
             report = await self._execute_async(
-                qry, user_id=requesting_user, elevate=is_admin
+                qry, user_id=effective_user, elevate=is_admin
             )
         redaction = MultiTenantRedactionFilter()
         return redaction.redact_fairshare_tree(
@@ -605,11 +643,15 @@ class LocalClientAdapter(ClientPort):
             checksum_sha256 if len(checksum_sha256) == 64 else checksum_sha256.zfill(64)
         )
 
+        effective_user = self._effective_user(user_id)
         if self._is_remote and target_path and Path(target_path).is_file():
             content = Path(target_path).read_bytes()
             ctrl = self._require_remote_controller()
             coll = self._require_remote_collateral()
-            with ctrl.acting_as(user_id, elevate), coll.acting_as(user_id, elevate):
+            with (
+                ctrl.acting_as(effective_user, elevate),
+                coll.acting_as(effective_user, elevate),
+            ):
                 bundle = await coll.stage_stream(
                     name, content, sha256_checksum=checksum
                 )
@@ -827,11 +869,12 @@ class LocalClientAdapter(ClientPort):
         elevate: bool = False,
     ) -> PtySessionInfo:
         """Create administrative bastion session (requires elevation)."""
+        effective_user = self._effective_user(user_id)
         resolved_session_id = session_id or f"bastion-{uuid4().hex[:8]}"
         cmd = CreateBastionSessionCommand(
             node_id=node_id,
             session_id=resolved_session_id,
-            user_id=user_id,
+            user_id=effective_user,
             elevate=elevate,
         )
         if self._is_remote:
@@ -842,11 +885,11 @@ class LocalClientAdapter(ClientPort):
                 )
                 raise PermissionDeniedError(msg)
             ctrl = self._require_remote_controller()
-            with ctrl.acting_as(user_id, elevate):
+            with ctrl.acting_as(effective_user, elevate):
                 return await ctrl.create_bastion_session(node_id)
 
         res: PtySessionInfo = await self._execute_async(
-            cmd, user_id=user_id, elevate=elevate
+            cmd, user_id=effective_user, elevate=elevate
         )
         return res
 

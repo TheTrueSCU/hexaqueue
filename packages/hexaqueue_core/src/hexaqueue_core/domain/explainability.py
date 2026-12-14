@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from enum import StrEnum
 from typing import Any
 
+from hexastack_core.domain import Generic
 from pydantic import BaseModel, Field
 
 from hexaqueue_core.domain.fairshare import FairShareNode, FairShareTree
@@ -59,7 +60,7 @@ class PriorityBreakdown(BaseModel):
     actual_usage: float = Field(description="Decayed cumulative historical usage")
 
 
-class SchedulingDecisionReport(BaseModel):
+class SchedulingDecisionReport(Generic):
     """Complete diagnostic report explaining the scheduling status of a job."""
 
     job_id: str = Field(description="Target job identifier")
@@ -113,7 +114,7 @@ class FairShareNodeReport(BaseModel):
     )
 
 
-class FairShareTreeReport(BaseModel):
+class FairShareTreeReport(Generic):
     """Full hierarchical fair-share inspection report."""
 
     root: FairShareNodeReport = Field(description="Root fair-share tree node")

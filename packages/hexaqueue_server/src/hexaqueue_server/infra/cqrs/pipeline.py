@@ -12,6 +12,7 @@ from hexastack_cqrs.adapters.buses.query.synchronous import SynchronousQueryBus
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_cqrs.infra.registries.command import CommandRegistry
 from hexastack_cqrs.infra.registries.handler import HandlerRegistry
+from hexastack_cqrs.infra.registries.presenter import PresenterRegistry
 from hexastack_cqrs.infra.registries.query import QueryRegistry
 
 from hexaqueue_collateral.ports.service import CollateralServicePort
@@ -91,6 +92,7 @@ def create_hexaqueue_execution_pipeline(
     collateral_service: CollateralServicePort | None = None,
     budget_port: BudgetAccountingPort | None = None,
     cluster_monitor: ClusterMonitorPort | None = None,
+    presenter_registry: PresenterRegistry | None = None,
 ) -> ExecutionPipeline:
     """Construct an ExecutionPipeline with all Hexaqueue CQRS command and query handlers.
 
@@ -102,6 +104,7 @@ def create_hexaqueue_execution_pipeline(
         collateral_service: Optional collateral service instance.
         budget_port: Optional budget accounting port.
         cluster_monitor: Optional cluster monitor port.
+        presenter_registry: Optional PresenterRegistry for CQRS response formatting.
 
     Returns:
         Configured and populated ExecutionPipeline ready for synchronous dispatch.
@@ -472,6 +475,7 @@ def create_hexaqueue_execution_pipeline(
         command_registry=command_reg,
         query_registry=query_reg,
         handler_registry=handler_reg,
+        presenter_registry=presenter_registry,
     )
     object.__setattr__(pipeline, "service", service)
     return pipeline

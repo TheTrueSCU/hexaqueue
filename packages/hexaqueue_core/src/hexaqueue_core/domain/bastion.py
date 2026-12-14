@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Any, Self
 from uuid import uuid4
 
+from hexastack_core.domain import Generic
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -73,7 +74,7 @@ class ConnectionCommand(BaseModel):
         return cmd_str
 
 
-class BastionSession(BaseModel):
+class BastionSession(Generic):
     """Active administrative or break-glass operator maintenance session.
 
     Args:
@@ -88,7 +89,7 @@ class BastionSession(BaseModel):
         metadata: Provider-specific connection attributes (e.g. AWS region, instance ID, GCP zone).
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=False)
 
     session_id: str = Field(
         default_factory=lambda: f"bastion-{uuid4().hex[:12]}",

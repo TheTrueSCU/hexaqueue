@@ -82,9 +82,13 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         github_oidc_token: str | None = None,
         oidc_audience: str | None = None,
         require_github_oidc: bool | None = None,
+        api_token: SecretStr | None = None,
+        active_role: str | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._admin_token = admin_token
+        self._api_token = api_token
+        self._active_role = active_role
         self._user_id = user_id
         self._elevate = elevate
         self._timeout = timeout
@@ -130,6 +134,10 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         }
         if self._admin_token is not None:
             headers["X-Hexaqueue-Admin-Token"] = self._admin_token.get_secret_value()
+        if self._api_token is not None:
+            headers["X-Hexaqueue-Token"] = self._api_token.get_secret_value()
+        if self._active_role:
+            headers["X-Hexaqueue-Active-Role"] = self._active_role
         if self._github_oidc_token:
             headers["X-Hexaqueue-GitHub-OIDC"] = self._github_oidc_token
         return headers
