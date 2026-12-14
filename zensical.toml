@@ -24,7 +24,9 @@ nav = [
         "tutorials/00-quickstart-local-cluster.md",
         "tutorials/01-building-a-batch-data-pipeline.md",
         "tutorials/02-monte-carlo-simulation-and-smoothing.md",
-        "tutorials/03-resolving-the-100-slot-monopoly.md"
+        "tutorials/03-resolving-the-100-slot-monopoly.md",
+        "tutorials/04-distributed-pytest-and-mutation-ci.md",
+        "tutorials/05-zero-trust-operator-console.md"
     ]},
     { "Packages" = "packages.md" },
     { "Ecosystem Architecture" = "ecosystem.md" }
