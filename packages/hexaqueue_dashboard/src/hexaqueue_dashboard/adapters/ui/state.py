@@ -101,6 +101,7 @@ class ConsoleUIState:
 
     tab: str = "jobs"
     active_role: str = "user"
+    show_csp_details: bool = False
     filters: FilterUIState = field(default_factory=FilterUIState)
     jobs_table: JobsTableUIState = field(default_factory=JobsTableUIState)
     runs_tree: RunsTreeUIState = field(default_factory=RunsTreeUIState)

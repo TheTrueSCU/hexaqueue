@@ -20,7 +20,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry
 from hexaqueue_core.utils.imports import require_dependency
+from hexaqueue_dashboard.adapters.rbac_schema import run_rbac_migrations
 from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
 from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
 
@@ -37,6 +39,8 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
         """Initialize the in-memory store with optional seed principals."""
         self._store: dict[str, RbacPrincipal] = {}
         self._external_identities: dict[tuple[str, str], ExternalIdentityLink] = {}
+        self._tokens: dict[str, ApiTokenSpec] = {}
+        self._audit_log: list[AuditLogEntry] = []
         for item in initial or []:
             self._store[item.principal_id] = item
 
@@ -121,6 +125,52 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
             return None
         return self._store.get(link.principal_id)
 
+    def create_api_token(self, token: ApiTokenSpec) -> None:
+        """Persist a scoped API token in memory."""
+        if token.principal_id not in self._store:
+            msg = f"Unknown principal_id: {token.principal_id}"
+            raise KeyError(msg)
+        self._tokens[token.token_id] = token
+
+    def get_api_token_by_prefix(self, token_prefix: str) -> ApiTokenSpec | None:
+        """Look up an API token by its prefix in memory."""
+        for token in self._tokens.values():
+            if token.token_prefix == token_prefix:
+                return token
+        return None
+
+    def list_api_tokens(self, principal_id: str | None = None) -> list[ApiTokenSpec]:
+        """List API tokens sorted by created_at descending."""
+        items = [
+            t
+            for t in self._tokens.values()
+            if principal_id is None or t.principal_id == principal_id
+        ]
+        return sorted(items, key=lambda t: t.created_at, reverse=True)
+
+    def revoke_api_token(self, token_id: str, revoked_at: str) -> bool:
+        """Revoke an API token in memory."""
+        existing = self._tokens.get(token_id)
+        if existing is None or not existing.is_active:
+            return False
+        self._tokens[token_id] = existing.model_copy(
+            update={"is_active": False, "revoked_at": revoked_at}
+        )
+        return True
+
+    def record_audit_event(self, entry: AuditLogEntry) -> None:
+        """Append an audit log entry in memory."""
+        self._audit_log.append(entry)
+
+    def list_audit_events(
+        self, actor_id: str | None = None, limit: int = 100
+    ) -> list[AuditLogEntry]:
+        """Return recent audit log entries most-recent first."""
+        items = [
+            e for e in self._audit_log if actor_id is None or e.actor_id == actor_id
+        ]
+        return list(reversed(items))[:limit]
+
 
 class SqliteRbacPolicyAdapter(RbacPolicyPort):
     """Normalized local SQLite database implementation of RbacPolicyPort."""
@@ -133,40 +183,81 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
         """
         self._db_path = str(db_path)
         if self._db_path != ":memory:":
-            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+            resolved = Path(self._db_path).resolve()
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+            run_rbac_migrations(f"sqlite:///{resolved}")
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS hxq_rbac_principals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                principal_id TEXT NOT NULL UNIQUE,
-                hashed_secret TEXT NOT NULL,
-                permissions_json TEXT NOT NULL,
-                is_active INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS hxq_rbac_roles (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                role_name TEXT NOT NULL UNIQUE
-            );
-            CREATE TABLE IF NOT EXISTS hxq_rbac_principal_roles (
-                principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
-                role_pk INTEGER NOT NULL REFERENCES hxq_rbac_roles(id) ON DELETE CASCADE,
-                UNIQUE (principal_pk, role_pk)
-            );
-            CREATE TABLE IF NOT EXISTS hxq_principal_external_identities (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
-                provider TEXT NOT NULL,
-                external_id TEXT NOT NULL,
-                external_login TEXT NOT NULL,
-                linked_at TEXT NOT NULL,
-                UNIQUE (provider, external_id),
-                UNIQUE (principal_pk, provider)
-            );
-            """
-        )
-        self._conn.commit()
+        if self._db_path == ":memory:":
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS hxq_rbac_principals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    principal_id TEXT NOT NULL UNIQUE,
+                    hashed_secret TEXT NOT NULL,
+                    permissions_json TEXT NOT NULL,
+                    is_active INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS hxq_rbac_roles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role_name TEXT NOT NULL UNIQUE
+                );
+                CREATE TABLE IF NOT EXISTS hxq_rbac_principal_roles (
+                    principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
+                    role_pk INTEGER NOT NULL REFERENCES hxq_rbac_roles(id) ON DELETE CASCADE,
+                    UNIQUE (principal_pk, role_pk)
+                );
+                CREATE TABLE IF NOT EXISTS hxq_rbac_permissions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    permission_name TEXT NOT NULL UNIQUE,
+                    description TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS hxq_rbac_role_permissions (
+                    role_pk INTEGER NOT NULL REFERENCES hxq_rbac_roles(id) ON DELETE CASCADE,
+                    permission_pk INTEGER NOT NULL REFERENCES hxq_rbac_permissions(id) ON DELETE CASCADE,
+                    UNIQUE (role_pk, permission_pk)
+                );
+                CREATE TABLE IF NOT EXISTS hxq_principal_external_identities (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
+                    provider TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    external_login TEXT NOT NULL,
+                    linked_at TEXT NOT NULL,
+                    UNIQUE (provider, external_id),
+                    UNIQUE (principal_pk, provider)
+                );
+                CREATE TABLE IF NOT EXISTS hxq_api_tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_id TEXT NOT NULL UNIQUE,
+                    principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    token_prefix TEXT NOT NULL UNIQUE,
+                    hashed_secret TEXT NOT NULL,
+                    permissions_json TEXT NOT NULL,
+                    allowed_queues_json TEXT NOT NULL,
+                    allowed_templates_json TEXT NOT NULL,
+                    max_concurrency INTEGER,
+                    expires_at TEXT,
+                    created_at TEXT NOT NULL,
+                    revoked_at TEXT,
+                    is_active INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS hxq_audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT NOT NULL UNIQUE,
+                    timestamp TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    resource_type TEXT NOT NULL,
+                    resource_id TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    metadata_json TEXT NOT NULL
+                );
+                """
+            )
+            self._conn.commit()
 
     def _fetch_roles_for_pk(self, principal_pk: int) -> frozenset[str]:
         cur = self._conn.execute(
@@ -390,6 +481,171 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
             is_active=bool(row[4]),
         )
 
+    def create_api_token(self, token: ApiTokenSpec) -> None:
+        """Persist a scoped API token in SQLite."""
+        row = self._conn.execute(
+            "SELECT id FROM hxq_rbac_principals WHERE principal_id = ?",
+            (token.principal_id,),
+        ).fetchone()
+        if row is None:
+            msg = f"Unknown principal_id: {token.principal_id}"
+            raise KeyError(msg)
+        self._conn.execute(
+            """
+            INSERT INTO hxq_api_tokens (
+                token_id, principal_pk, name, token_prefix, hashed_secret,
+                permissions_json, allowed_queues_json, allowed_templates_json,
+                max_concurrency, expires_at, created_at, revoked_at, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                token.token_id,
+                int(row[0]),
+                token.name,
+                token.token_prefix,
+                token.hashed_secret,
+                json.dumps(sorted(token.permissions)),
+                json.dumps(sorted(token.allowed_queues)),
+                json.dumps(sorted(token.allowed_templates)),
+                token.max_concurrency,
+                token.expires_at,
+                token.created_at,
+                token.revoked_at,
+                int(token.is_active),
+            ),
+        )
+        self._conn.commit()
+
+    def _row_to_token(self, row: tuple[Any, ...]) -> ApiTokenSpec:
+        return ApiTokenSpec(
+            token_id=str(row[0]),
+            principal_id=str(row[1]),
+            name=str(row[2]),
+            token_prefix=str(row[3]),
+            hashed_secret=str(row[4]),
+            permissions=frozenset(json.loads(str(row[5]))),
+            allowed_queues=frozenset(json.loads(str(row[6]))),
+            allowed_templates=frozenset(json.loads(str(row[7]))),
+            max_concurrency=int(row[8]) if row[8] is not None else None,
+            expires_at=str(row[9]) if row[9] is not None else None,
+            created_at=str(row[10]),
+            revoked_at=str(row[11]) if row[11] is not None else None,
+            is_active=bool(row[12]),
+        )
+
+    def get_api_token_by_prefix(self, token_prefix: str) -> ApiTokenSpec | None:
+        """Look up an API token by prefix in SQLite."""
+        row = self._conn.execute(
+            """
+            SELECT t.token_id, p.principal_id, t.name, t.token_prefix, t.hashed_secret,
+                   t.permissions_json, t.allowed_queues_json, t.allowed_templates_json,
+                   t.max_concurrency, t.expires_at, t.created_at, t.revoked_at, t.is_active
+            FROM hxq_api_tokens t
+            JOIN hxq_rbac_principals p ON p.id = t.principal_pk
+            WHERE t.token_prefix = ?
+            """,
+            (token_prefix,),
+        ).fetchone()
+        return self._row_to_token(row) if row is not None else None
+
+    def list_api_tokens(self, principal_id: str | None = None) -> list[ApiTokenSpec]:
+        """List API tokens in SQLite ordered by created_at descending."""
+        base_sql = """
+            SELECT t.token_id, p.principal_id, t.name, t.token_prefix, t.hashed_secret,
+                   t.permissions_json, t.allowed_queues_json, t.allowed_templates_json,
+                   t.max_concurrency, t.expires_at, t.created_at, t.revoked_at, t.is_active
+            FROM hxq_api_tokens t
+            JOIN hxq_rbac_principals p ON p.id = t.principal_pk
+        """
+        if principal_id is not None:
+            rows = self._conn.execute(
+                base_sql + " WHERE p.principal_id = ? ORDER BY t.created_at DESC",
+                (principal_id,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                base_sql + " ORDER BY t.created_at DESC"
+            ).fetchall()
+        return [self._row_to_token(r) for r in rows]
+
+    def revoke_api_token(self, token_id: str, revoked_at: str) -> bool:
+        """Revoke an API token in SQLite."""
+        cur = self._conn.execute(
+            """
+            UPDATE hxq_api_tokens
+            SET is_active = 0, revoked_at = ?
+            WHERE token_id = ? AND is_active = 1
+            """,
+            (revoked_at, token_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def record_audit_event(self, entry: AuditLogEntry) -> None:
+        """Append an audit log entry in SQLite."""
+        self._conn.execute(
+            """
+            INSERT INTO hxq_audit_log (
+                event_id, timestamp, actor_id, action, resource_type,
+                resource_id, outcome, reason, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                entry.event_id,
+                entry.timestamp,
+                entry.actor_id,
+                entry.action,
+                entry.resource_type,
+                entry.resource_id,
+                entry.outcome,
+                entry.reason,
+                json.dumps(entry.metadata, sort_keys=True),
+            ),
+        )
+        self._conn.commit()
+
+    def list_audit_events(
+        self, actor_id: str | None = None, limit: int = 100
+    ) -> list[AuditLogEntry]:
+        """Query recent audit log entries from SQLite."""
+        if actor_id is not None:
+            rows = self._conn.execute(
+                """
+                SELECT event_id, timestamp, actor_id, action, resource_type,
+                       resource_id, outcome, reason, metadata_json
+                FROM hxq_audit_log
+                WHERE actor_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (actor_id, limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT event_id, timestamp, actor_id, action, resource_type,
+                       resource_id, outcome, reason, metadata_json
+                FROM hxq_audit_log
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            AuditLogEntry(
+                event_id=str(r[0]),
+                timestamp=str(r[1]),
+                actor_id=str(r[2]),
+                action=str(r[3]),
+                resource_type=str(r[4]),
+                resource_id=str(r[5]),
+                outcome=str(r[6]),
+                reason=str(r[7] or ""),
+                metadata=json.loads(str(r[8])),
+            )
+            for r in rows
+        ]
+
 
 class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
     """Normalized Oracle Autonomous Database implementation of RbacPolicyPort."""
@@ -499,6 +755,63 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
                 )
                 """
             )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hxq_rbac_permissions (
+                    id NUMBER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                    permission_name VARCHAR2(128) NOT NULL UNIQUE,
+                    description VARCHAR2(256) DEFAULT '' NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hxq_rbac_role_permissions (
+                    role_pk NUMBER NOT NULL
+                        REFERENCES hxq_rbac_roles(id) ON DELETE CASCADE,
+                    permission_pk NUMBER NOT NULL
+                        REFERENCES hxq_rbac_permissions(id) ON DELETE CASCADE,
+                    CONSTRAINT uq_hxq_role_permission UNIQUE (role_pk, permission_pk)
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hxq_api_tokens (
+                    id NUMBER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                    token_id VARCHAR2(64) NOT NULL UNIQUE,
+                    principal_pk NUMBER NOT NULL
+                        REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
+                    name VARCHAR2(128) NOT NULL,
+                    token_prefix VARCHAR2(32) NOT NULL UNIQUE,
+                    hashed_secret VARCHAR2(512) NOT NULL,
+                    permissions_json CLOB NOT NULL,
+                    allowed_queues_json CLOB NOT NULL,
+                    allowed_templates_json CLOB NOT NULL,
+                    max_concurrency NUMBER,
+                    expires_at VARCHAR2(64),
+                    created_at VARCHAR2(64) NOT NULL,
+                    revoked_at VARCHAR2(64),
+                    is_active NUMBER(1) NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hxq_audit_log (
+                    id NUMBER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                    event_id VARCHAR2(64) NOT NULL UNIQUE,
+                    timestamp VARCHAR2(64) NOT NULL,
+                    actor_id VARCHAR2(128) NOT NULL,
+                    action VARCHAR2(128) NOT NULL,
+                    resource_type VARCHAR2(64) NOT NULL,
+                    resource_id VARCHAR2(256) NOT NULL,
+                    outcome VARCHAR2(16) NOT NULL,
+                    reason VARCHAR2(512) DEFAULT '' NOT NULL,
+                    metadata_json CLOB NOT NULL
+                )
+                """
+            )
             conn.commit()
         finally:
             cur.close()
@@ -542,6 +855,226 @@ class OracleAdbRbacPolicyAdapter(RbacPolicyPort):
                     permissions=frozenset(json.loads(str(row[3]))),
                     is_active=bool(row[4]),
                 )
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def create_api_token(self, token: ApiTokenSpec) -> None:
+        """Persist a scoped API token in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT id FROM hxq_rbac_principals WHERE principal_id = :1",
+                    (token.principal_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    msg = f"Unknown principal_id: {token.principal_id}"
+                    raise KeyError(msg)
+                cur.execute(
+                    """
+                    INSERT INTO hxq_api_tokens (
+                        token_id, principal_pk, name, token_prefix, hashed_secret,
+                        permissions_json, allowed_queues_json, allowed_templates_json,
+                        max_concurrency, expires_at, created_at, revoked_at, is_active
+                    ) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13)
+                    """,
+                    (
+                        token.token_id,
+                        int(row[0]),
+                        token.name,
+                        token.token_prefix,
+                        token.hashed_secret,
+                        json.dumps(sorted(token.permissions)),
+                        json.dumps(sorted(token.allowed_queues)),
+                        json.dumps(sorted(token.allowed_templates)),
+                        token.max_concurrency,
+                        token.expires_at,
+                        token.created_at,
+                        token.revoked_at,
+                        int(token.is_active),
+                    ),
+                )
+                conn.commit()
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def _row_to_token(self, row: tuple[Any, ...]) -> ApiTokenSpec:
+        return ApiTokenSpec(
+            token_id=str(row[0]),
+            principal_id=str(row[1]),
+            name=str(row[2]),
+            token_prefix=str(row[3]),
+            hashed_secret=str(row[4]),
+            permissions=frozenset(json.loads(str(row[5]))),
+            allowed_queues=frozenset(json.loads(str(row[6]))),
+            allowed_templates=frozenset(json.loads(str(row[7]))),
+            max_concurrency=int(row[8]) if row[8] is not None else None,
+            expires_at=str(row[9]) if row[9] is not None else None,
+            created_at=str(row[10]),
+            revoked_at=str(row[11]) if row[11] is not None else None,
+            is_active=bool(row[12]),
+        )
+
+    def get_api_token_by_prefix(self, token_prefix: str) -> ApiTokenSpec | None:
+        """Look up an API token by prefix in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    """
+                    SELECT t.token_id, p.principal_id, t.name, t.token_prefix, t.hashed_secret,
+                           t.permissions_json, t.allowed_queues_json, t.allowed_templates_json,
+                           t.max_concurrency, t.expires_at, t.created_at, t.revoked_at, t.is_active
+                    FROM hxq_api_tokens t
+                    JOIN hxq_rbac_principals p ON p.id = t.principal_pk
+                    WHERE t.token_prefix = :1
+                    """,
+                    (token_prefix,),
+                )
+                row = cur.fetchone()
+                return self._row_to_token(row) if row is not None else None
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def list_api_tokens(self, principal_id: str | None = None) -> list[ApiTokenSpec]:
+        """List API tokens from Oracle ADB ordered by created_at descending."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                base_sql = """
+                    SELECT t.token_id, p.principal_id, t.name, t.token_prefix, t.hashed_secret,
+                           t.permissions_json, t.allowed_queues_json, t.allowed_templates_json,
+                           t.max_concurrency, t.expires_at, t.created_at, t.revoked_at, t.is_active
+                    FROM hxq_api_tokens t
+                    JOIN hxq_rbac_principals p ON p.id = t.principal_pk
+                """
+                if principal_id is not None:
+                    cur.execute(
+                        base_sql
+                        + " WHERE p.principal_id = :1 ORDER BY t.created_at DESC",
+                        (principal_id,),
+                    )
+                else:
+                    cur.execute(base_sql + " ORDER BY t.created_at DESC")
+                return [self._row_to_token(r) for r in cur.fetchall()]
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def revoke_api_token(self, token_id: str, revoked_at: str) -> bool:
+        """Revoke an API token in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    """
+                    UPDATE hxq_api_tokens
+                    SET is_active = 0, revoked_at = :1
+                    WHERE token_id = :2 AND is_active = 1
+                    """,
+                    (revoked_at, token_id),
+                )
+                conn.commit()
+                return bool(cur.rowcount and cur.rowcount > 0)
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def record_audit_event(self, entry: AuditLogEntry) -> None:
+        """Append an audit log entry in Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO hxq_audit_log (
+                        event_id, timestamp, actor_id, action, resource_type,
+                        resource_id, outcome, reason, metadata_json
+                    ) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9)
+                    """,
+                    (
+                        entry.event_id,
+                        entry.timestamp,
+                        entry.actor_id,
+                        entry.action,
+                        entry.resource_type,
+                        entry.resource_id,
+                        entry.outcome,
+                        entry.reason,
+                        json.dumps(entry.metadata, sort_keys=True),
+                    ),
+                )
+                conn.commit()
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+
+    def list_audit_events(
+        self, actor_id: str | None = None, limit: int = 100
+    ) -> list[AuditLogEntry]:
+        """Query recent audit log entries from Oracle ADB."""
+        conn = self._connect()
+        try:
+            self._ensure_schema(conn)
+            cur = conn.cursor()
+            try:
+                if actor_id is not None:
+                    cur.execute(
+                        """
+                        SELECT event_id, timestamp, actor_id, action, resource_type,
+                               resource_id, outcome, reason, metadata_json
+                        FROM hxq_audit_log
+                        WHERE actor_id = :1
+                        ORDER BY id DESC
+                        FETCH FIRST :2 ROWS ONLY
+                        """,
+                        (actor_id, limit),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT event_id, timestamp, actor_id, action, resource_type,
+                               resource_id, outcome, reason, metadata_json
+                        FROM hxq_audit_log
+                        ORDER BY id DESC
+                        FETCH FIRST :1 ROWS ONLY
+                        """,
+                        (limit,),
+                    )
+                return [
+                    AuditLogEntry(
+                        event_id=str(r[0]),
+                        timestamp=str(r[1]),
+                        actor_id=str(r[2]),
+                        action=str(r[3]),
+                        resource_type=str(r[4]),
+                        resource_id=str(r[5]),
+                        outcome=str(r[6]),
+                        reason=str(r[7] or ""),
+                        metadata=json.loads(str(r[8])),
+                    )
+                    for r in cur.fetchall()
+                ]
             finally:
                 cur.close()
         finally:

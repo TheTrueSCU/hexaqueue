@@ -13,8 +13,9 @@ from __future__ import annotations
 import os
 import secrets
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from hexastack_auth.adapters.jwt import JwtSecurityAdapter
@@ -23,6 +24,12 @@ from hexastack_auth.domain.exceptions import AuthError
 from hexastack_auth.domain.models import Identity
 from pydantic import BaseModel, Field, SecretStr
 
+from hexaqueue_core.domain.rbac import (
+    ApiTokenSpec,
+    AuditLogEntry,
+    AuthzContext,
+    Permission,
+)
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.rbac_store import create_rbac_policy_store
 from hexaqueue_dashboard.domain.rbac import (
@@ -125,6 +132,13 @@ class AuthStatusResponse(BaseModel):
 
     user_id: str = Field(..., description="Authenticated principal identifier")
     roles: list[str] = Field(default_factory=list, description="Assigned RBAC roles")
+    effective_roles: list[str] = Field(
+        default_factory=list, description="Effective roles after bitmask implications"
+    )
+    role_mask: int = Field(default=0, description="Compiled Role(IntFlag) bitmask")
+    permissions: list[str] = Field(
+        default_factory=list, description="Granted dot-notation permissions"
+    )
     is_admin: bool = Field(
         default=False, description="True if principal holds admin role"
     )
@@ -132,6 +146,60 @@ class AuthStatusResponse(BaseModel):
         default=None, description="Bearer JWT returned on login"
     )
     token_type: str = Field(default="bearer", description="Token scheme")
+
+
+class ApiTokenCreateRequest(BaseModel):
+    """Request payload to issue a scoped service/bot API token."""
+
+    name: str = Field(..., min_length=1, max_length=128)
+    principal_id: str | None = Field(
+        default=None, description="Target principal (admin-only; defaults to caller)"
+    )
+    permissions: list[str] = Field(
+        default_factory=lambda: ["runs.submit", "jobs.read.own"],
+        description="Explicit dot-notation permission subset",
+    )
+    allowed_queues: list[str] = Field(default_factory=list)
+    allowed_templates: list[str] = Field(default_factory=list)
+    max_concurrency: int | None = Field(default=None, ge=1)
+    ttl_hours: int | None = Field(default=720, ge=1, le=8760)
+
+
+class ApiTokenSummaryResponse(BaseModel):
+    """Non-secret metadata for a scoped API token."""
+
+    token_id: str
+    principal_id: str
+    name: str
+    token_prefix: str
+    permissions: list[str]
+    allowed_queues: list[str]
+    allowed_templates: list[str]
+    max_concurrency: int | None
+    expires_at: str | None
+    created_at: str
+    revoked_at: str | None
+    is_active: bool
+
+
+class ApiTokenCreateResponse(ApiTokenSummaryResponse):
+    """Response returned once on token creation containing the raw secret."""
+
+    raw_token: str
+
+
+class AuditLogEntryResponse(BaseModel):
+    """Serialized audit ledger record."""
+
+    event_id: str
+    timestamp: str
+    actor_id: str
+    action: str
+    resource_type: str
+    resource_id: str
+    outcome: str
+    reason: str
+    metadata: dict[str, Any]
 
 
 def is_https_request(request: Request) -> bool:
@@ -521,9 +589,15 @@ def create_auth_router(
             max_age=3600,
             path="/",
         )
+        authz = AuthzContext.from_roles(
+            identity.user_id, identity.roles, explicit_permissions=identity.permissions
+        )
         return AuthStatusResponse(
             user_id=identity.user_id,
             roles=sorted(identity.roles),
+            effective_roles=sorted(authz.roles),
+            role_mask=authz.role_mask,
+            permissions=sorted(authz.permissions),
             is_admin="admin" in identity.roles,
             access_token=token,
         )
@@ -571,9 +645,15 @@ def create_auth_router(
                 detail="Authentication required.",
             )
         identity = manager.verify_token(token)
+        authz = AuthzContext.from_roles(
+            identity.user_id, identity.roles, explicit_permissions=identity.permissions
+        )
         return AuthStatusResponse(
             user_id=identity.user_id,
             roles=sorted(identity.roles),
+            effective_roles=sorted(authz.roles),
+            role_mask=authz.role_mask,
+            permissions=sorted(authz.permissions),
             is_admin="admin" in identity.roles,
         )
 
@@ -756,10 +836,197 @@ def create_auth_router(
             "linked_at": link.linked_at,
         }
 
+    _register_token_and_audit_routes(router, _require_authenticated)
     return router
 
 
+def _register_token_and_audit_routes(
+    router: APIRouter,
+    require_authenticated: Callable[[Request, DashboardAuthManager], Identity],
+) -> None:
+    """Register scoped API token CRUD and audit log routes on the auth router."""
+
+    def _token_summary(tok: ApiTokenSpec) -> ApiTokenSummaryResponse:
+        return ApiTokenSummaryResponse(
+            token_id=tok.token_id,
+            principal_id=tok.principal_id,
+            name=tok.name,
+            token_prefix=tok.token_prefix,
+            permissions=sorted(tok.permissions),
+            allowed_queues=sorted(tok.allowed_queues),
+            allowed_templates=sorted(tok.allowed_templates),
+            max_concurrency=tok.max_concurrency,
+            expires_at=tok.expires_at,
+            created_at=tok.created_at,
+            revoked_at=tok.revoked_at,
+            is_active=tok.is_active,
+        )
+
+    @router.get(
+        "/tokens",
+        response_model=list[ApiTokenSummaryResponse],
+        summary="List scoped API/bot tokens for caller (or all for admin)",
+    )
+    def list_api_tokens(
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+        principal_id: str | None = None,
+    ) -> list[ApiTokenSummaryResponse]:
+        identity = require_authenticated(request, manager)
+        authz = AuthzContext.from_roles(
+            identity.user_id, identity.roles, explicit_permissions=identity.permissions
+        )
+        target_principal = (
+            principal_id
+            if authz.has_permission(Permission.RBAC_TOKENS_ANY)
+            else identity.user_id
+        )
+        return [
+            _token_summary(t)
+            for t in manager.rbac_store.list_api_tokens(target_principal)
+        ]
+
+    @router.post(
+        "/tokens",
+        response_model=ApiTokenCreateResponse,
+        status_code=status.HTTP_201_CREATED,
+        summary="Issue a scoped API/bot token bound to queues, templates, and TTL",
+    )
+    def create_api_token(
+        payload: ApiTokenCreateRequest,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> ApiTokenCreateResponse:
+        identity = require_authenticated(request, manager)
+        authz = AuthzContext.from_roles(
+            identity.user_id, identity.roles, explicit_permissions=identity.permissions
+        )
+        target_principal = payload.principal_id or identity.user_id
+        if target_principal != identity.user_id and not authz.has_permission(
+            Permission.RBAC_TOKENS_ANY
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to issue tokens for another principal.",
+            )
+        if not authz.has_any_permission(
+            Permission.RBAC_TOKENS_OWN, Permission.RBAC_TOKENS_ANY
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to issue API tokens.",
+            )
+        requested_perms = frozenset(payload.permissions)
+        if "*" not in authz.permissions and not requested_perms.issubset(
+            authz.permissions
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot issue a token with permissions exceeding your own grants.",
+            )
+        now = datetime.now(UTC)
+        expires_at = (
+            (now + timedelta(hours=payload.ttl_hours)).isoformat()
+            if payload.ttl_hours is not None
+            else None
+        )
+        prefix = f"hxq_{secrets.token_hex(4)}"
+        raw_secret = secrets.token_urlsafe(24)
+        hasher = Pbkdf2PasswordHasher()
+        spec = ApiTokenSpec(
+            token_id=f"tok-{uuid4().hex[:12]}",
+            principal_id=target_principal,
+            name=payload.name.strip(),
+            token_prefix=prefix,
+            hashed_secret=hasher.hash_password(raw_secret),
+            permissions=requested_perms,
+            allowed_queues=frozenset(payload.allowed_queues),
+            allowed_templates=frozenset(payload.allowed_templates),
+            max_concurrency=payload.max_concurrency,
+            expires_at=expires_at,
+            created_at=now.isoformat(),
+        )
+        try:
+            manager.rbac_store.create_api_token(spec)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        manager.rbac_store.record_audit_event(
+            AuditLogEntry(
+                event_id=f"aud-{uuid4().hex[:12]}",
+                timestamp=now.isoformat(),
+                actor_id=identity.user_id,
+                action=Permission.RBAC_TOKENS_OWN,
+                resource_type="api_token",
+                resource_id=spec.token_id,
+                outcome="allow",
+                reason=f"Issued scoped token '{spec.name}' for '{target_principal}'",
+            )
+        )
+        summary = _token_summary(spec)
+        return ApiTokenCreateResponse(
+            **summary.model_dump(),
+            raw_token=f"{prefix}.{raw_secret}",
+        )
+
+    @router.delete(
+        "/tokens/{token_id}",
+        summary="Revoke a scoped API/bot token",
+    )
+    def revoke_api_token(
+        token_id: str,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> dict[str, Any]:
+        identity = require_authenticated(request, manager)
+        authz = AuthzContext.from_roles(
+            identity.user_id, identity.roles, explicit_permissions=identity.permissions
+        )
+        if not authz.has_permission(Permission.RBAC_TOKENS_ANY):
+            own_ids = {
+                t.token_id for t in manager.rbac_store.list_api_tokens(identity.user_id)
+            }
+            if token_id not in own_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cannot revoke another principal's API token.",
+                )
+        revoked = manager.rbac_store.revoke_api_token(
+            token_id, datetime.now(UTC).isoformat()
+        )
+        return {"revoked": revoked, "token_id": token_id}
+
+    @router.get(
+        "/audit",
+        response_model=list[AuditLogEntryResponse],
+        summary="List RBAC authorization and mutation audit events (audit.read)",
+    )
+    def list_audit_events(
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+        actor_id: str | None = None,
+        limit: int = 100,
+    ) -> list[AuditLogEntryResponse]:
+        identity = require_authenticated(request, manager)
+        authz = AuthzContext.from_roles(
+            identity.user_id, identity.roles, explicit_permissions=identity.permissions
+        )
+        if not authz.has_permission(Permission.AUDIT_READ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Requires audit.read permission.",
+            )
+        entries = manager.rbac_store.list_audit_events(actor_id=actor_id, limit=limit)
+        return [AuditLogEntryResponse(**e.model_dump()) for e in entries]
+
+
 __all__ = [
+    "ApiTokenCreateRequest",
+    "ApiTokenCreateResponse",
+    "ApiTokenSummaryResponse",
+    "AuditLogEntryResponse",
     "AuthStatusResponse",
     "create_auth_router",
     "DashboardAuthManager",

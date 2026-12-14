@@ -7,16 +7,29 @@ Notes/Architectural Intent:
 """
 
 import os
+from datetime import UTC, datetime
 from typing import Annotated, Any, cast
+from uuid import uuid4
 
-from fastapi import Header, HTTPException, Query, Request, status
+from fastapi import Depends, Header, HTTPException, Query, Request, status
+from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 
+from hexaqueue_core.domain.rbac import (
+    AuditLogEntry,
+    AuthzContext,
+    Permission,
+    Role,
+)
 from hexaqueue_server.adapters.security.external_identity import (
     create_external_identity_resolver,
 )
 from hexaqueue_server.adapters.security.github_oidc import (
     GitHubOidcVerificationError,
     GitHubOidcVerifier,
+)
+from hexaqueue_server.adapters.security.policy import (
+    HexaqueuePolicyEngine,
+    create_policy_engine_from_env,
 )
 from hexaqueue_server.ports.identity import ExternalIdentityResolverPort
 
@@ -141,6 +154,169 @@ def get_auth_context(
     return user_id, is_elevated
 
 
+def _get_rbac_store(request: Request | None) -> Any:
+    state = getattr(getattr(request, "app", None), "state", None)
+    return getattr(state, "rbac_store", None)
+
+
+def _get_policy_engine(request: Request | None) -> HexaqueuePolicyEngine:
+    state = getattr(getattr(request, "app", None), "state", None)
+    engine = getattr(state, "policy_engine", None)
+    if isinstance(engine, HexaqueuePolicyEngine):
+        return engine
+    return create_policy_engine_from_env()
+
+
+def _resolve_bot_token(raw_token: str, rbac_store: Any) -> AuthzContext | None:
+    """Verify a scoped ``hxq_<prefix>.<secret>`` API/bot token against ``rbac_store``."""
+    if "." not in raw_token or rbac_store is None:
+        return None
+    prefix, secret = raw_token.split(".", 1)
+    token_spec = rbac_store.get_api_token_by_prefix(prefix)
+    if token_spec is None or not token_spec.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or revoked API token.",
+        )
+    if token_spec.expires_at is not None:
+        exp = datetime.fromisoformat(token_spec.expires_at.replace("Z", "+00:00"))
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        if exp <= datetime.now(UTC):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="API token has expired.",
+            )
+    hasher = Pbkdf2PasswordHasher()
+    if not hasher.verify_password(secret, token_spec.hashed_secret):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API token secret.",
+        )
+    return AuthzContext(
+        principal_id=token_spec.principal_id,
+        roles=frozenset({"bot"}),
+        role_mask=int(Role.USER),
+        permissions=token_spec.permissions,
+        token_id=token_spec.token_id,
+        allowed_queues=token_spec.allowed_queues or None,
+        allowed_templates=token_spec.allowed_templates or None,
+        max_concurrency=token_spec.max_concurrency,
+    )
+
+
+def get_authz_context(
+    auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    x_hexaqueue_token: Annotated[str | None, Header()] = None,
+    x_hexaqueue_roles: Annotated[str | None, Header()] = None,
+    x_hexaqueue_active_role: Annotated[str | None, Header()] = None,
+    request: Request = cast("Request", None),
+) -> AuthzContext:
+    """Resolve full ``AuthzContext`` with bitmask roles, permissions, and bot scope.
+
+    Args:
+        auth: Base ``(user_id, is_elevated)`` tuple from ``get_auth_context``.
+        x_hexaqueue_token: Optional scoped API/bot token (``<prefix>.<secret>``).
+        x_hexaqueue_roles: Optional comma-separated role claims for test/dev callers.
+        x_hexaqueue_active_role: Optional step-down active role for UI view switching.
+        request: FastAPI Request object.
+
+    Returns:
+        Compiled frozen ``AuthzContext``.
+    """
+    rbac_store = _get_rbac_store(request)
+    if x_hexaqueue_token:
+        bot_ctx = _resolve_bot_token(x_hexaqueue_token, rbac_store)
+        if bot_ctx is not None:
+            return bot_ctx
+
+    user_id, is_elevated = auth
+    principal = (
+        rbac_store.get_principal(user_id)
+        if rbac_store is not None and hasattr(rbac_store, "get_principal")
+        else None
+    )
+    if principal is not None:
+        if not principal.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Principal account is disabled.",
+            )
+        roles = set(principal.roles)
+        if is_elevated:
+            roles.add("admin")
+        return AuthzContext.from_roles(
+            user_id,
+            roles,
+            explicit_permissions=principal.permissions,
+            active_role=x_hexaqueue_active_role,
+        )
+
+    if is_elevated:
+        roles = {"admin"}
+    elif x_hexaqueue_roles:
+        roles = {r.strip().lower() for r in x_hexaqueue_roles.split(",") if r.strip()}
+    else:
+        roles = {"user"}
+
+    return AuthzContext.from_roles(
+        user_id,
+        roles,
+        active_role=x_hexaqueue_active_role,
+    )
+
+
+def require_permission(
+    *permissions: str | Permission,
+    resource_type: str = "cluster",
+) -> Any:
+    """FastAPI dependency factory enforcing that caller holds at least one permission.
+
+    Args:
+        *permissions: Allowed dot-notation permission(s).
+        resource_type: Logical resource type for audit logging.
+
+    Returns:
+        FastAPI dependency returning the verified ``AuthzContext``.
+    """
+
+    def _dependency(
+        ctx: Annotated[AuthzContext, Depends(get_authz_context)],
+        request: Request = cast("Request", None),
+    ) -> AuthzContext:
+        engine = _get_policy_engine(request)
+        if any(
+            engine.evaluate(ctx, str(p), resource=resource_type) for p in permissions
+        ):
+            return ctx
+
+        rbac_store = _get_rbac_store(request)
+        if rbac_store is not None and hasattr(rbac_store, "record_audit_event"):
+            rbac_store.record_audit_event(
+                AuditLogEntry(
+                    event_id=f"aud-{uuid4().hex[:12]}",
+                    timestamp=datetime.now(UTC).isoformat(),
+                    actor_id=ctx.principal_id,
+                    action=",".join(str(p) for p in permissions),
+                    resource_type=resource_type,
+                    resource_id=str(getattr(getattr(request, "url", None), "path", "")),
+                    outcome="deny",
+                    reason="Missing required RBAC permission",
+                )
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Insufficient permissions; requires one of: "
+                + ", ".join(str(p) for p in permissions)
+            ),
+        )
+
+    return _dependency
+
+
 __all__ = [
     "get_auth_context",
+    "get_authz_context",
+    "require_permission",
 ]

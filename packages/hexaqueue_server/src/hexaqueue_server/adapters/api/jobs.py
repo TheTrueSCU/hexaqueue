@@ -35,8 +35,9 @@ from hexaqueue_core.domain.cqrs import (
 from hexaqueue_core.domain.explainability import SchedulingDecisionReport
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
+from hexaqueue_core.domain.rbac import AuthzContext
 from hexaqueue_core.domain.run import RunSpec
-from hexaqueue_server.adapters.api.auth import get_auth_context
+from hexaqueue_server.adapters.api.auth import get_auth_context, get_authz_context
 from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_server.domain.memento import PlacementSimulationReport
 from hexaqueue_server.domain.models import (
@@ -324,9 +325,13 @@ def create_jobs_router() -> APIRouter:
     def simulate_placement(
         qry: SimulatePlacementQuery,
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        authz: Annotated[AuthzContext, Depends(get_authz_context)],
     ) -> PlacementSimulationReport:
         """Execute a speculative dry-run placement evaluation."""
-        return _dispatch(pipeline, qry)
+        effective_qry = qry.model_copy(
+            update={"user_id": authz.principal_id, "elevate": authz.is_elevated}
+        )
+        return _dispatch(pipeline, effective_qry)
 
     return router
 

@@ -73,6 +73,11 @@ from hexaqueue_core.domain.notification import (
     UserNotificationPreferences,
 )
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+from hexaqueue_core.domain.rbac import (
+    AuthzContext,
+    Permission,
+    redact_native_csp_fields,
+)
 from hexaqueue_core.domain.settings import (
     ResolvedNamespaceSettings,
     SettingNamespace,
@@ -80,7 +85,11 @@ from hexaqueue_core.domain.settings import (
     resolve_precedence_mode,
 )
 from hexaqueue_core.ports.settings import ClusterSettingsPort
-from hexaqueue_server.adapters.api.auth import get_auth_context
+from hexaqueue_server.adapters.api.auth import (
+    get_auth_context,
+    get_authz_context,
+    require_permission,
+)
 from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_server.domain.autoscaler import CreditPacingPolicy
 from hexaqueue_server.domain.config import CollateralGcConfig, ServerConfig
@@ -932,11 +941,16 @@ def create_cluster_router() -> APIRouter:
     )
     def get_cluster_scaling(
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
-    ) -> ClusterScalingSnapshot:
-        user_id, is_elevated = auth
-        qry = GetClusterScalingQuery(user_id=user_id, elevate=is_elevated)
-        return _dispatch(pipeline, qry)
+        authz: Annotated[AuthzContext, Depends(get_authz_context)],
+    ) -> Any:
+        qry = GetClusterScalingQuery(
+            user_id=authz.principal_id, elevate=authz.is_elevated
+        )
+        result = _dispatch(pipeline, qry)
+        if authz.can_inspect_native:
+            return result
+        raw = result.model_dump() if hasattr(result, "model_dump") else result
+        return redact_native_csp_fields(raw, allow_native=False)
 
     @router.post(
         "/cluster/scaling/reconcile",
@@ -945,10 +959,16 @@ def create_cluster_router() -> APIRouter:
     )
     def reconcile_cluster_scaling(
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(Permission.NODES_RECONCILE, resource_type="cluster")
+            ),
+        ],
     ) -> ClusterScalingSnapshot:
-        user_id, is_elevated = auth
-        cmd = ReconcileCapacityCommand(user_id=user_id, elevate=is_elevated)
+        cmd = ReconcileCapacityCommand(
+            user_id=authz.principal_id, elevate=authz.is_elevated
+        )
         return _dispatch(pipeline, cmd)
 
     @router.post(
@@ -960,17 +980,25 @@ def create_cluster_router() -> APIRouter:
         request: Request,
         body: ClusterIntakeUpdateRequest,
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(
+                    Permission.CLUSTER_INTAKE_WRITE, resource_type="cluster"
+                )
+            ),
+        ],
     ) -> ClusterScalingSnapshot:
-        user_id, is_elevated = auth
         cmd = SetClusterIntakeCommand(
-            user_id=user_id,
-            elevate=is_elevated,
+            user_id=authz.principal_id,
+            elevate=authz.is_elevated,
             accepting_jobs=body.accepting_jobs,
             reason=body.reason,
         )
         snapshot: ClusterScalingSnapshot = _dispatch(pipeline, cmd)
-        return await _sync_and_persist_cluster_intake(request, body, snapshot, user_id)
+        return await _sync_and_persist_cluster_intake(
+            request, body, snapshot, authz.principal_id
+        )
 
     @router.get(
         "/cluster/notifications/settings",
@@ -979,10 +1007,18 @@ def create_cluster_router() -> APIRouter:
     )
     def get_notification_settings(
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(
+                    Permission.NOTIFICATIONS_READ, resource_type="notifications"
+                )
+            ),
+        ],
     ) -> NotificationRoutingConfig:
-        user_id, is_elevated = auth
-        qry = GetNotificationSettingsQuery(user_id=user_id, elevate=is_elevated)
+        qry = GetNotificationSettingsQuery(
+            user_id=authz.principal_id, elevate=authz.is_elevated
+        )
         return _dispatch(pipeline, qry)
 
     @router.put(
@@ -994,12 +1030,18 @@ def create_cluster_router() -> APIRouter:
         request: Request,
         body: NotificationSettingsUpdateRequest,
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(
+                    Permission.NOTIFICATIONS_WRITE, resource_type="notifications"
+                )
+            ),
+        ],
     ) -> NotificationRoutingConfig:
-        user_id, is_elevated = auth
         cmd = UpdateNotificationSettingsCommand(
-            user_id=user_id,
-            elevate=is_elevated,
+            user_id=authz.principal_id,
+            elevate=authz.is_elevated,
             ops_critical=body.ops_critical,
             ops_info=body.ops_info,
             budget=body.budget,
@@ -1010,7 +1052,7 @@ def create_cluster_router() -> APIRouter:
             ops_info_enabled=body.ops_info_enabled,
         )
         result: NotificationRoutingConfig = _dispatch(pipeline, cmd)
-        await _persist_notification_settings(request, body, user_id)
+        await _persist_notification_settings(request, body, authz.principal_id)
         return result
 
     @router.get(
@@ -1061,12 +1103,18 @@ def create_cluster_router() -> APIRouter:
     def send_test_notification(
         body: NotificationTestRequest,
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(
+                    Permission.NOTIFICATIONS_WRITE, resource_type="notifications"
+                )
+            ),
+        ],
     ) -> dict[str, Any]:
-        user_id, is_elevated = auth
         cmd = SendTestNotificationCommand(
-            user_id=user_id,
-            elevate=is_elevated,
+            user_id=authz.principal_id,
+            elevate=authz.is_elevated,
             category=body.category,
             message=body.message,
         )
@@ -1168,7 +1216,40 @@ def create_cluster_router() -> APIRouter:
             "status": "reset_to_env_defaults",
         }
 
+    _register_authz_whoami_route(router)
     return router
+
+
+def _register_authz_whoami_route(router: APIRouter) -> None:
+    """Register ``GET /auth/whoami`` on the cluster API router."""
+
+    @router.get(
+        "/auth/whoami",
+        response_model=dict[str, Any],
+        summary="Inspect caller's resolved RBAC roles, bitmask, and granted permissions",
+    )
+    def whoami_authz(
+        authz: Annotated[AuthzContext, Depends(get_authz_context)],
+    ) -> dict[str, Any]:
+        return {
+            "principal_id": authz.principal_id,
+            "roles": sorted(authz.roles),
+            "role_mask": authz.role_mask,
+            "permissions": sorted(authz.permissions),
+            "active_role": authz.active_role,
+            "token_id": authz.token_id,
+            "allowed_queues": (
+                sorted(authz.allowed_queues)
+                if authz.allowed_queues is not None
+                else None
+            ),
+            "allowed_templates": (
+                sorted(authz.allowed_templates)
+                if authz.allowed_templates is not None
+                else None
+            ),
+            "max_concurrency": authz.max_concurrency,
+        }
 
 
 __all__ = [

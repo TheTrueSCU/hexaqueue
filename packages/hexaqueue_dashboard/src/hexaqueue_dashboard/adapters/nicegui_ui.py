@@ -40,7 +40,13 @@ from hexaqueue_core.domain.cqrs import (
 )
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+from hexaqueue_core.domain.rbac import (
+    AuthzContext,
+    compile_role_mask,
+    roles_from_mask,
+)
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
+from hexaqueue_dashboard.adapters.feature_flags import HexaqueueFeatureFlags
 from hexaqueue_dashboard.adapters.ui.collateral_view import render_collateral_section
 from hexaqueue_dashboard.adapters.ui.fairshare_view import render_fairshare_section
 from hexaqueue_dashboard.adapters.ui.history_view import render_history_section
@@ -664,23 +670,36 @@ def _render_console_header(
     *,
     active_role: str = "user",
     on_role_change: Any = None,
+    show_csp_details: bool = False,
+    on_csp_toggle: Any = None,
+    feature_flags: HexaqueueFeatureFlags | None = None,
 ) -> None:
-    """Render top navigation header with live badge, role switcher, refresh, password rotation, and sign-out."""
+    """Render top navigation header with live badge, role switcher, CSP toggle, refresh, and sign-out."""
+    authz_ctx = AuthzContext.from_roles(
+        identity.user_id,
+        identity.roles,
+        explicit_permissions=identity.permissions,
+        active_role=active_role,
+    )
+    flags = feature_flags or HexaqueueFeatureFlags()
+    full_mask = compile_role_mask(identity.roles, expand_implications=True)
+    implied_roles = sorted(roles_from_mask(full_mask))
     with ui.header().classes(
         "items-center justify-between flex-wrap gap-2 px-4 sm:px-6"
     ):
         ui.label("Hexaqueue Operator Console").classes("text-lg font-bold")
         with ui.row().classes("items-center flex-wrap gap-2"):
             render_live_status_widget(live_status_js_url)
-            role_options = (
-                sorted(set(identity.roles) | {"user"})
-                if "admin" in identity.roles
-                else sorted(identity.roles)
-            )
-            if len(role_options) > 1 and on_role_change is not None:
+            if (
+                len(implied_roles) > 1
+                and on_role_change is not None
+                and flags.is_enabled("ui.role_switcher", authz_ctx)
+            ):
                 ui.select(
-                    options=role_options,
-                    value=active_role,
+                    options=implied_roles,
+                    value=active_role
+                    if active_role in implied_roles
+                    else implied_roles[0],
                     label="Viewing as",
                     on_change=lambda ev: on_role_change(
                         str(getattr(ev, "value", active_role) or active_role)
@@ -690,6 +709,23 @@ def _render_console_header(
                     'label-color="white" color="white" '
                     'aria-label="Select active view role"'
                 ).classes("w-36")
+            if (
+                hasattr(ui, "switch")
+                and authz_ctx.can_inspect_native
+                and on_csp_toggle is not None
+                and flags.is_enabled("ui.csp_native_toggle", authz_ctx)
+            ):
+                ui.switch(
+                    "Show CSP Details",
+                    value=show_csp_details,
+                    on_change=lambda ev: on_csp_toggle(
+                        bool(getattr(ev, "value", False))
+                    ),
+                ).props(
+                    'dark color="amber" aria-label="Toggle native CSP details"'
+                ).tooltip(
+                    "Reveal native cloud IDs, subnets, and unblended provider telemetry"
+                )
             ui.label(f"{identity.user_id} ({roles_label})").classes("text-sm")
             ui.button(
                 "Refresh",
@@ -908,6 +944,10 @@ async def _render_console_panel(
         await _refresh_now(force=True)
         _refresh_views()
 
+    def _on_csp_toggle(enabled: bool) -> None:
+        ui_state.show_csp_details = enabled
+        _refresh_views()
+
     _render_console_header(
         identity,
         roles_label,
@@ -916,6 +956,8 @@ async def _render_console_panel(
         _handle_manual_refresh,
         active_role=ui_state.active_role,
         on_role_change=_on_role_change,
+        show_csp_details=ui_state.show_csp_details,
+        on_csp_toggle=_on_csp_toggle,
     )
 
     _kpi_and_tabs()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry
 from hexaqueue_dashboard.domain.rbac import (
     DeviceFlowPollResult,
     DeviceFlowStartResult,
@@ -111,6 +112,73 @@ class RbacPolicyPort(ABC):
 
         Returns:
             Matching RbacPrincipal if linked, otherwise None.
+        """
+
+    @abstractmethod
+    def create_api_token(self, token: ApiTokenSpec) -> None:
+        """Persist a scoped API/bot token bound to an existing principal.
+
+        Args:
+            token: Scoped ApiTokenSpec record.
+
+        Raises:
+            KeyError: If ``token.principal_id`` does not exist.
+        """
+
+    @abstractmethod
+    def get_api_token_by_prefix(self, token_prefix: str) -> ApiTokenSpec | None:
+        """Look up an API token by its non-secret prefix.
+
+        Args:
+            token_prefix: Token lookup prefix.
+
+        Returns:
+            Matching ApiTokenSpec if found, otherwise None.
+        """
+
+    @abstractmethod
+    def list_api_tokens(self, principal_id: str | None = None) -> list[ApiTokenSpec]:
+        """List API tokens, optionally filtered by owning principal.
+
+        Args:
+            principal_id: Optional owning principal ID filter.
+
+        Returns:
+            List of ApiTokenSpec records ordered by creation time descending.
+        """
+
+    @abstractmethod
+    def revoke_api_token(self, token_id: str, revoked_at: str) -> bool:
+        """Revoke an API token by identifier.
+
+        Args:
+            token_id: Unique token identifier.
+            revoked_at: ISO-8601 UTC revocation timestamp.
+
+        Returns:
+            True if the token was found and revoked, False otherwise.
+        """
+
+    @abstractmethod
+    def record_audit_event(self, entry: AuditLogEntry) -> None:
+        """Append an authorization or mutation audit record.
+
+        Args:
+            entry: AuditLogEntry to persist.
+        """
+
+    @abstractmethod
+    def list_audit_events(
+        self, actor_id: str | None = None, limit: int = 100
+    ) -> list[AuditLogEntry]:
+        """Query recent audit ledger entries.
+
+        Args:
+            actor_id: Optional actor principal filter.
+            limit: Maximum number of entries to return.
+
+        Returns:
+            List of AuditLogEntry records ordered most-recent first.
         """
 
 
