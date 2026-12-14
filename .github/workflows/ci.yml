@@ -688,6 +688,6 @@ jobs:
               esac
             done <<< "$HEXAQUEUE_ENV"
           fi
-          uv run hq cluster tunnel --start || true
+          uv run hq cluster tunnel || true
           python3 .github/scripts/cancel_orphaned_workload.py --kind run --id "github-action-${{ github.run_id }}"
           uv run hq cluster tunnel --stop || true
