@@ -8,7 +8,9 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
-from typing import Annotated
+import json
+import logging
+from typing import Annotated, Any
 
 import httpx
 import typer
@@ -18,6 +20,7 @@ from rich.console import Console
 from hexaqueue_cli.adapters.auth_rotation import rotate_dashboard_password
 from hexaqueue_cli.adapters.context_store import get_default_context_store
 from hexaqueue_cli.domain.contexts import ClusterContext
+from hexaqueue_core.domain.rbac import AuthzContext
 
 app = typer.Typer(
     name="auth",
@@ -288,22 +291,164 @@ def whoami_cmd(
         str | None,
         typer.Option("--cluster", "-c", help="Inspect a specific saved context"),
     ] = None,
+    permissions: Annotated[
+        bool,
+        typer.Option(
+            "--permissions",
+            "-p",
+            help="Display effective roles and granted dot-notation permissions",
+        ),
+    ] = False,
+    role: Annotated[
+        str | None,
+        typer.Option(
+            "--role",
+            "-r",
+            help="Preview effective permissions when viewing as a specific role",
+        ),
+    ] = None,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Emit machine-readable JSON output"),
+    ] = False,
 ) -> None:
-    """Show the active (or specified) cluster context and bound Hexaqueue identity."""
+    """Show the active (or specified) cluster context, roles, and granted permissions."""
     store = get_default_context_store()
     cfg = store.load()
     target_name = cluster.strip() if cluster else cfg.active_context
     if not target_name:
-        console.print("context: local (in-process)\nuser: default\nauth: none")
+        authz = AuthzContext.from_roles("default", ["user"], active_role=role)
+        if as_json:
+            console.print(
+                json.dumps(
+                    {
+                        "context": "local",
+                        "user": "default",
+                        "auth": "none",
+                        "roles": sorted(authz.roles),
+                        "role_mask": authz.role_mask,
+                        "permissions": sorted(authz.permissions),
+                    },
+                    indent=2,
+                )
+            )
+            return
+        lines = [
+            "context: local (in-process)",
+            "user: default",
+            "auth: none",
+            f"roles: {', '.join(sorted(authz.roles))}",
+        ]
+        if permissions:
+            lines.append(f"permissions ({len(authz.permissions)}):")
+            lines.extend(f"  - {p}" for p in sorted(authz.permissions))
+        console.print("\n".join(lines))
         return
+
     ctx = cfg.contexts.get(target_name)
     if ctx is None:
         console.print(f"[red]Error:[/red] Context '{target_name}' not found.")
         raise typer.Exit(code=1)
+
+    authz_payload = _resolve_remote_whoami(ctx, role=role)
     has_token = "configured" if ctx.token is not None else "none"
-    console.print(
-        f"context: {ctx.name}\ncontroller: {ctx.controller_url}\nuser: {ctx.user_id}\ntoken: {has_token}"
-    )
+    if as_json:
+        console.print(
+            json.dumps(
+                {
+                    "context": ctx.name,
+                    "controller": ctx.controller_url,
+                    "user": ctx.user_id,
+                    "token": has_token,
+                    **authz_payload,
+                },
+                indent=2,
+            )
+        )
+        return
+
+    roles_str = ", ".join(authz_payload.get("roles", [])) or "guest"
+    perms_list: list[str] = list(authz_payload.get("permissions", []))
+    lines = [
+        f"context: {ctx.name}",
+        f"controller: {ctx.controller_url}",
+        f"user: {ctx.user_id}",
+        f"token: {has_token}",
+        f"roles: {roles_str}",
+        f"role_mask: {authz_payload.get('role_mask', 0)}",
+    ]
+    if role:
+        lines.append(f"active_role: {role}")
+    if permissions:
+        lines.append(f"permissions ({len(perms_list)}):")
+        lines.extend(f"  - {p}" for p in perms_list)
+    console.print("\n".join(lines))
+
+
+def _resolve_remote_whoami(
+    ctx: ClusterContext, *, role: str | None = None
+) -> dict[str, Any]:
+    """Query controller /v1/auth/whoami or /dashboard/auth/me, with local fallback."""
+    base = ctx.controller_url.rstrip("/")
+    headers: dict[str, str] = {"X-Hexaqueue-User": ctx.user_id}
+    if role:
+        headers["X-Hexaqueue-Active-Role"] = role
+    token_val = ctx.token.get_secret_value() if ctx.token is not None else None
+    if token_val:
+        if "." in token_val and token_val.startswith("hxq_"):
+            headers["X-Hexaqueue-Token"] = token_val
+        else:
+            headers["Authorization"] = f"Bearer {token_val}"
+
+    try:
+        with httpx.Client(timeout=5.0) as client:
+            if not hasattr(client, "get"):
+                raise httpx.HTTPError("Mock client does not support GET")
+            if token_val and not token_val.startswith("hxq_"):
+                me_resp = client.get(f"{base}/dashboard/auth/me", headers=headers)
+                if me_resp.status_code == 200:
+                    data = me_resp.json()
+                    raw_roles = (
+                        data.get("effective_roles") or data.get("roles") or ["user"]
+                    )
+                    if role or not data.get("permissions"):
+                        scoped = AuthzContext.from_roles(
+                            ctx.user_id, raw_roles, active_role=role
+                        )
+                        return {
+                            "roles": sorted(scoped.roles),
+                            "role_mask": scoped.role_mask,
+                            "permissions": sorted(scoped.permissions),
+                        }
+                    return {
+                        "roles": raw_roles,
+                        "role_mask": data.get("role_mask", 0),
+                        "permissions": data.get("permissions", []),
+                    }
+                if me_resp.status_code == 401:
+                    console.print(
+                        "[yellow]Warning:[/yellow] Stored session token expired or rejected; run `hq auth login`."
+                    )
+            resp = client.get(f"{base}/v1/auth/whoami", headers=headers)
+            if resp.status_code == 200:
+                data = resp.json()
+                return {
+                    "roles": data.get("roles", []),
+                    "role_mask": data.get("role_mask", 0),
+                    "permissions": data.get("permissions", []),
+                }
+    except httpx.HTTPError as exc:
+        # Offline / unreachable controller: fall back to local normalized user permissions.
+        logging.getLogger(__name__).debug(
+            "Remote whoami lookup failed (%s); using local fallback.", exc
+        )
+
+    fallback = AuthzContext.from_roles(ctx.user_id, ["user"], active_role=role)
+    return {
+        "roles": sorted(fallback.roles),
+        "role_mask": fallback.role_mask,
+        "permissions": sorted(fallback.permissions),
+    }
 
 
 @app.command("logout")

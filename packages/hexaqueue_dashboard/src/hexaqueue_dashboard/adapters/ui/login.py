@@ -15,6 +15,7 @@ from nicegui import app as nicegui_app
 from nicegui import ui
 from pydantic import SecretStr
 
+from hexaqueue_core.domain.rbac import AuthzContext
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.ui.status import render_live_status_widget
@@ -183,7 +184,12 @@ def open_profile_dialog(
         remain uncluttered. Raw GitHub access tokens are never persisted.
     """
     gh_client = github_client or GitHubDeviceFlowClient()
-    roles_text = ", ".join(sorted(identity.roles)) or "guest"
+    authz_ctx = AuthzContext.from_roles(
+        identity.user_id,
+        identity.roles,
+        explicit_permissions=identity.permissions,
+    )
+    roles_text = ", ".join(sorted(authz_ctx.roles)) or "guest"
     pending_device_code: dict[str, str] = {"code": ""}
 
     with (
@@ -192,6 +198,17 @@ def open_profile_dialog(
     ):
         ui.label("Operator Profile").classes("text-lg font-bold")
         ui.label(f"{identity.user_id} ({roles_text})").classes("text-sm text-grey-4")
+
+        if hasattr(ui, "expansion") and hasattr(ui, "scroll_area"):
+            with (
+                ui.expansion(
+                    f"Effective Permissions ({len(authz_ctx.permissions)})",
+                    icon="verified_user",
+                ).classes("w-full"),
+                ui.scroll_area().classes("max-h-40 w-full"),
+            ):
+                for perm in sorted(authz_ctx.permissions):
+                    ui.label(perm).classes("text-xs font-mono text-grey-3")
 
         ui.separator()
         ui.label("GitHub Identity").classes("text-sm font-semibold")

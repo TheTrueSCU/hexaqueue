@@ -10,6 +10,15 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from hexaqueue_core.domain.rbac import (
+    AuthzContext,
+    Permission,
+    Role,
+    compile_role_mask,
+    effective_permissions_for_mask,
+    normalize_permission,
+)
+
 
 class ExternalUserIdentity(BaseModel):
     """Verified non-secret user profile metadata from an external provider."""
@@ -104,37 +113,84 @@ def evaluate_rbac_permission(
     principal: RbacPrincipal,
     action: str,
     resource_owner: str | None = None,
+    *,
+    resource_project: str | None = None,
+    principal_projects: frozenset[str] = frozenset(),
 ) -> bool:
     """Evaluate whether a principal may perform an action on a resource.
 
     Args:
         principal: Authenticated RbacPrincipal.
-        action: Logical action string (e.g. 'jobs:cancel').
+        action: Logical action string (e.g. 'jobs.cancel' or 'jobs:cancel').
         resource_owner: Optional owner principal_id of the target resource.
+        resource_project: Optional project/tenant ID of the target resource.
+        principal_projects: Projects where the principal holds team_lead scope.
 
     Returns:
         True if permitted, False otherwise.
     """
     if not principal.is_active:
         return False
-    if "admin" in principal.roles or "*" in principal.permissions:
+    norm_action = normalize_permission(action)
+    role_mask = compile_role_mask(principal.roles)
+    effective = effective_permissions_for_mask(role_mask, principal.permissions)
+    if "*" in effective or "admin" in principal.roles:
         return True
-    if f"{action}:any" in principal.permissions:
+    if f"{norm_action}.any" in effective or norm_action in effective:
         return True
-    if action in principal.permissions:
+    if (
+        resource_project is not None
+        and resource_project in principal_projects
+        and f"{norm_action}.project" in effective
+    ):
         return True
     return bool(
         resource_owner is not None
         and resource_owner == principal.principal_id
-        and ("ci" in principal.roles or "user" in principal.roles)
+        and (
+            f"{norm_action}.own" in effective
+            or bool(role_mask & (Role.USER | Role.TEAM_LEAD | Role.OPERATOR))
+        )
+    )
+
+
+def to_authz_context(
+    principal: RbacPrincipal,
+    *,
+    project_ids: frozenset[str] = frozenset(),
+    tenant_id: str | None = None,
+    active_role: str | None = None,
+) -> AuthzContext:
+    """Compile an ``RbacPrincipal`` into a bitmask-backed ``AuthzContext``.
+
+    Args:
+        principal: Persisted RBAC principal record.
+        project_ids: Project/tenant IDs scoped to this principal.
+        tenant_id: Optional primary tenant ID.
+        active_role: Optional step-down active role for UI view switching.
+
+    Returns:
+        Frozen ``AuthzContext`` with compiled ``role_mask`` and permissions.
+    """
+    return AuthzContext.from_roles(
+        principal.principal_id,
+        principal.roles,
+        explicit_permissions=principal.permissions,
+        project_ids=project_ids,
+        tenant_id=tenant_id,
+        active_role=active_role,
     )
 
 
 __all__ = [
+    "AuthzContext",
     "DeviceFlowPollResult",
     "DeviceFlowStartResult",
     "evaluate_rbac_permission",
     "ExternalIdentityLink",
     "ExternalUserIdentity",
+    "Permission",
     "RbacPrincipal",
+    "Role",
+    "to_authz_context",
 ]

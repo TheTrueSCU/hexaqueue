@@ -9,6 +9,17 @@ from pytest_hexaqueue.adapters.client import (
 from pytest_hexaqueue.domain.slice import TestRunSession, TestSliceSpec
 
 
+@pytest.fixture(autouse=True)
+def _clear_github_oidc_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep mocked HTTP client unit tests hermetic inside GitHub Actions runners."""
+    for key in (
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "HEXAQUEUE_GITHUB_OIDC_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
 @pytest.mark.asyncio
 async def test_in_memory_client_lifecycle_and_multi_csp() -> None:
     """Test in-memory simulation client with free-tier multi-CSP simulation."""

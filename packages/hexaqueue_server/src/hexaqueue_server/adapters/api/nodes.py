@@ -5,7 +5,7 @@ Notes/Architectural Intent:
     Content-Addressable Storage (CAS) warm cache indexing, and secure bastion terminal access.
 """
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import (
@@ -25,7 +25,16 @@ from hexaqueue_core.domain.cqrs import (
     RegisterNodeCommand,
 )
 from hexaqueue_core.domain.node import ComputeNodeProfile
-from hexaqueue_server.adapters.api.auth import get_auth_context
+from hexaqueue_core.domain.rbac import (
+    AuthzContext,
+    Permission,
+    redact_native_csp_fields,
+)
+from hexaqueue_server.adapters.api.auth import (
+    get_auth_context,
+    get_authz_context,
+    require_permission,
+)
 from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_worker.domain.pty import PtySessionInfo
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
@@ -47,11 +56,22 @@ def create_nodes_router() -> APIRouter:
     )
     def get_nodes(
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
-    ) -> list[NodeTelemetryPulse]:
-        user_id, is_elevated = auth
-        qry = GetNodesQuery(user_id=user_id, elevate=is_elevated)
-        return _dispatch(pipeline, qry)
+        authz: Annotated[
+            AuthzContext,
+            Depends(require_permission(Permission.NODES_READ, resource_type="nodes")),
+        ],
+    ) -> Any:
+        qry = GetNodesQuery(user_id=authz.principal_id, elevate=authz.is_elevated)
+        result = _dispatch(pipeline, qry)
+        if authz.can_inspect_native:
+            return result
+        return [
+            redact_native_csp_fields(
+                n.model_dump() if hasattr(n, "model_dump") else n,
+                allow_native=False,
+            )
+            for n in result
+        ]
 
     # 2. Node Bastion SSH Terminal
     @router.post(
@@ -62,14 +82,16 @@ def create_nodes_router() -> APIRouter:
     def create_bastion_ssh(
         node_id: str,
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(require_permission(Permission.NODES_SSH, resource_type="node")),
+        ],
     ) -> PtySessionInfo:
-        user_id, is_elevated = auth
         cmd = CreateBastionSessionCommand(
             node_id=node_id,
             session_id=f"bastion-{uuid4().hex[:8]}",
-            user_id=user_id,
-            elevate=is_elevated,
+            user_id=authz.principal_id,
+            elevate=authz.is_elevated,
         )
         return _dispatch(pipeline, cmd)
 
@@ -122,11 +144,16 @@ def create_nodes_router() -> APIRouter:
     )
     def list_compute_nodes(
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
-        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
-    ) -> NodesReport:
-        user_id, is_elevated = auth
-        qry = ListComputeNodesQuery(user_id=user_id, elevate=is_elevated)
-        return _dispatch(pipeline, qry)
+        authz: Annotated[AuthzContext, Depends(get_authz_context)],
+    ) -> Any:
+        qry = ListComputeNodesQuery(
+            user_id=authz.principal_id, elevate=authz.is_elevated
+        )
+        result = _dispatch(pipeline, qry)
+        if authz.can_inspect_native:
+            return result
+        raw = result.model_dump() if hasattr(result, "model_dump") else result
+        return redact_native_csp_fields(raw, allow_native=False)
 
     return router
 
