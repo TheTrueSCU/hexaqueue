@@ -286,6 +286,46 @@ def open_profile_dialog(
                 )
 
         ui.separator()
+        ui.label("Authenticated Workstations").classes("text-sm font-semibold")
+        sessions = auth_manager.rbac_store.list_cli_sessions(identity.user_id)
+        if not sessions:
+            ui.label("No active CLI/workstation sessions").classes(
+                "text-xs text-grey-4"
+            )
+        else:
+            for sess in sessions:
+
+                def _revoke_one(
+                    sid: str = sess.session_id, label: str = sess.device_label
+                ) -> None:
+                    auth_manager.rbac_store.revoke_cli_session(
+                        sid, identity.user_id, datetime.now(UTC).isoformat()
+                    )
+                    ui.notify(f"Disconnected session '{label}'.", type="info")
+                    dialog.close()
+
+                with ui.row().classes(
+                    "w-full items-center justify-between gap-2 text-xs"
+                ):
+                    ui.label(f"{sess.device_label} ({sess.issued_at[:10]})").classes(
+                        "text-grey-3 truncate"
+                    )
+                    ui.button("Disconnect", on_click=_revoke_one).props(
+                        f'dense flat color="negative" aria-label="Disconnect session {sess.device_label}"'
+                    )
+
+            def _revoke_all() -> None:
+                count = auth_manager.rbac_store.revoke_all_cli_sessions(
+                    identity.user_id, datetime.now(UTC).isoformat()
+                )
+                ui.notify(f"Disconnected {count} workstation session(s).", type="info")
+                dialog.close()
+
+            ui.button("Disconnect All", on_click=_revoke_all, icon="link_off").props(
+                'dense color="negative" aria-label="Disconnect all sessions"'
+            )
+
+        ui.separator()
 
         def _open_password() -> None:
             dialog.close()

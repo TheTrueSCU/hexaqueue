@@ -447,3 +447,51 @@ def test_scoped_bot_tokens_and_audit_log_routes(tmp_path: Path) -> None:
     )
     assert revoked.status_code == 200
     assert revoked.json()["revoked"] is True
+
+
+def test_cli_workstation_sessions_and_jti_revocation(tmp_path: Path) -> None:
+    """Verify CLI login creates a tracked session and revocation blocks future JWT use."""
+    store = SqliteRbacPolicyAdapter(tmp_path / "rbac.db")
+    mgr = DashboardAuthManager(
+        jwt_secret="test-jwt-secret-key-at-least-32-bytes-long",
+        rbac_store=store,
+        admin_user="rjdw",
+        admin_password_hash=Pbkdf2PasswordHasher().hash_password("admin-pass"),
+    )
+    app = FastAPI()
+    app.state.auth_manager = mgr
+    app.include_router(create_auth_router(), prefix="/dashboard")
+    client = TestClient(app)
+
+    login_resp = client.post(
+        "/dashboard/auth/login",
+        json={
+            "username": "rjdw",
+            "password": "admin-pass",
+            "device_label": "thinkpad-x1 (default)",
+        },
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    assert login_resp.status_code == 200
+    jwt_token = login_resp.json()["access_token"]
+    headers = {
+        "X-Forwarded-Proto": "https",
+        "Authorization": f"Bearer {jwt_token}",
+    }
+
+    sessions_resp = client.get("/dashboard/auth/me/sessions", headers=headers)
+    assert sessions_resp.status_code == 200
+    sessions = sessions_resp.json()
+    assert len(sessions) == 1
+    assert sessions[0]["device_label"] == "thinkpad-x1 (default)"
+    sid = sessions[0]["session_id"]
+
+    # Revoke the session -> subsequent JWT usage fails closed with 401
+    revoke_resp = client.post(
+        f"/dashboard/auth/me/sessions/{sid}/revoke", headers=headers
+    )
+    assert revoke_resp.status_code == 200
+    assert revoke_resp.json()["revoked"] is True
+
+    me_after = client.get("/dashboard/auth/me", headers=headers)
+    assert me_after.status_code == 401

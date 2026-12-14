@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry
+from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
 from hexaqueue_dashboard.domain.rbac import (
     DeviceFlowPollResult,
     DeviceFlowStartResult,
@@ -180,6 +180,62 @@ class RbacPolicyPort(ABC):
         Returns:
             List of AuditLogEntry records ordered most-recent first.
         """
+
+    @abstractmethod
+    def create_cli_session(self, session: CliSessionRecord) -> None:
+        """Persist an authenticated CLI/workstation session record.
+
+        Args:
+            session: CliSessionRecord bound to an existing principal.
+
+        Raises:
+            KeyError: If ``session.principal_id`` does not exist.
+        """
+
+    @abstractmethod
+    def list_cli_sessions(
+        self, principal_id: str, *, include_revoked: bool = False
+    ) -> list[CliSessionRecord]:
+        """List CLI/workstation sessions for a principal.
+
+        Args:
+            principal_id: Owning principal identifier.
+            include_revoked: Whether to include revoked sessions.
+
+        Returns:
+            List of CliSessionRecord ordered by issued_at descending.
+        """
+
+    @abstractmethod
+    def revoke_cli_session(
+        self, session_id: str, principal_id: str, revoked_at: str
+    ) -> bool:
+        """Revoke a single CLI/workstation session owned by ``principal_id``.
+
+        Args:
+            session_id: Target session identifier.
+            principal_id: Owning principal identifier (prevents cross-user revocation).
+            revoked_at: ISO-8601 UTC revocation timestamp.
+
+        Returns:
+            True if an active session was revoked, False otherwise.
+        """
+
+    @abstractmethod
+    def revoke_all_cli_sessions(self, principal_id: str, revoked_at: str) -> int:
+        """Revoke all active CLI/workstation sessions for ``principal_id``.
+
+        Args:
+            principal_id: Owning principal identifier.
+            revoked_at: ISO-8601 UTC revocation timestamp.
+
+        Returns:
+            Count of sessions revoked.
+        """
+
+    @abstractmethod
+    def is_jti_revoked(self, jti: str) -> bool:
+        """Return True if a JWT ``jti`` corresponds to a revoked session."""
 
 
 class ExternalIdentityProviderPort(ABC):

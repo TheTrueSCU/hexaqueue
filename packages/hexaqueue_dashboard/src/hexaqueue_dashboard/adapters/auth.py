@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import secrets
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import uuid4
@@ -28,6 +29,7 @@ from hexaqueue_core.domain.rbac import (
     ApiTokenSpec,
     AuditLogEntry,
     AuthzContext,
+    CliSessionRecord,
     Permission,
 )
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
@@ -56,6 +58,11 @@ class LoginRequest(BaseModel):
     )
     password: SecretStr = Field(
         ..., min_length=1, description="Web/API credential secret (redacted in logs)"
+    )
+    device_label: str | None = Field(
+        default=None,
+        max_length=256,
+        description="Optional non-secret workstation/hostname label for CLI sessions",
     )
 
 
@@ -200,6 +207,19 @@ class AuditLogEntryResponse(BaseModel):
     outcome: str
     reason: str
     metadata: dict[str, Any]
+
+
+class CliSessionResponse(BaseModel):
+    """Non-secret metadata for an authenticated CLI/workstation session."""
+
+    session_id: str
+    principal_id: str
+    device_label: str
+    issued_at: str
+    expires_at: str
+    last_seen_at: str
+    revoked_at: str | None
+    is_active: bool
 
 
 def is_https_request(request: Request) -> bool:
@@ -424,16 +444,19 @@ class DashboardAuthManager:
         self._rbac_store.upsert_principal(updated)
         return updated
 
-    def issue_token(self, identity: Identity) -> str:
+    def issue_token(self, identity: Identity, *, jti: str | None = None) -> str:
         """Issue a signed JWT for an authenticated Identity.
 
         Args:
             identity: Verified Identity object.
+            jti: Optional JWT token identifier for session revocation tracking.
 
         Returns:
             Signed JWT string.
         """
-        return self._jwt.create_token(identity)
+        effective_jti = jti or uuid4().hex
+        merged_claims = {**(identity.claims or {}), "jti": effective_jti}
+        return self._jwt.create_token(replace(identity, claims=merged_claims))
 
     def verify_token(self, token: str) -> Identity:
         """Verify a JWT string and return the decoded Identity.
@@ -445,15 +468,22 @@ class DashboardAuthManager:
             Verified Identity object.
 
         Raises:
-            HTTPException: 401 Unauthorized if token is invalid or expired.
+            HTTPException: 401 Unauthorized if token is invalid, expired, or revoked.
         """
         try:
-            return self._jwt.verify_token(token)
+            identity = self._jwt.verify_token(token)
         except AuthError as exc:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=f"Invalid or expired authentication token: {exc}",
             ) from exc
+        jti = str((identity.claims or {}).get("jti") or "")
+        if jti and self._rbac_store.is_jti_revoked(jti):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication session has been revoked.",
+            )
+        return identity
 
 
 def extract_bearer_or_cookie_token(request: Request) -> str | None:
@@ -579,7 +609,21 @@ def create_auth_router(
         identity = manager.authenticate_user(
             payload.username, payload.password.get_secret_value()
         )
-        token = manager.issue_token(identity)
+        jti = uuid4().hex
+        token = manager.issue_token(identity, jti=jti)
+        if payload.device_label and payload.device_label.strip():
+            now = datetime.now(UTC)
+            manager.rbac_store.create_cli_session(
+                CliSessionRecord(
+                    session_id=f"sess-{uuid4().hex[:12]}",
+                    principal_id=identity.user_id,
+                    device_label=payload.device_label.strip()[:256],
+                    jti=jti,
+                    issued_at=now.isoformat(),
+                    expires_at=(now + timedelta(hours=1)).isoformat(),
+                    last_seen_at=now.isoformat(),
+                )
+            )
         response.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=token,
@@ -1021,6 +1065,60 @@ def _register_token_and_audit_routes(
         entries = manager.rbac_store.list_audit_events(actor_id=actor_id, limit=limit)
         return [AuditLogEntryResponse(**e.model_dump()) for e in entries]
 
+    @router.get(
+        "/me/sessions",
+        response_model=list[CliSessionResponse],
+        summary="List active CLI/workstation sessions for the authenticated user",
+    )
+    def list_my_sessions(
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> list[CliSessionResponse]:
+        identity = require_authenticated(request, manager)
+        sessions = manager.rbac_store.list_cli_sessions(identity.user_id)
+        return [
+            CliSessionResponse(
+                session_id=s.session_id,
+                principal_id=s.principal_id,
+                device_label=s.device_label,
+                issued_at=s.issued_at,
+                expires_at=s.expires_at,
+                last_seen_at=s.last_seen_at,
+                revoked_at=s.revoked_at,
+                is_active=s.is_active,
+            )
+            for s in sessions
+        ]
+
+    @router.post(
+        "/me/sessions/{session_id}/revoke",
+        summary="Revoke a single CLI/workstation session",
+    )
+    def revoke_my_session(
+        session_id: str,
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> dict[str, Any]:
+        identity = require_authenticated(request, manager)
+        revoked = manager.rbac_store.revoke_cli_session(
+            session_id, identity.user_id, datetime.now(UTC).isoformat()
+        )
+        return {"revoked": revoked, "session_id": session_id}
+
+    @router.post(
+        "/me/sessions/revoke-all",
+        summary="Revoke all active CLI/workstation sessions for the caller",
+    )
+    def revoke_all_my_sessions(
+        request: Request,
+        manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
+    ) -> dict[str, Any]:
+        identity = require_authenticated(request, manager)
+        count = manager.rbac_store.revoke_all_cli_sessions(
+            identity.user_id, datetime.now(UTC).isoformat()
+        )
+        return {"revoked_count": count}
+
 
 __all__ = [
     "ApiTokenCreateRequest",
@@ -1028,6 +1126,7 @@ __all__ = [
     "ApiTokenSummaryResponse",
     "AuditLogEntryResponse",
     "AuthStatusResponse",
+    "CliSessionResponse",
     "create_auth_router",
     "DashboardAuthManager",
     "default_identity_providers",

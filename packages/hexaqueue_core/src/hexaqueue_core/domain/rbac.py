@@ -558,6 +558,26 @@ class ApiTokenSpec(BaseModel):
     is_active: bool = Field(default=True, description="Whether token is active")
 
 
+class CliSessionRecord(BaseModel):
+    """Authenticated CLI/workstation session record linked to a JWT ``jti``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    session_id: str = Field(..., min_length=1, description="Unique session ID")
+    principal_id: str = Field(..., min_length=1, description="Owning principal ID")
+    device_label: str = Field(
+        ..., min_length=1, description="Workstation hostname / context label"
+    )
+    jti: str = Field(..., min_length=1, description="Unique JWT token ID")
+    issued_at: str = Field(..., min_length=1, description="ISO-8601 UTC issued time")
+    expires_at: str = Field(..., min_length=1, description="ISO-8601 UTC expiry time")
+    last_seen_at: str = Field(..., min_length=1, description="ISO-8601 UTC last seen")
+    revoked_at: str | None = Field(
+        default=None, description="ISO-8601 UTC revocation timestamp if revoked"
+    )
+    is_active: bool = Field(default=True, description="Whether session is active")
+
+
 class AuditLogEntry(BaseModel):
     """Structured authorization and mutation audit ledger record."""
 
@@ -616,6 +636,7 @@ __all__ = [
     "ApiTokenSpec",
     "AuditLogEntry",
     "AuthzContext",
+    "CliSessionRecord",
     "compile_role_mask",
     "effective_permissions_for_mask",
     "NATIVE_CSP_FIELDS",
