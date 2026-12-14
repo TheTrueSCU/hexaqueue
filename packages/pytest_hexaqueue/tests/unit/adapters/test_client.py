@@ -356,11 +356,11 @@ async def test_client_cancel_run_async_sync_and_in_memory(
     assert fail_sync is False
     assert (
         "ASYNC_POST",
-        "http://mocked-hexaqueue:8000/api/v1/test/runs/sess-123/cancel",
+        "http://mocked-hexaqueue:8000/v1/test/runs/sess-123/cancel",
     ) in calls
     assert (
         "SYNC_POST",
-        "http://mocked-hexaqueue:8000/api/v1/test/runs/sess-456/cancel",
+        "http://mocked-hexaqueue:8000/v1/test/runs/sess-456/cancel",
     ) in calls
 
     mem = InMemoryTestDispatchClient()

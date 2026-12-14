@@ -155,6 +155,7 @@ class GitWorkspaceArchiver(WorkspaceArchiverPort):
                     tarinfo.uname = ""
                     tarinfo.gname = ""
                     tarinfo.mtime = 0
+                    tarinfo.mode = 0o755 if (tarinfo.mode & 0o111) else 0o644
                     if tarinfo.isreg():
                         with abs_path.open("rb") as f:
                             tar.addfile(tarinfo, f)

@@ -60,3 +60,18 @@ def test_generic_archiver_deterministic_gzip_header_and_sha256(tmp_path: Path) -
     assert bytes1[4:8] == b"\x00\x00\x00\x00"
     assert bytes1 == bytes2
     assert sha1 == sha2
+
+
+def test_generic_archiver_normalizes_non_exec_file_modes(tmp_path: Path) -> None:
+    """Verify umask differences (0o640 vs 0o644) yield identical archive SHA-256."""
+    mod_file = tmp_path / "module.py"
+    mod_file.write_text("VALUE = 1\n", encoding="utf-8")
+    archiver = GenericWorkspaceArchiver()
+
+    mod_file.chmod(0o640)
+    _, sha_640 = archiver.archive_workspace(tmp_path)
+
+    mod_file.chmod(0o644)
+    _, sha_644 = archiver.archive_workspace(tmp_path)
+
+    assert sha_640 == sha_644
