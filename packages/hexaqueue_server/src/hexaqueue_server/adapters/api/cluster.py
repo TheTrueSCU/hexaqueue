@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 import asyncio
 import hashlib
 import os
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import (
@@ -65,6 +66,11 @@ from hexaqueue_core.domain.cqrs import (
     UpdateUserNotificationPreferencesCommand,
 )
 from hexaqueue_core.domain.explainability import FairShareTreeReport
+from hexaqueue_core.domain.infra_logs import (
+    InfraLogQuery,
+    InfraLogQueryResult,
+    InfraLogSource,
+)
 from hexaqueue_core.domain.notification import (
     NotificationAlertCategory,
     NotificationOwnershipScope,
@@ -84,6 +90,7 @@ from hexaqueue_core.domain.settings import (
     SettingSource,
     resolve_precedence_mode,
 )
+from hexaqueue_core.ports.infra_logs import InfraLogQueryPort
 from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_server.adapters.api.auth import (
     get_auth_context,
@@ -91,6 +98,7 @@ from hexaqueue_server.adapters.api.auth import (
     require_permission,
 )
 from hexaqueue_server.adapters.api.common import _dispatch
+from hexaqueue_server.adapters.cloud.oci_logs import OciInfraLogQueryAdapter
 from hexaqueue_server.domain.autoscaler import CreditPacingPolicy
 from hexaqueue_server.domain.config import CollateralGcConfig, ServerConfig
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
@@ -1234,7 +1242,72 @@ def create_cluster_router() -> APIRouter:
         }
 
     _register_authz_whoami_route(router)
+    _register_infra_logs_route(router)
     return router
+
+
+def _resolve_infra_log_query_port(request: Request) -> InfraLogQueryPort:
+    """Resolve InfraLogQueryPort from app.state or construct default OCI adapter."""
+    port = getattr(request.app.state, "infra_log_query_port", None)
+    if isinstance(port, InfraLogQueryPort):
+        return port
+    return OciInfraLogQueryAdapter()
+
+
+def _register_infra_logs_route(router: APIRouter) -> None:
+    """Register ``GET /cluster/infra-logs`` on the cluster API router."""
+
+    @router.get(
+        "/cluster/infra-logs",
+        response_model=InfraLogQueryResult,
+        summary="Query read-only infrastructure logs (worker journald & subnet flow logs)",
+    )
+    async def get_cluster_infra_logs(
+        request: Request,
+        _authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(Permission.LOGS_READ_ANY, resource_type="cluster")
+            ),
+        ],
+        source: InfraLogSource = Query(
+            default=InfraLogSource.ALL,
+            description="Filter by worker_journal, flow_log, or all",
+        ),
+        node_id: str | None = Query(
+            default=None, description="Optional worker node ID or hostname filter"
+        ),
+        ip_address: str | None = Query(
+            default=None, description="Optional IP address filter"
+        ),
+        text: str | None = Query(
+            default=None, description="Optional plain-text substring filter"
+        ),
+        since: datetime | None = Query(
+            default=None, description="Inclusive UTC start timestamp (ISO 8601)"
+        ),
+        until: datetime | None = Query(
+            default=None, description="Inclusive UTC end timestamp (ISO 8601)"
+        ),
+        limit: int = Query(default=100, ge=1, le=1000),
+    ) -> InfraLogQueryResult:
+        try:
+            query = InfraLogQuery(
+                source=source,
+                node_id=node_id,
+                ip_address=ip_address,
+                text=text,
+                since=since,
+                until=until,
+                limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+        port = _resolve_infra_log_query_port(request)
+        return await port.query_logs(query)
 
 
 def _register_authz_whoami_route(router: APIRouter) -> None:

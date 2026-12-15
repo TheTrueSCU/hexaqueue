@@ -18,7 +18,9 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -2155,6 +2157,134 @@ def metrics_cmd(
         console.print(wtable)
 
 
+def _parse_since_option(since: str | None) -> str | None:
+    """Convert relative shorthand (e.g. 15m, 1h, 2d) or ISO timestamp to ISO 8601 UTC."""
+    if not since:
+        return None
+    raw = since.strip()
+    if not raw:
+        return None
+    unit_seconds = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    suffix = raw[-1].lower()
+    if suffix in unit_seconds and raw[:-1].isdigit():
+        delta = timedelta(seconds=int(raw[:-1]) * unit_seconds[suffix])
+        return (datetime.now(UTC) - delta).isoformat()
+    return raw
+
+
+@app.command("logs")
+def logs_cmd(
+    url: str = typer.Option(
+        "http://127.0.0.1:8000",
+        "--url",
+        envvar="HEXAQUEUE_SERVER_URL",
+        help="Hexaqueue controller base URL",
+    ),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_ADMIN_TOKEN",
+        help="Bearer auth token",
+    ),
+    node: str | None = typer.Option(
+        None,
+        "--node",
+        help="Filter by worker node ID or hostname",
+    ),
+    source: str = typer.Option(
+        "all",
+        "--source",
+        help="Log source filter: all, worker_journal, or flow_log",
+    ),
+    ip: str | None = typer.Option(
+        None,
+        "--ip",
+        help="Filter by source/destination IP address",
+    ),
+    text: str | None = typer.Option(
+        None,
+        "--text",
+        help="Plain-text substring filter",
+    ),
+    since: str | None = typer.Option(
+        None,
+        "--since",
+        help="Start time (relative like 15m, 1h, 2d or ISO 8601 UTC timestamp)",
+    ),
+    limit: int = typer.Option(
+        100,
+        "--limit",
+        min=1,
+        max=1000,
+        help="Maximum number of log entries to return",
+    ),
+    format_str: str = format_option(),
+) -> None:
+    """Query read-only infrastructure logs (worker journald & subnet flow logs).
+
+    Notes/Architectural Intent:
+        Delegates to GET /v1/cluster/infra-logs on the controller so operators
+        can inspect post-termination worker logs without direct cloud read IAM.
+    """
+    fmt = resolve_format(format_str)
+    params: dict[str, Any] = {"source": source, "limit": limit}
+    if node:
+        params["node_id"] = node
+    if ip:
+        params["ip_address"] = ip
+    if text:
+        params["text"] = text
+    resolved_since = _parse_since_option(since)
+    if resolved_since:
+        params["since"] = resolved_since
+
+    query_string = urllib.parse.urlencode(params)
+    data = _cluster_api_request(
+        "GET",
+        url,
+        f"/v1/cluster/infra-logs?{query_string}",
+        token=token,
+        timeout=15.0,
+    )
+    if fmt == "json":
+        typer.echo(json.dumps(data, indent=2))
+        return
+
+    enabled = bool(data.get("enabled", False))
+    provider = str(data.get("provider", "none"))
+    status_msg = str(data.get("status_message", ""))
+    entries = data.get("entries", [])
+    if not enabled:
+        console.print(
+            Panel(
+                status_msg or "Infrastructure log search is disabled.",
+                title=f"Infra Logs ({provider})",
+                border_style="yellow",
+            )
+        )
+        return
+    if not entries:
+        console.print(f"[dim]No infrastructure log entries found ({provider}).[/dim]")
+        return
+
+    table = Table(title=f"Infrastructure Logs ({provider})")
+    table.add_column("Timestamp", style="cyan", no_wrap=True)
+    table.add_column("Source", style="magenta", no_wrap=True)
+    table.add_column("Node / IP", style="green")
+    table.add_column("Level", style="yellow", no_wrap=True)
+    table.add_column("Message")
+    for entry in entries:
+        node_or_ip = str(entry.get("node_id") or entry.get("ip_address") or "-")
+        table.add_row(
+            str(entry.get("timestamp", "")),
+            str(entry.get("source", "")),
+            node_or_ip,
+            str(entry.get("level") or "-"),
+            str(entry.get("message", "")),
+        )
+    console.print(table)
+
+
 __all__ = [
     "app",
     "budget_app",
@@ -2166,6 +2296,7 @@ __all__ = [
     "intake_resume_cmd",
     "intake_status_cmd",
     "journal_cmd",
+    "logs_cmd",
     "metrics_cmd",
     "notify_app",
     "notify_prefs_set_cmd",

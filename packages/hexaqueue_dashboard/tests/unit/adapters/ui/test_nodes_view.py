@@ -644,3 +644,32 @@ def test_multi_pool_burst_table_and_non_strobing_provisioning(
     assert pool_tbl.updated is True
     assert len(node_tbl.rows) == 2
     assert pool_tbl.rows[0]["circuit_state"] == "OPEN (40s) · trips=2"
+
+
+def test_format_infra_logs_plain_text() -> None:
+    """Verify _format_infra_logs_plain_text handles disabled and populated states."""
+    from datetime import UTC, datetime
+
+    from hexaqueue_core.domain.infra_logs import (
+        InfraLogEntry,
+        InfraLogQueryResult,
+        InfraLogSource,
+    )
+
+    disabled_res = nodes_mod._format_infra_logs_plain_text(
+        InfraLogQueryResult(enabled=False, provider="oci", status_message="disabled")
+    )
+    assert disabled_res == "disabled"
+
+    entry = InfraLogEntry(
+        timestamp=datetime(2026, 12, 14, 12, 0, 0, tzinfo=UTC),
+        source=InfraLogSource.WORKER_JOURNAL,
+        node_id="worker-a1-1",
+        level="INFO",
+        message="Lease acquired",
+    )
+    populated_res = nodes_mod._format_infra_logs_plain_text(
+        InfraLogQueryResult(enabled=True, provider="oci", entries=(entry,))
+    )
+    assert "worker-a1-1" in populated_res
+    assert "Lease acquired" in populated_res
