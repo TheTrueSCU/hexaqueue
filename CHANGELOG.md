@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## v0.15.0 (2026-12-14)
+
+### Multi-User RBAC, Zero-Trust Auth, CLI Presenter Registry & Branded PWA Offline Screen
+
+* **Bitmask RBAC, OPA/OpenFGA, Scoped Bot Tokens & Session Management (`hexaqueue_core`, `hexaqueue_server`, `hexaqueue_dashboard`, `hexaqueue_cli`, `#181`, `#336`, `#341`, `#342`)**:
+  * Implemented 8 human roles (`guest`, `viewer`, `user`, `team_lead`, `finops`, `auditor`, `operator`, `admin`) via `Role(IntFlag)`, 54 dot-notation permissions, `hexastack-db` Alembic migrations (`0001`–`0003`), OPA/OpenFGA + OpenFeature integration, `csp.inspect_native` DTO redaction, scoped bot tokens (`hxq_<prefix>.<secret>`), and `RBAC.md`.
+  * Added CLI/workstation session tracking (`0003_cli_sessions`) with OS/IP/user, admin-all view, and Suspend/Resume/Revoke in the Profile modal and API (`#335`, `#341`).
+  * Replaced binary `User` / `Admin` `<fieldset>` boxes on the Dashboard with a permission-gated flat tab bar driven by `AuthzContext`, migrated `/v1/cluster/settings*` and `/v1/budget/strategy` to `require_permission(...)`, and added 8-role parameterized RBAC tests (`#342`).
+* **Provider-Agnostic External Identity Linking & Fail-Closed GitHub OIDC Attribution (`hexaqueue_core`, `hexaqueue_server`, `hexaqueue_dashboard`, `pytest_hexaqueue`, `#324`, `#332`)**:
+  * Added `hxq_principal_external_identities` across Memory/SQLite/Oracle ADB, `ExternalIdentityProviderPort`, RFC 8628 `GitHubDeviceFlowClient`, `/auth/me/{provider}/device-{start,poll}`, and Profile modal linking (`#324`).
+  * Wired fail-closed GitHub OIDC JWT verification (`ExternalIdentityResolverPort`, `GitHubOidcVerifier`, `X-Hexaqueue-GitHub-OIDC`, `id-token: write`) for CI submission attribution and `"mine"` notification scoping (`#332`).
+* **CLI Multi-Cluster Contexts & `@presenter` / `PresenterRegistry` (`hexaqueue_cli`, `hexaqueue_server`, `#252`, `#208`, `#333`, `#334`, `#342`)**:
+  * Added `~/.config/hexaqueue/contexts.toml` (`0600`), `hq context`, `hq auth {login,whoami,logout}`, federated `hq node list --all-clusters`, `hq --role` (`ContextVar`), and `X-Hexaqueue-Token` forwarding (`#252`, `#333`, `#334`, `#342`).
+  * Adopted `hexastack_cqrs` `@presenter` and `PresenterRegistry` across `Generic` response DTOs and all CLI presentation call sites (`#208`, `#342`).
+* **OCI IAM Hardening, Tailscale Hardening & Branded PWA Offline Screen (`deploy/tofu/oci`, `deploy/tailscale`, `hexaqueue_dashboard`, `#311`, `#313`, `#326`, `#328`, `#343`)**:
+  * Narrowed `hq-controller-dg` / `hq-worker-dg`, added opt-in free-tier OCI Logging/Monitoring + `$30/mo` budget guardrail and filtered worker `journald` shipper (`#311`, `#326`).
+  * Added Tailscale UDP `41641` NSG rule, least-privilege `deploy/tailscale/policy.hujson`, and hardening runbook (`#328`).
+  * Adopted `hexastack-ui>=0.14.1`, mitigated `orjson` CVEs (`PYSEC-2026-4403..4406`) via `meteorjson[orjson]` + `exclude-dependencies = ["orjson"]`, and mounted the branded `/dashboard/offline.html` PWA fallback screen (`#313`, `#343`).
+* **Tutorials & CI Stability (`docs/tutorials`, `.github/workflows`, `#321`, `#325`, `#329`, `#330`, `#337`, `#338`, `#344`)**:
+  * Added Tutorial 4 (Distributed Pytest & Mutation Testing on GitHub Actions) and Tutorial 5 (Zero-Trust Operator Console) (`#344`).
+  * Fixed CI duration breakdown (`#321`, `#329`), CAS `/v1` lookup path + `tarinfo.mode` (`#337`, `#338`), mutation slice splitting (`slices: "8"`), and deterministic E2E UI settle helpers (`#325`, `#330`).
+
 ## v0.14.0 (2026-12-12)
 
 ### Flow Metrics, Responsive PWA Dashboard, Gantt Timeline, Multi-Pool Observability & Unified `node24` Action

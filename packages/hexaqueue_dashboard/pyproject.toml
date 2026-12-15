@@ -1,6 +1,6 @@
 [project]
 name = "hexaqueue-dashboard"
-version = "0.14.0"
+version = "0.15.0"
 description = "Hexaqueue Dashboard - Modern web interface, cluster visualizer, and operator console"
 readme = "README.md"
 license = "Apache-2.0"
