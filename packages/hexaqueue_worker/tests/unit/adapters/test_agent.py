@@ -16,6 +16,7 @@ import sys
 import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -865,3 +866,42 @@ async def test_execute_slice_cleans_up_workspace_in_finally(tmp_path: Path) -> N
     report = await agent.execute_slice(lease)
     assert report.exit_code == 0
     assert not (scratch_root / "sess-cleanup").exists()
+
+
+def test_worker_agent_workstation_headers_and_throttling(monkeypatch: Any) -> None:
+    """Verify WorkerAgentConfig auth_token headers and workstation CPU/mem throttling."""
+    cfg = WorkerAgentConfig(
+        controller_url="https://ctrl.example.com",
+        auth_token="tok-secret",
+        labels={"pool": "laptop", "workstation": "true"},
+        max_jobs=2,
+        max_cpu_pct=40.0,
+        max_memory_mb=8192,
+    )
+    agent = WorkerAgent(config=cfg)
+    headers = agent._headers()
+    assert headers["authorization"] == "Bearer tok-secret"
+
+    monkeypatch.setattr(
+        agent,
+        "_collect_host_telemetry",
+        lambda: {"cpu_utilization_pct": 55.0, "memory_used_mb": 4096},
+    )
+    throttled_cpu = agent._should_throttle_polling()
+    assert throttled_cpu is True
+
+    monkeypatch.setattr(
+        agent,
+        "_collect_host_telemetry",
+        lambda: {"cpu_utilization_pct": 10.0, "memory_used_mb": 9000},
+    )
+    throttled_mem = agent._should_throttle_polling()
+    assert throttled_mem is True
+
+    monkeypatch.setattr(
+        agent,
+        "_collect_host_telemetry",
+        lambda: {"cpu_utilization_pct": 10.0, "memory_used_mb": 4096},
+    )
+    throttled_ok = agent._should_throttle_polling()
+    assert throttled_ok is False

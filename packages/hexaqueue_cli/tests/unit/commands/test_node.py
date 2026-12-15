@@ -1,5 +1,6 @@
 """Unit tests for hq node CLI commands."""
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -132,3 +133,88 @@ def test_cli_node_commands_forward_url() -> None:
     assert mock_cls.call_count == 2
     assert mock_cls.call_args_list[0].kwargs == {"controller_url": "http://ctrl:8000"}
     assert mock_cls.call_args_list[1].kwargs == {"controller_url": "http://ctrl:8000"}
+
+
+def test_node_join_resolves_context_and_runs_worker(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Verify hq node join resolves active context, sets labels, and invokes WorkerAgent."""
+    from hexaqueue_cli.domain.contexts import ClusterContext
+
+    pid_file = tmp_path / "workstation-worker.pid"
+    monkeypatch.setenv("HEXAQUEUE_WORKSTATION_PID_FILE", str(pid_file))
+
+    ctx = ClusterContext(
+        name="prod",
+        controller_url="https://ctrl.tail.ts.net",
+        user_id="rjdw",
+        token="secret-worker-tok",
+    )
+    captured_configs: list[Any] = []
+
+    class _FakeWorkerAgent:
+        def __init__(self, config: Any) -> None:
+            captured_configs.append(config)
+
+        def stop(self) -> None:
+            pass
+
+        async def run(self) -> None:
+            assert pid_file.is_file()
+
+    with (
+        patch("hexaqueue_cli.commands.node.resolve_active_context", return_value=ctx),
+        patch("hexaqueue_cli.commands.node.WorkerAgent", _FakeWorkerAgent),
+    ):
+        res = runner.invoke(
+            app,
+            [
+                "node",
+                "join",
+                "--context",
+                "prod",
+                "--pool",
+                "laptop",
+                "--max-jobs",
+                "2",
+                "--container",
+                "--max-cpu-pct",
+                "65",
+                "--max-memory-mb",
+                "4096",
+                "--worker-id",
+                "laptop-1",
+            ],
+        )
+
+    assert res.exit_code == 0
+    assert len(captured_configs) == 1
+    cfg = captured_configs[0]
+    assert cfg.controller_url == "https://ctrl.tail.ts.net"
+    assert cfg.auth_token == "secret-worker-tok"
+    assert cfg.worker_id == "laptop-1"
+    assert cfg.max_jobs == 2
+    assert cfg.max_cpu_pct == 65.0
+    assert cfg.max_memory_mb == 4096
+    assert cfg.labels["pool"] == "laptop"
+    assert cfg.labels["workstation"] == "true"
+    assert cfg.labels["container_isolation"] == "true"
+    assert not pid_file.exists()
+
+
+def test_node_leave_handles_missing_and_stale_pid(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Verify hq node leave handles missing or stale PID files cleanly."""
+    pid_file = tmp_path / "workstation-worker.pid"
+    monkeypatch.setenv("HEXAQUEUE_WORKSTATION_PID_FILE", str(pid_file))
+
+    res_missing = runner.invoke(app, ["node", "leave"])
+    assert res_missing.exit_code == 0
+    assert "No active workstation worker PID file" in res_missing.output
+
+    pid_file.write_text("999999", encoding="utf-8")
+    with patch("os.kill", side_effect=ProcessLookupError):
+        res_stale = runner.invoke(app, ["node", "leave"])
+    assert res_stale.exit_code == 0
+    assert not pid_file.exists()

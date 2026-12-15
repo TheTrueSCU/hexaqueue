@@ -1663,8 +1663,88 @@ Usage: hq node [OPTIONS] COMMAND [ARGS]...
 │ --help        <bool>  Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ list  List registered compute worker nodes and their telemetry pulses.       │
-│ ssh   Open an administrative bastion terminal session on a worker node.      │
+│ list   List registered compute worker nodes and their telemetry pulses.      │
+│ ssh    Open an administrative bastion terminal session on a worker node.     │
+│ join   Attach this workstation as a pull-based worker node to a Hexaqueue    │
+│        cluster.                                                              │
+│ leave  Signal a running workstation pull-worker to drain and exit cleanly.   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq node join`
+
+```text
+Usage: hq node join [OPTIONS]
+
+ Attach this workstation as a pull-based worker node to a Hexaqueue cluster.
+
+ Notes/Architectural Intent:
+ Uses outbound HTTP polling against SliceLeaseCoordinator so workstations
+ behind NAT or Tailscale can execute slices without opening inbound ports.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --context               -c      <str>                  Named cluster context │
+│                                                        from contexts.toml    │
+│ --url,--controller-url          <str>                  Remote Hexaqueue      │
+│                                                        controller URL (or    │
+│                                                        set                   │
+│                                                        HEXAQUEUE_CONTROLLER… │
+│                                                        / HEXAQUEUE_URL).     │
+│ --token                         <str>                  Bearer or             │
+│                                                        worker-scoped token   │
+│                                                        override              │
+│                                                        [env var:             │
+│                                                        HEXAQUEUE_TOKEN]      │
+│ --pool                          <str>                  Worker pool label     │
+│                                                        (e.g. workstation,    │
+│                                                        laptop)               │
+│                                                        [default:             │
+│                                                        workstation]          │
+│ --max-jobs,--concurre…          <int range>            Maximum concurrent    │
+│                                 [1<=x<=16]             leased jobs/slices on │
+│                                                        this workstation      │
+│                                                        [default: 1]          │
+│ --container                     <bool>                 Advertise container   │
+│                                                        isolation capability  │
+│                                                        on this workstation   │
+│ --max-cpu-pct                   <float range>          Pause lease polling   │
+│                                 [1.0<=x<=100.0]        when local CPU        │
+│                                                        utilization exceeds   │
+│                                                        this percentage       │
+│ --max-memory-mb                 <int range> [x>=256]   Pause lease polling   │
+│                                                        when local used       │
+│                                                        memory exceeds this   │
+│                                                        MB threshold          │
+│ --idle-only                     <bool>                 Pause lease polling   │
+│                                                        when local            │
+│                                                        workstation CPU       │
+│                                                        utilization exceeds   │
+│                                                        50%                   │
+│ --idle-timeout                  <float range>          Seconds of inactivity │
+│                                 [x>=0.0]               before exiting (0     │
+│                                                        stays attached until  │
+│                                                        stopped)              │
+│                                                        [default: 0.0]        │
+│ --worker-id                     <str>                  Optional explicit     │
+│                                                        worker ID             │
+│ --help                          <bool>                 Show this message and │
+│                                                        exit.                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq node leave`
+
+```text
+Usage: hq node leave [OPTIONS]
+
+ Signal a running workstation pull-worker to drain and exit cleanly.
+
+ Notes/Architectural Intent:
+ Sends SIGTERM to the local workstation worker PID recorded by
+ ``hq node join`` so active leases drain before process exit.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

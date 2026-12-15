@@ -354,11 +354,17 @@ class WorkerAgentConfig:
 
     controller_url: str = "http://localhost:8001"
     join_token: str | None = None
+    auth_token: str | None = None
     worker_id: str = field(default_factory=lambda: f"worker-{uuid4().hex[:8]}")
     hostname: str | None = None
     ip_address: str | None = None
     ocpus: int = 1
     memory_mb: int = 6144
+    labels: dict[str, str] = field(default_factory=dict)
+    max_jobs: int = 1
+    max_cpu_pct: float | None = None
+    max_memory_mb: int | None = None
+    idle_only: bool = False
     heartbeat_interval_seconds: float = 15.0
     poll_timeout_seconds: float = 10.0
     idle_timeout_seconds: float = 180.0
@@ -444,11 +450,36 @@ class WorkerAgent:
         self._stop_event = asyncio.Event()
 
     def _headers(self) -> dict[str, str]:
-        """Construct HTTP headers with optional join token."""
+        """Construct HTTP headers with optional join or bearer auth token."""
         headers = {"content-type": "application/json"}
         if self.config.join_token:
             headers["x-hexaqueue-join-token"] = self.config.join_token
+        if self.config.auth_token:
+            headers["authorization"] = f"Bearer {self.config.auth_token}"
         return headers
+
+    def _should_throttle_polling(self) -> bool:
+        """Return True if local host CPU or memory exceeds workstation thresholds."""
+        cpu_limit = self.config.max_cpu_pct
+        if cpu_limit is None and self.config.idle_only:
+            cpu_limit = 50.0
+        mem_limit = self.config.max_memory_mb
+        if cpu_limit is None and mem_limit is None:
+            return False
+        telemetry = self._collect_host_telemetry()
+        cpu_pct = telemetry.get("cpu_utilization_pct")
+        if (
+            cpu_limit is not None
+            and isinstance(cpu_pct, (int, float))
+            and cpu_pct > cpu_limit
+        ):
+            return True
+        mem_used = telemetry.get("memory_used_mb")
+        return bool(
+            mem_limit is not None
+            and isinstance(mem_used, (int, float))
+            and mem_used > mem_limit
+        )
 
     def stop(self) -> None:
         """Signal the worker agent to terminate the execution loop."""
@@ -470,6 +501,7 @@ class WorkerAgent:
             ip_address=self.config.ip_address,
             ocpus=self.config.ocpus,
             memory_mb=self.config.memory_mb,
+            labels=dict(self.config.labels),
         ).model_dump(mode="json")
 
         try:
@@ -1150,7 +1182,17 @@ class WorkerAgent:
             heartbeat_task = asyncio.create_task(self._run_heartbeat_loop(client))
 
             while not self._stop_event.is_set():
-                processed = await self.run_step(client)
+                if self._should_throttle_polling():
+                    await asyncio.sleep(min(self.config.poll_timeout_seconds, 5.0))
+                    continue
+                concurrency = max(1, self.config.max_jobs)
+                if concurrency == 1:
+                    processed = await self.run_step(client)
+                else:
+                    results = await asyncio.gather(
+                        *(self.run_step(client) for _ in range(concurrency))
+                    )
+                    processed = any(results)
                 consecutive_idle_seconds = (
                     0.0
                     if processed

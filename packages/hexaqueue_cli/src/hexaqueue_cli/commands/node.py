@@ -6,16 +6,25 @@ Notes/Architectural Intent:
 """
 
 import asyncio
+import contextlib
 import os
+import platform
+import signal
+import socket
 import subprocess
+from pathlib import Path
+from uuid import uuid4
 
 import typer
 from rich.console import Console
 
 from hexaqueue_cli.adapters.local import LocalClientAdapter, list_federated_nodes
 from hexaqueue_cli.adapters.presenters import present_dto
+from hexaqueue_cli.domain.contexts import resolve_contexts_path
 from hexaqueue_cli.domain.models import NodesListReport
+from hexaqueue_cli.domain.session import resolve_active_context
 from hexaqueue_cli.infra.options import format_option, resolve_format, url_option
+from hexaqueue_worker.adapters.agent import WorkerAgent, WorkerAgentConfig
 
 app = typer.Typer(
     name="node",
@@ -183,6 +192,221 @@ def ssh_node_cmd(
     asyncio.run(_ssh())
 
 
+def _resolve_workstation_pid_path() -> Path:
+    """Return path to the local workstation worker PID file."""
+    override = os.environ.get("HEXAQUEUE_WORKSTATION_PID_FILE", "").strip()
+    if override:
+        return Path(override)
+    return resolve_contexts_path().parent / "workstation-worker.pid"
+
+
+def _build_workstation_agent_config(
+    *,
+    context: str | None,
+    url: str | None,
+    token: str | None,
+    pool: str,
+    max_jobs: int,
+    container: bool,
+    max_cpu_pct: float | None,
+    max_memory_mb: int | None,
+    idle_only: bool,
+    idle_timeout: float,
+    worker_id: str | None,
+) -> WorkerAgentConfig:
+    """Resolve active context credentials and construct WorkerAgentConfig."""
+    active_ctx = resolve_active_context(context)
+    resolved_url = (
+        url.rstrip("/")
+        if url
+        else (active_ctx.controller_url if active_ctx is not None else None)
+    )
+    if not resolved_url:
+        msg = (
+            "No controller URL resolved. Run 'hq context add' / 'hq auth login' "
+            "or pass --url explicitly."
+        )
+        raise ValueError(msg)
+
+    resolved_token = token
+    if (
+        resolved_token is None
+        and active_ctx is not None
+        and active_ctx.token is not None
+    ):
+        resolved_token = active_ctx.token.get_secret_value()
+
+    hostname = socket.gethostname()
+    resolved_worker_id = worker_id or f"{hostname}-{uuid4().hex[:6]}"
+    labels: dict[str, str] = {
+        "pool": pool,
+        "os": platform.system().lower(),
+        "arch": platform.machine().lower(),
+        "workstation": "true",
+        "container_isolation": "true" if container else "false",
+    }
+    return WorkerAgentConfig(
+        controller_url=resolved_url,
+        auth_token=resolved_token,
+        join_token=os.environ.get("HEXAQUEUE_JOIN_TOKEN"),
+        worker_id=resolved_worker_id,
+        hostname=hostname,
+        ocpus=max(1, os.cpu_count() or 1),
+        labels=labels,
+        max_jobs=max(1, max_jobs),
+        max_cpu_pct=max_cpu_pct,
+        max_memory_mb=max_memory_mb,
+        idle_only=idle_only,
+        idle_timeout_seconds=max(0.0, idle_timeout),
+    )
+
+
+@app.command("join")
+def join_node_cmd(
+    context: str | None = typer.Option(
+        None, "--context", "-c", help="Named cluster context from contexts.toml"
+    ),
+    url: str | None = url_option(),
+    token: str | None = typer.Option(
+        None,
+        "--token",
+        envvar="HEXAQUEUE_TOKEN",
+        help="Bearer or worker-scoped token override",
+    ),
+    pool: str = typer.Option(
+        "workstation",
+        "--pool",
+        help="Worker pool label (e.g. workstation, laptop)",
+    ),
+    max_jobs: int = typer.Option(
+        1,
+        "--max-jobs",
+        "--concurrency",
+        min=1,
+        max=16,
+        help="Maximum concurrent leased jobs/slices on this workstation",
+    ),
+    container: bool = typer.Option(
+        False,
+        "--container",
+        help="Advertise container isolation capability on this workstation",
+    ),
+    max_cpu_pct: float | None = typer.Option(
+        None,
+        "--max-cpu-pct",
+        min=1.0,
+        max=100.0,
+        help="Pause lease polling when local CPU utilization exceeds this percentage",
+    ),
+    max_memory_mb: int | None = typer.Option(
+        None,
+        "--max-memory-mb",
+        min=256,
+        help="Pause lease polling when local used memory exceeds this MB threshold",
+    ),
+    idle_only: bool = typer.Option(
+        False,
+        "--idle-only",
+        help="Pause lease polling when local workstation CPU utilization exceeds 50%",
+    ),
+    idle_timeout: float = typer.Option(
+        0.0,
+        "--idle-timeout",
+        min=0.0,
+        help="Seconds of inactivity before exiting (0 stays attached until stopped)",
+    ),
+    worker_id: str | None = typer.Option(
+        None, "--worker-id", help="Optional explicit worker ID"
+    ),
+) -> None:
+    """Attach this workstation as a pull-based worker node to a Hexaqueue cluster.
+
+    Notes/Architectural Intent:
+        Uses outbound HTTP polling against SliceLeaseCoordinator so workstations
+        behind NAT or Tailscale can execute slices without opening inbound ports.
+    """
+    try:
+        config = _build_workstation_agent_config(
+            context=context,
+            url=url,
+            token=token,
+            pool=pool,
+            max_jobs=max_jobs,
+            container=container,
+            max_cpu_pct=max_cpu_pct,
+            max_memory_mb=max_memory_mb,
+            idle_only=idle_only,
+            idle_timeout=idle_timeout,
+            worker_id=worker_id,
+        )
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    pid_path = _resolve_workstation_pid_path()
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
+    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+
+    agent = WorkerAgent(config=config)
+    console.print(
+        f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] as "
+        f"[bold]{config.worker_id}[/] (pool={pool}, max_jobs={config.max_jobs})"
+    )
+
+    async def _run_worker() -> None:
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with contextlib.suppress(NotImplementedError):
+                loop.add_signal_handler(sig, agent.stop)
+        await agent.run()
+
+    try:
+        asyncio.run(_run_worker())
+    except KeyboardInterrupt:
+        agent.stop()
+    finally:
+        if pid_path.is_file() and pid_path.read_text(encoding="utf-8").strip() == str(
+            os.getpid()
+        ):
+            pid_path.unlink(missing_ok=True)
+
+
+@app.command("leave")
+def leave_node_cmd() -> None:
+    """Signal a running workstation pull-worker to drain and exit cleanly.
+
+    Notes/Architectural Intent:
+        Sends SIGTERM to the local workstation worker PID recorded by
+        ``hq node join`` so active leases drain before process exit.
+    """
+    pid_path = _resolve_workstation_pid_path()
+    if not pid_path.is_file():
+        console.print("[dim]No active workstation worker PID file found.[/dim]")
+        return
+
+    raw_pid = pid_path.read_text(encoding="utf-8").strip()
+    if not raw_pid.isdigit():
+        pid_path.unlink(missing_ok=True)
+        console.print("[yellow]Removed invalid workstation worker PID file.[/yellow]")
+        return
+
+    pid = int(raw_pid)
+    try:
+        os.kill(pid, signal.SIGTERM)
+        console.print(
+            f"[bold green]✓[/] Sent graceful drain signal (SIGTERM) to workstation worker PID {pid}."
+        )
+    except ProcessLookupError:
+        pid_path.unlink(missing_ok=True)
+        console.print(
+            f"[yellow]Workstation worker PID {pid} is no longer running; cleaned stale PID file.[/yellow]"
+        )
+
+
 __all__ = [
     "app",
+    "join_node_cmd",
+    "leave_node_cmd",
+    "list_nodes_cmd",
+    "ssh_node_cmd",
 ]
