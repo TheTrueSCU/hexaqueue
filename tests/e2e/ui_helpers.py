@@ -128,9 +128,10 @@ async def assert_layout_geometry_invariants(
         view_name: Human-readable label included in assertion diagnostics.
         viewport_width: Active viewport width in CSS pixels.
     """
+    await wait_for_ui_settle(page)
     if viewport_width < 768:
         await wait_for_responsive_grid_mode(page)
-    await wait_for_ui_settle(page)
+        await wait_for_ui_settle(page)
     report = await page.evaluate(
         """(vpWidth) => {
             const scrollWidth = document.documentElement.scrollWidth;
