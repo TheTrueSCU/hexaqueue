@@ -1,6 +1,6 @@
 [project]
 name = "hexaqueue"
-version = "0.14.0"
+version = "0.15.0"
 description = "Hexaqueue - Cloud-Agnostic HPC Batch Scheduler and Distributed Job Orchestrator"
 readme = "README.md"
 license = "Apache-2.0"
@@ -9,19 +9,19 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "hexaqueue-cli>=0.14.0",
-    "hexaqueue-collateral>=0.14.0",
-    "hexaqueue-core>=0.14.0",
-    "hexaqueue-dashboard>=0.14.0",
-    "hexaqueue-github-runner>=0.14.0",
-    "hexaqueue-gitlab-runner>=0.14.0",
-    "hexaqueue-kueue>=0.14.0",
-    "hexaqueue-monitor>=0.14.0",
-    "hexaqueue-scanner>=0.14.0",
-    "hexaqueue-server>=0.14.0",
-    "hexaqueue-worker>=0.14.0",
-    "hexaqueue-workflow>=0.14.0",
-    "pytest-hexaqueue>=0.14.0",
+    "hexaqueue-cli>=0.15.0",
+    "hexaqueue-collateral>=0.15.0",
+    "hexaqueue-core>=0.15.0",
+    "hexaqueue-dashboard>=0.15.0",
+    "hexaqueue-github-runner>=0.15.0",
+    "hexaqueue-gitlab-runner>=0.15.0",
+    "hexaqueue-kueue>=0.15.0",
+    "hexaqueue-monitor>=0.15.0",
+    "hexaqueue-scanner>=0.15.0",
+    "hexaqueue-server>=0.15.0",
+    "hexaqueue-worker>=0.15.0",
+    "hexaqueue-workflow>=0.15.0",
+    "pytest-hexaqueue>=0.15.0",
 ]
 
 [project.scripts]
