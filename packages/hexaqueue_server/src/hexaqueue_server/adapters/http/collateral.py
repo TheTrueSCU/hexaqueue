@@ -119,9 +119,9 @@ class HttpCollateralServiceAdapter(CollateralServicePort):
     ) -> Any:
         url = f"{self._base_url}{path}"
         headers = self._headers(extra_headers)
-        if "X-Hexaqueue-GitHub-OIDC" not in headers:
+        if "X-Hexaqueue-GitHub-OIDC" not in headers and self._transport is None:
             oidc_token = await fetch_github_oidc_token(
-                transport=self._transport,
+                timeout_seconds=min(10.0, self._timeout),
             )
             if oidc_token:
                 headers["X-Hexaqueue-GitHub-OIDC"] = oidc_token
