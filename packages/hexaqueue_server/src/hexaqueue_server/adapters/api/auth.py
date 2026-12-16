@@ -12,7 +12,10 @@ from typing import Annotated, Any, cast
 from uuid import uuid4
 
 from fastapi import Depends, Header, HTTPException, Query, Request, status
+from hexastack_auth.adapters.jwt import JwtSecurityAdapter
 from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
+from hexastack_auth.domain.exceptions import AuthError
+from hexastack_auth.domain.models import Identity
 
 from hexaqueue_core.domain.rbac import (
     AuditLogEntry,
@@ -68,6 +71,42 @@ def _extract_principal_id(matched: Any) -> str:
     return str(principal_id).strip() or "default" if principal_id else "default"
 
 
+def _verify_jwt_identity(
+    token: str | None,
+    request: Request | None,
+) -> Identity | None:
+    """Verify an HS256 Dashboard/CLI JWT if HEXAQUEUE_JWT_SECRET is configured."""
+    if not token or token.startswith("hxq_"):
+        return None
+    jwt_secret = os.environ.get("HEXAQUEUE_JWT_SECRET", "").strip()
+    if not jwt_secret:
+        return None
+    try:
+        adapter = JwtSecurityAdapter(secret_key=jwt_secret, issuer="hexaqueue")
+        return adapter.verify_token(token)
+    except (AuthError, Exception):
+        return None
+
+
+def _is_jwt_admin(identity: Identity | None, request: Request | None) -> bool:
+    """Return True if a verified JWT identity holds the admin role."""
+    if identity is None:
+        return False
+    if "admin" in {str(r).lower() for r in identity.roles}:
+        return True
+    rbac_store = _get_rbac_store(request) if request is not None else None
+    principal = (
+        rbac_store.get_principal(identity.user_id)
+        if rbac_store is not None and hasattr(rbac_store, "get_principal")
+        else None
+    )
+    return bool(
+        principal is not None
+        and getattr(principal, "is_active", True)
+        and "admin" in {str(r).lower() for r in getattr(principal, "roles", ())}
+    )
+
+
 def get_auth_context(
     x_hexaqueue_user: Annotated[str | None, Header()] = None,
     user: Annotated[str | None, Query()] = None,
@@ -76,6 +115,7 @@ def get_auth_context(
     admin: Annotated[bool, Query()] = False,
     x_hexaqueue_admin_token: Annotated[str | None, Header()] = None,
     admin_token: Annotated[str | None, Query()] = None,
+    authorization: Annotated[str | None, Header()] = None,
     x_hexaqueue_github_oidc: Annotated[str | None, Header()] = None,
     request: Request = cast("Request", None),
 ) -> tuple[str, bool]:
@@ -89,6 +129,7 @@ def get_auth_context(
         admin: Administrative elevation flag from admin query parameter.
         x_hexaqueue_admin_token: Administrative bearer token from header.
         admin_token: Administrative token from query parameter.
+        authorization: Optional Bearer JWT from ``Authorization`` header.
         x_hexaqueue_github_oidc: Optional GitHub Actions OIDC JWT from
             ``X-Hexaqueue-GitHub-OIDC`` header.
         request: FastAPI Request object (injected automatically).
@@ -106,17 +147,26 @@ def get_auth_context(
         verified and mapped via ``find_principal_by_external_identity("github", actor_id)``
         without trusting unverified headers or environment variables.
     """
+    bearer_token = (
+        authorization[7:].strip()
+        if isinstance(authorization, str) and authorization.startswith("Bearer ")
+        else None
+    )
+    provided_token = x_hexaqueue_admin_token or admin_token or bearer_token
+    jwt_identity = _verify_jwt_identity(provided_token, request)
+
     requested_elevation = bool(x_hexaqueue_elevate or elevate or admin)
     if requested_elevation:
         configured_token = os.environ.get("HEXAQUEUE_ADMIN_TOKEN")
-        if configured_token is not None:
-            provided_token = x_hexaqueue_admin_token or admin_token
-            if provided_token != configured_token:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Invalid or missing administrative elevation token.",
-                )
+        if (configured_token is not None and provided_token == configured_token) or (
+            _is_jwt_admin(jwt_identity, request)
+        ):
             is_elevated = True
+        elif configured_token is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid or missing administrative elevation token.",
+            )
         elif os.environ.get("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "0") != "1":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -149,7 +199,11 @@ def get_auth_context(
             detail="Missing required GitHub OIDC token (X-Hexaqueue-GitHub-OIDC).",
         )
     else:
-        user_id = x_hexaqueue_user or user or "default"
+        user_id = (
+            x_hexaqueue_user
+            or user
+            or (jwt_identity.user_id if jwt_identity is not None else "default")
+        )
 
     return user_id, is_elevated
 

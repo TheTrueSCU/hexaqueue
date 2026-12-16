@@ -13,18 +13,17 @@ from collections.abc import Generator
 
 import pytest
 from hexastack_fastapi.testing.server import EphemeralServer
-from playwright.async_api import Page, async_playwright, expect
-
-from tests.e2e.ui_helpers import (
+from hexastack_ui.adapters.e2e import (
     assert_wcag_and_layout as _assert_wcag_and_layout,
 )
-from tests.e2e.ui_helpers import (
+from hexastack_ui.adapters.e2e import (
     run_axe_scan,
     wait_for_responsive_grid_mode,
 )
-from tests.e2e.ui_helpers import (
+from hexastack_ui.adapters.e2e import (
     wait_for_ui_settle as _wait_for_ui_settle,
 )
+from playwright.async_api import Page, async_playwright, expect
 
 DASHBOARD_E2E_APP_CODE = """
 import asyncio

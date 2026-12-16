@@ -45,6 +45,7 @@ from hexaqueue_core.domain.cqrs import (
     UpdateNotificationSettingsCommand,
     UpdateUserNotificationPreferencesCommand,
 )
+from hexaqueue_core.domain.infra_logs import InfraLogQueryResult, InfraLogSource
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.notification import (
     NotificationAlertCategory,
@@ -1673,6 +1674,87 @@ def render_nodes_section(
     if topo_html is not None and hasattr(topo_html, "classes"):
         topo_html.classes("w-full max-w-full")
     _render_live_node_metrics(nodes, metrics_history)
+    _render_infra_logs_panel(pipeline=pipeline, identity=identity)
+
+
+def _format_infra_logs_plain_text(result: InfraLogQueryResult) -> str:
+    """Format InfraLogQueryResult entries as safe plain-text lines."""
+    if not result.enabled:
+        return result.status_message or "Infrastructure log search is disabled."
+    if not result.entries:
+        return f"No infrastructure log entries found ({result.provider})."
+    lines: list[str] = []
+    for entry in result.entries:
+        ts = entry.timestamp.isoformat()
+        target = entry.node_id or entry.ip_address or "-"
+        lvl = entry.level or "-"
+        lines.append(f"{ts} [{entry.source.value}] {target} {lvl}: {entry.message}")
+    return "\n".join(lines)
+
+
+def _render_infra_logs_panel(
+    *,
+    pipeline: ExecutionPipeline | Any | None,
+    identity: Identity | None,
+) -> None:
+    """Render a read-only Infrastructure Logs expansion panel on Active Nodes."""
+    if pipeline is None or not hasattr(pipeline, "get_infra_logs"):
+        return
+    roles = getattr(identity, "roles", ()) if identity is not None else ()
+    role_names = {str(r).lower() for r in roles}
+    if identity is not None and not (role_names & {"admin", "operator", "auditor"}):
+        return
+
+    with (
+        ui.expansion(
+            "Infrastructure Logs (Worker Journal & Subnet Flow Logs)",
+            icon="article",
+        ).classes("w-full mt-4 bg-slate-900 border border-slate-800 rounded"),
+        ui.row().classes("w-full items-end gap-3 flex-wrap p-2"),
+    ):
+        source_select = ui.select(
+            options={
+                "all": "All Sources",
+                "worker_journal": "Worker Journal",
+                "flow_log": "Subnet Flow Logs",
+            },
+            value="all",
+            label="Source",
+        ).classes("min-w-44")
+        node_input = ui.input(
+            label="Node ID / Hostname",
+            placeholder="e.g. worker-a1-1",
+        ).classes("min-w-44")
+        text_input = ui.input(
+            label="Filter text",
+            placeholder="keyword",
+        ).classes("min-w-44")
+        log_output = ui.code(
+            "Click 'Load Infra Logs' to query post-termination worker and flow logs.",
+            language="text",
+        ).classes("w-full mt-2 max-h-96 overflow-auto")
+
+        async def _load_logs() -> None:
+            source_val = InfraLogSource(str(source_select.value or "all"))
+            node_val = str(node_input.value or "").strip() or None
+            text_val = str(text_input.value or "").strip() or None
+            controller: Any = pipeline
+            try:
+                result = await controller.get_infra_logs(
+                    source=source_val,
+                    node_id=node_val,
+                    text=text_val,
+                    limit=100,
+                )
+                log_output.content = _format_infra_logs_plain_text(result)
+            except Exception as exc:
+                log_output.content = f"Failed to query infrastructure logs: {exc}"
+
+        ui.button(
+            "Load Infra Logs",
+            icon="refresh",
+            on_click=_load_logs,
+        ).props("color=primary")
 
 
 def _render_live_node_metrics(

@@ -1708,3 +1708,55 @@ def test_cluster_metrics_cmd_renders_table_and_json() -> None:
         )
         assert json_res.exit_code == 0
         assert '"window": "1h"' in json_res.output
+
+
+def test_cluster_logs_cmd_table_and_json() -> None:
+    """Verify hq cluster logs renders table and json output."""
+    payload = {
+        "enabled": True,
+        "provider": "oci",
+        "status_message": "Returned 1 entry/entries from OCI Logging.",
+        "entries": [
+            {
+                "timestamp": "2026-12-14T12:00:00+00:00",
+                "source": "worker_journal",
+                "node_id": "worker-a1-1",
+                "ip_address": None,
+                "level": "INFO",
+                "message": "Worker lease acquired",
+                "raw_id": "log-1",
+            }
+        ],
+    }
+    with patch(
+        "hexaqueue_cli.commands.cluster._cluster_api_request",
+        return_value=payload,
+    ) as mock_req:
+        table_res = runner.invoke(
+            app,
+            [
+                "cluster",
+                "logs",
+                "--node",
+                "worker-a1-1",
+                "--source",
+                "worker_journal",
+                "--since",
+                "1h",
+                "--limit",
+                "25",
+            ],
+        )
+        assert table_res.exit_code == 0
+        output = table_res.output
+        assert "Infrastructure Logs (oci)" in output
+        assert "Worker" in output
+        assert "acquired" in output
+        assert "node_id=worker-a1-1" in mock_req.call_args.args[2]
+
+        json_res = runner.invoke(
+            app,
+            ["cluster", "logs", "--format", "json"],
+        )
+        assert json_res.exit_code == 0
+        assert '"provider": "oci"' in json_res.output

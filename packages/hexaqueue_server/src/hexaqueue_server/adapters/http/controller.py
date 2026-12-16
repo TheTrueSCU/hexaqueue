@@ -10,7 +10,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from pydantic import SecretStr
@@ -27,6 +27,7 @@ from hexaqueue_core.domain.explainability import (
     FairShareTreeReport,
     SchedulingDecisionReport,
 )
+from hexaqueue_core.domain.infra_logs import InfraLogQueryResult, InfraLogSource
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.node import ComputeNodeProfile
@@ -867,6 +868,49 @@ class HttpSchedulerControllerAdapter(SchedulerControllerPort):
         """Fetch active CAS collateral GC config and drift metadata from remote controller."""
         data = await self._request("GET", "/v1/collateral/gc")
         return CollateralGcSettingsStatus.model_validate(data)
+
+    async def get_infra_logs(
+        self,
+        *,
+        source: InfraLogSource = InfraLogSource.ALL,
+        node_id: str | None = None,
+        ip_address: str | None = None,
+        text: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        limit: int = 100,
+    ) -> InfraLogQueryResult:
+        """Fetch read-only infrastructure logs from ``GET /v1/cluster/infra-logs``.
+
+        Args:
+            source: Log source filter (``all``, ``worker_journal``, or ``flow_log``).
+            node_id: Optional worker node ID or hostname filter.
+            ip_address: Optional IP address filter.
+            text: Optional substring filter.
+            since: Optional ISO 8601 UTC start timestamp.
+            until: Optional ISO 8601 UTC end timestamp.
+            limit: Maximum number of entries to return.
+
+        Returns:
+            InfraLogQueryResult containing normalized entries and backend status.
+
+        Raises:
+            HexaqueueError: If the controller request fails or denies access.
+        """
+        params: dict[str, Any] = {"source": source.value, "limit": limit}
+        if node_id:
+            params["node_id"] = node_id
+        if ip_address:
+            params["ip_address"] = ip_address
+        if text:
+            params["text"] = text
+        if since:
+            params["since"] = since
+        if until:
+            params["until"] = until
+        qs = urlencode(params)
+        data = await self._request("GET", f"/v1/cluster/infra-logs?{qs}")
+        return InfraLogQueryResult.model_validate(data)
 
     async def update_collateral_gc_config(
         self,

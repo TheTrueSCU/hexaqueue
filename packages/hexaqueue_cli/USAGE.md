@@ -366,6 +366,8 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 │           health.                                                            │
 │ metrics   Display job and worker lifecycle flow metrics from                 │
 │           `/v1/metrics/flow`.                                                │
+│ logs      Query read-only infrastructure logs (worker journald & subnet flow │
+│           logs).                                                             │
 │ intake    Pause, resume, or inspect cluster job intake state                 │
 │ notify    Inspect, configure, and test Apprise cluster notification routing  │
 │ budget    Inspect or update burst-pool credit pacing budget strategy         │
@@ -495,6 +497,45 @@ Usage: hq cluster journal [OPTIONS]
 │ --no-tty                      <bool>  Disable pseudo-TTY allocation          │
 │                                       (auto-enabled when non-TTY)            │
 │ --help                        <bool>  Show this message and exit.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster logs`
+
+```text
+Usage: hq cluster logs [OPTIONS]
+
+ Query read-only infrastructure logs (worker journald & subnet flow logs).
+
+ Notes/Architectural Intent:
+ Delegates to GET /v1/cluster/infra-logs on the controller so operators
+ can inspect post-termination worker logs without direct cloud read IAM.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --url             <str>                     Hexaqueue controller base URL    │
+│                                             [env var: HEXAQUEUE_SERVER_URL]  │
+│                                             [default: http://127.0.0.1:8000] │
+│ --token           <str>                     Bearer auth token                │
+│                                             [env var: HEXAQUEUE_ADMIN_TOKEN] │
+│ --node            <str>                     Filter by worker node ID or      │
+│                                             hostname                         │
+│ --source          <str>                     Log source filter: all,          │
+│                                             worker_journal, or flow_log      │
+│                                             [default: all]                   │
+│ --ip              <str>                     Filter by source/destination IP  │
+│                                             address                          │
+│ --text            <str>                     Plain-text substring filter      │
+│ --since           <str>                     Start time (relative like 15m,   │
+│                                             1h, 2d or ISO 8601 UTC           │
+│                                             timestamp)                       │
+│ --limit           <int range> [1<=x<=1000]  Maximum number of log entries to │
+│                                             return                           │
+│                                             [default: 100]                   │
+│ --format  -f      <str>                     Output presentation format       │
+│                                             (table, json, markdown, rich,    │
+│                                             plain, auto).                    │
+│                                             [default: table]                 │
+│ --help            <bool>                    Show this message and exit.      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

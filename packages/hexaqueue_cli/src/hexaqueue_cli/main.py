@@ -151,6 +151,11 @@ def submit_cmd(
     )
 
 
+def _resolve_user(client: LocalClientAdapter, user: str) -> str:
+    """Resolve effective user_id, honoring active context user when default."""
+    return client._context_user_id if user == "default" else user
+
+
 @app.command("jobs")
 @app.command("list")
 def jobs_cmd(
@@ -187,8 +192,11 @@ def jobs_cmd(
 
     async def _jobs() -> None:
         client = LocalClientAdapter(controller_url=url)
+        effective_user = _resolve_user(client, user)
         try:
-            jobs = await client.list_jobs(run_id=run_id, user_id=user, elevate=admin)
+            jobs = await client.list_jobs(
+                run_id=run_id, user_id=effective_user, elevate=admin
+            )
             present_dto(JobListReport(jobs=jobs), resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error listing jobs:[/] {e}")
@@ -226,14 +234,18 @@ def status_cmd(
     async def _status() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
-            report = await client.get_run_status(target_id, user_id=user, elevate=admin)
+            report = await client.get_run_status(
+                target_id, user_id=_resolve_user(client, user), elevate=admin
+            )
             present_dto(report, resolved_fmt, console=console)
             return
         except Exception:
             pass
 
         try:
-            job = await client.get_job(target_id, user_id=user, elevate=admin)
+            job = await client.get_job(
+                target_id, user_id=_resolve_user(client, user), elevate=admin
+            )
             present_dto(job, resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error querying status for '{target_id}':[/] {e}")
@@ -538,7 +550,9 @@ def stat_cmd(
     async def _stat() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
-            stats = await client.get_cluster_stats(user_id=user, elevate=admin)
+            stats = await client.get_cluster_stats(
+                user_id=_resolve_user(client, user), elevate=admin
+            )
             present_dto(stats, resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error retrieving cluster stats:[/] {e}")
@@ -574,7 +588,9 @@ def nodes_cmd(
     async def _nodes() -> None:
         client = LocalClientAdapter(controller_url=url)
         try:
-            nodes = await client.get_nodes(user_id=user, elevate=admin)
+            nodes = await client.get_nodes(
+                user_id=_resolve_user(client, user), elevate=admin
+            )
             present_dto(NodesListReport(nodes=nodes), resolved_fmt, console=console)
         except Exception as e:
             console.print(f"[bold red]Error retrieving compute nodes:[/] {e}")
@@ -654,8 +670,12 @@ def top_cmd(
     async def _top() -> None:
         client = LocalClientAdapter(controller_url=url)
         if once:
-            stats = await client.get_cluster_stats(user_id=user, elevate=admin)
-            nodes = await client.get_nodes(user_id=user, elevate=admin)
+            stats = await client.get_cluster_stats(
+                user_id=_resolve_user(client, user), elevate=admin
+            )
+            nodes = await client.get_nodes(
+                user_id=_resolve_user(client, user), elevate=admin
+            )
             jobs = await client.list_jobs(user_id=user, elevate=admin)
             present_dto(
                 ClusterTopReport(stats=stats, nodes=nodes, jobs=jobs),
@@ -676,8 +696,12 @@ def top_cmd(
             ) as live:
                 while True:
                     await asyncio.sleep(interval)
-                    stats = await client.get_cluster_stats(user_id=user, elevate=admin)
-                    nodes = await client.get_nodes(user_id=user, elevate=admin)
+                    stats = await client.get_cluster_stats(
+                        user_id=_resolve_user(client, user), elevate=admin
+                    )
+                    nodes = await client.get_nodes(
+                        user_id=_resolve_user(client, user), elevate=admin
+                    )
                     jobs = await client.list_jobs(user_id=user, elevate=admin)
                     live.update(presenter.build_top_dashboard(stats, nodes, jobs))
         except (asyncio.CancelledError, KeyboardInterrupt):

@@ -766,3 +766,32 @@ def test_cluster_settings_write_rbac_roles(
     )
     status_code = resp.status_code
     assert status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        ("bot", 403),
+        ("viewer", 403),
+        ("user", 403),
+        ("team_lead", 403),
+        ("finops", 403),
+        ("auditor", 200),
+        ("operator", 200),
+        ("admin", 200),
+    ],
+)
+def test_cluster_infra_logs_rbac_roles(
+    hermetic_api_client: TestClient, role: str, expected_status: int
+) -> None:
+    """Verify GET /v1/cluster/infra-logs enforces LOGS_READ_ANY."""
+    resp = hermetic_api_client.get(
+        "/v1/cluster/infra-logs?source=worker_journal&limit=10",
+        headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
+    )
+    status_code = resp.status_code
+    assert status_code == expected_status
+    if expected_status == 200:
+        body = resp.json()
+        assert "enabled" in body
+        assert "entries" in body

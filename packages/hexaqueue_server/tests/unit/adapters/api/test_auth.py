@@ -237,3 +237,30 @@ def test_whoami_active_role_and_permission_enforcement(
     step_body = step_down.json()
     assert step_body["roles"] == ["viewer"]
     assert step_body["permissions"] == ["runs.read.any"]
+
+
+def test_auth_context_jwt_admin_elevation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify valid HS256 admin JWT satisfies elevate=True without static admin token."""
+    from hexastack_auth.adapters.jwt import JwtSecurityAdapter
+    from hexastack_auth.domain.models import Identity
+
+    monkeypatch.setenv("HEXAQUEUE_ADMIN_TOKEN", "static-server-admin-secret")
+    monkeypatch.setenv("HEXAQUEUE_JWT_SECRET", "jwt-signing-secret-1234567890")
+    jwt_adapter = JwtSecurityAdapter(
+        secret_key="jwt-signing-secret-1234567890",
+        issuer="hexaqueue",
+    )
+    admin_jwt = jwt_adapter.create_token(
+        Identity(user_id="rjdw", roles=frozenset({"admin", "user"}))
+    )
+    user_jwt = jwt_adapter.create_token(
+        Identity(user_id="alice", roles=frozenset({"user"}))
+    )
+
+    uid, elevated = get_auth_context(elevate=True, x_hexaqueue_admin_token=admin_jwt)
+    assert uid == "rjdw"
+    assert elevated is True
+
+    with pytest.raises(HTTPException) as exc_info:
+        get_auth_context(elevate=True, x_hexaqueue_admin_token=user_jwt)
+    assert exc_info.value.status_code == 403
