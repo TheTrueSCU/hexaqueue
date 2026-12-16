@@ -22,6 +22,7 @@ from hexaqueue_collateral.domain.models import IngestionRequest, StagedUploadDes
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.domain.collateral import CollateralBundle
 from hexaqueue_core.domain.exceptions import HexaqueueError
+from hexaqueue_server.adapters.http.github_oidc import fetch_github_oidc_token
 
 
 class HttpCollateralServiceAdapter(CollateralServicePort):
@@ -117,6 +118,13 @@ class HttpCollateralServiceAdapter(CollateralServicePort):
         extra_headers: dict[str, str] | None = None,
     ) -> Any:
         url = f"{self._base_url}{path}"
+        headers = self._headers(extra_headers)
+        if "X-Hexaqueue-GitHub-OIDC" not in headers:
+            oidc_token = await fetch_github_oidc_token(
+                transport=self._transport,
+            )
+            if oidc_token:
+                headers["X-Hexaqueue-GitHub-OIDC"] = oidc_token
         try:
             async with httpx.AsyncClient(
                 timeout=self._timeout,
@@ -127,7 +135,7 @@ class HttpCollateralServiceAdapter(CollateralServicePort):
                     url,
                     json=json,
                     content=content,
-                    headers=self._headers(extra_headers),
+                    headers=headers,
                 )
         except httpx.HTTPError as exc:
             msg = f"Remote collateral error contacting {url}: {exc}"
