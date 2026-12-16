@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from hexaqueue_core.domain.infra_logs import InfraLogQuery, InfraLogSource
 from hexaqueue_server.adapters.cloud.oci_logs import (
     NoOpInfraLogQueryAdapter,
@@ -25,6 +27,7 @@ class _FakeOciSearchClient:
         return SimpleNamespace(data=SimpleNamespace(results=self._results))
 
 
+@pytest.mark.asyncio
 async def test_noop_infra_log_query_adapter() -> None:
     """Verify NoOpInfraLogQueryAdapter reports disabled cleanly."""
     adapter = NoOpInfraLogQueryAdapter()
@@ -36,6 +39,7 @@ async def test_noop_infra_log_query_adapter() -> None:
     assert result.entries == ()
 
 
+@pytest.mark.asyncio
 async def test_oci_infra_log_query_adapter_unconfigured(monkeypatch: Any) -> None:
     """Verify OciInfraLogQueryAdapter returns disabled when compartment is unset."""
     monkeypatch.delenv("HEXAQUEUE_OCI_COMPARTMENT_ID", raising=False)
@@ -48,6 +52,7 @@ async def test_oci_infra_log_query_adapter_unconfigured(monkeypatch: Any) -> Non
     assert result.provider == "oci"
 
 
+@pytest.mark.asyncio
 async def test_oci_infra_log_query_adapter_executes_and_normalizes() -> None:
     """Verify OciInfraLogQueryAdapter builds query and normalizes OCI records."""
     now_iso = datetime(2026, 12, 14, 12, 0, 0, tzinfo=UTC).isoformat()
@@ -106,3 +111,27 @@ async def test_oci_infra_log_query_adapter_executes_and_normalizes() -> None:
     assert result.entries[1].source == InfraLogSource.FLOW_LOG
     assert result.entries[1].ip_address == "10.0.2.15"
     assert len(fake_client.calls) == 1
+    details = fake_client.calls[0]["details"]
+    sent_query = (
+        details["search_query"]
+        if isinstance(details, dict)
+        else getattr(details, "search_query", "")
+    )
+    assert 'source="hq-worker-systemd-journal"' in sent_query
+    assert "*worker-a1-1*" in sent_query
+    assert '"error quoted"' in sent_query
+
+
+def test_oci_log_helpers_timestamp_and_sanitize() -> None:
+    """Verify _parse_oci_timestamp and _sanitize_query_literal edge cases."""
+    from hexaqueue_server.adapters.cloud.oci_logs import (
+        _parse_oci_timestamp,
+        _sanitize_query_literal,
+    )
+
+    assert _sanitize_query_literal('a"b\\c\nd') == "abc d"
+    dt_naive = datetime(2026, 12, 14, 12, 0, 0)
+    assert _parse_oci_timestamp(dt_naive).tzinfo == UTC
+    assert _parse_oci_timestamp(1_700_000_000_000).year == 2023
+    assert _parse_oci_timestamp(1_700_000_000).year == 2023
+    assert _parse_oci_timestamp("not-a-date").tzinfo == UTC

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from hexaqueue_core.domain.infra_logs import InfraLogQuery, InfraLogQueryResult
 from hexaqueue_core.ports.infra_logs import InfraLogQueryPort
 
@@ -19,6 +21,7 @@ class _StubInfraLogQueryAdapter(InfraLogQueryPort):
         )
 
 
+@pytest.mark.asyncio
 async def test_infra_log_query_port_contract() -> None:
     """Verify concrete subclass implements InfraLogQueryPort."""
     adapter = _StubInfraLogQueryAdapter()
