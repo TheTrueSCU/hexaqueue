@@ -11,6 +11,8 @@ dependencies = [
 
 [tool.uv]
 package = false
+exclude-newer = "7 days"
+exclude-newer-package = { hexaqual = false, hexaflow = false, hexastack = false, hexastack-ai = false, hexastack-auth = false, hexastack-cache = false, hexastack-cli = false, hexastack-core = false, hexastack-cqrs = false, hexastack-db = false, hexastack-events = false, hexastack-fastapi = false, hexastack-flags = false, hexastack-grpc = false, hexastack-logging = false, hexastack-mcp = false, hexastack-otel = false, hexastack-testing = false, hexastack-ui = false }
 exclude-dependencies = ["orjson"]
 
 [tool.uv.workspace]
