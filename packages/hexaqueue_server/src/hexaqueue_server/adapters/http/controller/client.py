@@ -6,6 +6,7 @@ Notes/Architectural Intent:
     never disrupt active pipeline runs or compute worker leases.
 """
 
+import os
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -13,6 +14,8 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from hexastack_auth.adapters.github_oidc import fetch_github_actions_oidc_token
+from hexastack_auth.domain.exceptions import OAuthProviderError
 from pydantic import SecretStr
 
 from hexaqueue_core.domain.cqrs import (
@@ -29,7 +32,6 @@ from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.suite import SuiteSpec
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_server.adapters.http.controller.cluster_ops import _HttpClusterOpsMixin
-from hexaqueue_server.adapters.http.github_oidc import fetch_github_oidc_token
 from hexaqueue_server.domain.models import RunStatusReport, RunSubmission
 from hexaqueue_server.ports.controller import SchedulerControllerPort
 
@@ -128,11 +130,23 @@ class HttpSchedulerControllerAdapter(_HttpClusterOpsMixin, SchedulerControllerPo
         """Build outbound headers including dynamically fetched GitHub OIDC JWT."""
         headers = self._headers()
         if "X-Hexaqueue-GitHub-OIDC" not in headers:
-            oidc_token = await fetch_github_oidc_token(
-                audience=self._oidc_audience,
-                require_oidc=self._require_github_oidc,
-                timeout_seconds=min(10.0, self._timeout),
+            audience = (
+                self._oidc_audience
+                or os.environ.get("HEXAQUEUE_GITHUB_OIDC_AUDIENCE", "hexaqueue")
+            ).strip() or "hexaqueue"
+            require_oidc = (
+                self._require_github_oidc
+                if self._require_github_oidc is not None
+                else os.environ.get("HEXAQUEUE_REQUIRE_GITHUB_OIDC", "0") == "1"
             )
+            try:
+                oidc_token = await fetch_github_actions_oidc_token(
+                    audience=audience,
+                    require_oidc=require_oidc,
+                    timeout_seconds=min(10.0, self._timeout),
+                )
+            except OAuthProviderError as exc:
+                raise HexaqueueError(str(exc)) from exc
             if oidc_token:
                 headers["X-Hexaqueue-GitHub-OIDC"] = oidc_token
         return headers

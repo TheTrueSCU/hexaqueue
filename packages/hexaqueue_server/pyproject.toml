@@ -13,7 +13,7 @@ dependencies = [
     "hexaqueue-collateral",
     "hexaqueue-core",
     "hexaqueue-monitor",
-    "hexastack-auth>=0.11.0",
+    "hexastack-auth>=0.14.4",
     "hexastack-core>=0.11.0",
     "hexastack-cqrs>=0.11.0",
     "hexastack-db[migrations]>=0.14.0",
