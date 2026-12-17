@@ -35,13 +35,22 @@ class _LocalCollateralMixin:
     if TYPE_CHECKING:
         _is_remote: bool
 
-        def _effective_user(self, user_id: str) -> str: ...
-        def _require_session(self) -> Any: ...
-        def _require_remote_controller(self) -> Any: ...
-        def _require_remote_collateral(self) -> HttpCollateralServiceAdapter: ...
+        def _effective_user(self, user_id: str) -> str:
+            raise NotImplementedError
+
+        def _require_session(self) -> Any:
+            raise NotImplementedError
+
+        def _require_remote_controller(self) -> Any:
+            raise NotImplementedError
+
+        def _require_remote_collateral(self) -> HttpCollateralServiceAdapter:
+            raise NotImplementedError
+
         async def _execute_async(
             self, message: Any, *, user_id: str = "default", elevate: bool = False
-        ) -> Any: ...
+        ) -> Any:
+            raise NotImplementedError
 
     async def register_collateral(
         self,

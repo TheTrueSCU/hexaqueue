@@ -90,6 +90,7 @@ def _probe_health(
             base_url = stripped.removesuffix("/health/ready")
             return _probe_health(f"{base_url}/health", timeout=timeout)
     except Exception:
+        # Health endpoint unreachable or returned invalid response; report unhealthy.
         pass
     return False, None, 0.0
 
@@ -139,6 +140,7 @@ def _find_ssh_tunnel_pids(port: int = 8000) -> list[int]:
                 if cleaned.isdigit():
                     pids.append(int(cleaned))
     except Exception:
+        # pgrep unavailable or errored; return empty PID list.
         pass
     return pids
 
@@ -451,6 +453,7 @@ def _read_ssh_config_entries(ssh_cfg: Path) -> list[dict[str, Any]]:
         if "host" in current_entry:
             candidates.append(current_entry)
     except Exception:
+        # Ignore malformed or unreadable SSH config files during discovery.
         pass
     return candidates
 
@@ -527,6 +530,7 @@ def _discover_from_profiles(seen_hosts: set[str]) -> list[dict[str, Any]]:
                     }
                 )
     except Exception:
+        # Ignore missing or invalid project config during host discovery.
         pass
     return results
 

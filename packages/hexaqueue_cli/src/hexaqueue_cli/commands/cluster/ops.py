@@ -17,7 +17,7 @@ import yaml
 from rich.panel import Panel
 from rich.table import Table
 
-from hexaqueue_cli.commands.cluster.app import _SYSTEMD_UNIT_ALIASES, app, console
+from hexaqueue_cli.commands.cluster.app import app, console
 from hexaqueue_cli.commands.cluster.intake_notify import _cluster_api_request
 from hexaqueue_cli.commands.cluster.ssh import (
     _poll_health,
@@ -25,6 +25,12 @@ from hexaqueue_cli.commands.cluster.ssh import (
     _resolve_cluster_endpoint,
 )
 from hexaqueue_cli.infra.options import format_option, resolve_format
+
+_SYSTEMD_UNIT_ALIASES: dict[str, str] = {
+    "controller": "hexaqueue.service",
+    "worker": "hexaqueue-worker.service",
+    "dashboard": "hexaqueue-dashboard.service",
+}
 
 budget_app = typer.Typer(
     name="budget",

@@ -9,9 +9,3 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
-
-_SYSTEMD_UNIT_ALIASES: dict[str, str] = {
-    "controller": "hexaqueue.service",
-    "worker": "hexaqueue-worker.service",
-    "dashboard": "hexaqueue-dashboard.service",
-}
