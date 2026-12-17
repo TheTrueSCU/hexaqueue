@@ -1,0 +1,466 @@
+"""Pytest plugin hooks for Hexaqueue distributed test execution.
+
+Notes/Architectural Intent:
+    Intercepts pytest execution lifecycle (option registration, collection finish,
+    test loop, and terminal reporting), slicing test suites and dispatching
+    execution partitions across Hexaqueue cluster nodes or multi-CSP free-tier meshes.
+"""
+
+import os
+from typing import Any
+
+import pytest
+
+_SLICES_KEY: pytest.StashKey[list[Any]] = pytest.StashKey()
+_REPORTS_KEY: pytest.StashKey[list[Any]] = pytest.StashKey()
+_CLIENT_KEY: pytest.StashKey[Any] = pytest.StashKey()
+_CONFIG_KEY: pytest.StashKey[Any] = pytest.StashKey()
+_HYBRID_COUNTS_KEY: pytest.StashKey[tuple[int, int]] = pytest.StashKey()
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register command-line options and configuration flags for pytest-hexaqueue."""
+    group = parser.getgroup("hexaqueue", "Hexaqueue Distributed Test Execution")
+    group.addoption(
+        "--hexaqueue",
+        action="store_true",
+        default=False,
+        dest="hexaqueue_enabled",
+        help="Enable distributed test execution across Hexaqueue cluster workers",
+    )
+    group.addoption(
+        "--hq-config",
+        action="store",
+        default=None,
+        dest="hexaqueue_config_file",
+        help="Path to Hexaqueue configuration file (pyproject.toml or hexaqueue.yaml)",
+    )
+    group.addoption(
+        "--profile",
+        "--hq-profile",
+        action="store",
+        default=os.environ.get("HEXAQUEUE_PROFILE"),
+        dest="hexaqueue_profile",
+        help="Active configuration profile to apply (e.g. 'ci', 'container', 'free-tier')",
+    )
+    group.addoption(
+        "--hq-server",
+        action="store",
+        default=None,
+        dest="hexaqueue_server_url",
+        help="Hexaqueue cluster controller base URL (overrides config file / env)",
+    )
+    group.addoption(
+        "--hq-token",
+        action="store",
+        default=None,
+        dest="hexaqueue_api_token",
+        help="Hexaqueue cluster authentication token (overrides config file / env)",
+    )
+    group.addoption(
+        "--hq-slices",
+        action="store",
+        type=int,
+        default=None,
+        dest="hexaqueue_slices",
+        help="Number of parallel execution slices to partition the suite into (overrides config file)",
+    )
+    group.addoption(
+        "--hq-pool",
+        action="store",
+        default=None,
+        dest="hexaqueue_pool",
+        help="Target compute instance pool for runner placement (overrides config file)",
+    )
+    group.addoption(
+        "--hq-paid",
+        action="store_true",
+        default=None,
+        dest="hexaqueue_paid",
+        help="Authorize paid cloud compute (disables zero-cost free-tier guardrails)",
+    )
+    group.addoption(
+        "--hq-free-tier",
+        action="store_true",
+        default=None,
+        dest="hexaqueue_free_tier",
+        help="Enforce zero-cost Multi-CSP Free-Tier mesh execution ($0.00 spend ceiling, default: True)",
+    )
+    group.addoption(
+        "--hq-fallback",
+        action="store_true",
+        default=None,
+        dest="hexaqueue_fallback",
+        help="Fall back to local in-process execution if cluster is unreachable",
+    )
+    group.addoption(
+        "--no-hq-fallback",
+        action="store_false",
+        dest="hexaqueue_fallback",
+        help="Disable local fallback and fail if cluster is unreachable",
+    )
+    group.addoption(
+        "--hq-slicer",
+        action="store",
+        default=None,
+        choices=["round-robin", "file"],
+        dest="hexaqueue_slicer",
+        help="Test partitioning algorithm: 'round-robin' or 'file'",
+    )
+    group.addoption(
+        "--hq-container",
+        action="store_true",
+        default=None,
+        dest="hexaqueue_container",
+        help="Execute test slices inside isolated OCI container sandboxes (Docker / Podman)",
+    )
+    group.addoption(
+        "--hq-image",
+        action="store",
+        default=None,
+        dest="hexaqueue_worker_image",
+        help="Container image tag used for containerized worker execution",
+    )
+    group.addoption(
+        "--hq-local-slices",
+        action="store",
+        nargs="?",
+        const="auto",
+        default=None,
+        dest="hexaqueue_local_slices",
+        help="Number of slices to execute locally in parallel across workstation vCPUs, or 'auto' (0 to disable)",
+    )
+    group.addoption(
+        "--hq-remote-slices",
+        action="store",
+        nargs="?",
+        const="auto",
+        default=None,
+        dest="hexaqueue_remote_slices",
+        help="Number of slices to dispatch remotely to Hexaqueue cluster controller, or 'auto' (0 to disable)",
+    )
+    group.addoption(
+        "--hq-hybrid",
+        action="store_true",
+        default=None,
+        dest="hexaqueue_hybrid",
+        help="Enable hybrid local and remote test execution automatically partitioning slices",
+    )
+
+
+def _is_hexaqueue_enabled(config: pytest.Config) -> bool:
+    """Check if Hexaqueue execution is enabled via flag, profile, or env var.
+
+    Args:
+        config: Pytest configuration instance.
+
+    Returns:
+        True if Hexaqueue execution is enabled; False otherwise.
+
+    Raises:
+        None.
+
+    Notes/Architectural Intent:
+        Enables Hexaqueue either explicitly via --hexaqueue or implicitly when a named
+        configuration profile is supplied (--hq-profile or HEXAQUEUE_PROFILE).
+    """
+    return bool(
+        config.getoption("hexaqueue_enabled", default=False)
+        or config.getoption("hexaqueue_profile", default=None)
+    )
+
+
+def _resolve_plugin_config(config: pytest.Config) -> Any:
+    """Load configuration file, apply active profile and CLI overrides."""
+    from hexaqueue_core.domain.runner_config import (
+        load_project_config,
+        resolve_runner_config,
+    )
+
+    explicit_cfg = config.getoption("hexaqueue_config_file", default=None)
+    project_cfg = load_project_config(explicit_path=explicit_cfg)
+
+    cli_overrides: dict[str, Any] = {}
+    if config.getoption("hexaqueue_server_url", default=None) is not None:
+        cli_overrides["server_url"] = config.getoption("hexaqueue_server_url")
+    if config.getoption("hexaqueue_api_token", default=None) is not None:
+        cli_overrides["api_token"] = config.getoption("hexaqueue_api_token")
+    if config.getoption("hexaqueue_slices", default=None) is not None:
+        cli_overrides["slices"] = config.getoption("hexaqueue_slices")
+    if config.getoption("hexaqueue_pool", default=None) is not None:
+        cli_overrides["pool"] = config.getoption("hexaqueue_pool")
+    if config.getoption("hexaqueue_container", default=None) is True:
+        cli_overrides["container"] = True
+    if config.getoption("hexaqueue_worker_image", default=None) is not None:
+        cli_overrides["worker_image"] = config.getoption("hexaqueue_worker_image")
+    if config.getoption("hexaqueue_paid", default=None) is not None:
+        cli_overrides["paid"] = config.getoption("hexaqueue_paid")
+    if config.getoption("hexaqueue_free_tier", default=None) is not None:
+        cli_overrides["free_tier"] = config.getoption("hexaqueue_free_tier")
+    if config.getoption("hexaqueue_fallback", default=None) is not None:
+        cli_overrides["fallback"] = config.getoption("hexaqueue_fallback")
+    if config.getoption("hexaqueue_slicer", default=None) is not None:
+        cli_overrides["slicer"] = config.getoption("hexaqueue_slicer")
+    if config.getoption("hexaqueue_local_slices", default=None) is not None:
+        cli_overrides["local_slices"] = config.getoption("hexaqueue_local_slices")
+    if config.getoption("hexaqueue_remote_slices", default=None) is not None:
+        cli_overrides["remote_slices"] = config.getoption("hexaqueue_remote_slices")
+
+    profile = config.getoption("hexaqueue_profile", default=None)
+    return resolve_runner_config(
+        project_config=project_cfg,
+        profile=profile,
+        cli_overrides=cli_overrides,
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Register custom markers and initialize plugin configuration."""
+    config.addinivalue_line(
+        "markers",
+        "hexaqueue: mark test for execution on Hexaqueue distributed cluster",
+    )
+    if not _is_hexaqueue_enabled(config):
+        return
+
+    # When Hexaqueue handles distributed slice orchestration, disable
+    # pytest-xdist local worker loops to prevent runner conflict.
+    if hasattr(config.option, "numprocesses"):
+        config.option.numprocesses = 0
+    if hasattr(config.option, "dist"):
+        config.option.dist = "no"
+
+    for name in (
+        "xdist",
+        "dsession",
+        "xdist.dsession",
+        "xdist.plugin",
+        "cacheprovider",
+    ):
+        plugin = config.pluginmanager.get_plugin(name)
+        if plugin is not None:
+            config.pluginmanager.unregister(plugin)
+
+    config.stash[_CONFIG_KEY] = _resolve_plugin_config(config)
+
+
+def _parse_slice_concurrency(val: Any) -> int | None:
+    """Resolve slice concurrency width matching pytest-xdist and hexaqual semantics.
+
+    Args:
+        val: Concurrency specification ('auto', an integer, 0, or None).
+
+    Returns:
+        Effective concurrency integer (>= 0), or None if unassigned.
+
+    Raises:
+        None.
+
+    Notes/Architectural Intent:
+        Delegates 'auto' and positive integer resolution to hexaqual's canonical
+        resolve_parallelism logic, reserving 2 CPU cores for OS/terminal responsiveness.
+        Explicitly supports 0 to completely disable local execution (pure remote mode).
+    """
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        if val:
+            val = "auto"
+        else:
+            return 0
+    if isinstance(val, (int, float)):
+        int_val = int(val)
+        if int_val == 0:
+            return 0
+        try:
+            from hexaqual.domain.governance import resolve_parallelism
+
+            return resolve_parallelism(int_val)
+        except (ImportError, ModuleNotFoundError, ValueError):
+            total_cores = os.cpu_count() or 1
+            return max(0, min(int_val, total_cores))
+
+    cleaned = str(val).strip().casefold()
+    if cleaned == "0":
+        return 0
+
+    try:
+        from hexaqual.domain.governance import resolve_parallelism
+
+        return resolve_parallelism(cleaned)
+    except (ImportError, ModuleNotFoundError, ValueError):
+        total_cores = os.cpu_count() or 1
+        if cleaned in ("auto", ""):
+            return max(1, total_cores - 2)
+        try:
+            return max(0, min(int(cleaned), total_cores))
+        except (ValueError, TypeError):
+            return max(1, total_cores - 2)
+
+
+def _resolve_remote_slice_concurrency(val: Any, item_count: int = 0) -> int | None:
+    """Resolve remote slice partition count matching distributed queue saturation semantics.
+
+    Args:
+        val: Concurrency specification ('auto', an integer, 0, or None).
+        item_count: Total collected test items for dynamic workload scaling.
+
+    Returns:
+        Effective slice partition integer (>= 0), or None if unassigned.
+
+    Raises:
+        None.
+
+    Notes/Architectural Intent:
+        When 'auto' is specified, over-partitions test slices proportional to collected
+        test items (targeting ~25-35 tests per slice, bounded between 4 and 32). This
+        ensures the remote cluster controller's work-stealing queue remains continuously
+        saturated, preventing worker vCPU cores from idling on slow-running test stragglers.
+    """
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        val = "auto" if val else 0
+    if isinstance(val, (int, float)):
+        return max(0, int(val))
+
+    cleaned = str(val).strip().casefold()
+    if cleaned == "0":
+        return 0
+    if cleaned != "auto":
+        try:
+            return max(0, int(cleaned))
+        except (ValueError, TypeError):
+            return None
+
+    if item_count <= 0:
+        return 4
+    if item_count < 4:
+        return max(1, item_count)
+    return max(4, min(32, item_count // 30))
+
+
+def _get_slicer(strategy: str) -> Any:
+    """Instantiate configured slicing adapter."""
+    from pytest_hexaqueue.adapters.slicer import (
+        FileContiguousTestSlicer,
+        RoundRobinTestSlicer,
+    )
+
+    if strategy == "file":
+        return FileContiguousTestSlicer()
+    return RoundRobinTestSlicer()
+
+
+def _resolve_slice_counts(
+    config: pytest.Config, item_count: int = 0
+) -> tuple[int, int, int]:
+    """Calculate total, local, and remote slice allocations for hybrid or pure topologies.
+
+    Args:
+        config: Active pytest configuration.
+        item_count: Total collected test items for dynamic remote saturation.
+
+    Returns:
+        Tuple of (total_slices, local_slices, remote_slices).
+
+    Raises:
+        None.
+
+    Notes/Architectural Intent:
+        Calculates slice partition sizes ensuring local workstation vCPUs and remote
+        cloud workers can execute concurrently without resource under-utilization.
+        Supports 'auto' via hexaqual.domain.governance.resolve_parallelism and 0 for
+        pure remote dispatch.
+    """
+    resolved = config.stash.get(_CONFIG_KEY, None)
+    profile_local = getattr(resolved, "local_slices", None) if resolved else None
+    profile_remote = getattr(resolved, "remote_slices", None) if resolved else None
+
+    local_opt = config.getoption("hexaqueue_local_slices", default=None)
+    local_raw = local_opt if local_opt is not None else profile_local
+
+    remote_opt = config.getoption("hexaqueue_remote_slices", default=None)
+    remote_raw = remote_opt if remote_opt is not None else profile_remote
+
+    hybrid_arg = config.getoption("hexaqueue_hybrid", default=None)
+    slices_raw = config.getoption("hexaqueue_slices", default=None)
+
+    local_arg = _parse_slice_concurrency(local_raw)
+    remote_arg = _resolve_remote_slice_concurrency(remote_raw, item_count=item_count)
+    try:
+        slices_arg = int(slices_raw) if slices_raw is not None else None
+    except (ValueError, TypeError):
+        slices_arg = None
+
+    default_total = resolved.slices if resolved and hasattr(resolved, "slices") else 4
+    total_requested = slices_arg if slices_arg is not None else default_total
+
+    if local_arg is not None and remote_arg is not None:
+        local_cnt = max(0, local_arg)
+        remote_cnt = max(0, remote_arg)
+        total_cnt = max(1, local_cnt + remote_cnt)
+        return total_cnt, local_cnt, remote_cnt
+
+    if local_arg is not None:
+        local_cnt = max(0, local_arg)
+        total_cnt = max(local_cnt, total_requested)
+        remote_cnt = total_cnt - local_cnt
+        return total_cnt, local_cnt, remote_cnt
+
+    if remote_arg is not None:
+        remote_cnt = max(0, remote_arg)
+        total_cnt = max(remote_cnt, total_requested)
+        local_cnt = total_cnt - remote_cnt
+        return total_cnt, local_cnt, remote_cnt
+
+    if hybrid_arg:
+        local_cnt = _parse_slice_concurrency("auto") or 2
+        remote_cnt = (
+            _resolve_remote_slice_concurrency("auto", item_count=item_count) or 4
+        )
+        total_cnt = max(total_requested, local_cnt + remote_cnt)
+        return total_cnt, local_cnt, total_cnt - local_cnt
+
+    # Standard remote-only execution
+    total_cnt = max(1, total_requested)
+    return total_cnt, 0, total_cnt
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Intercept test collection, extract item metadata, and partition into slices."""
+    if not _is_hexaqueue_enabled(session.config):
+        return
+
+    from pytest_hexaqueue.domain.slice import TestItemInfo
+
+    items: list[TestItemInfo] = []
+    for item in session.items:
+        markers = [m.name for m in item.iter_markers()]
+        items.append(
+            TestItemInfo(
+                nodeid=item.nodeid,
+                file_path=str(item.fspath if hasattr(item, "fspath") else item.path),
+                markers=markers,
+            )
+        )
+
+    resolved = session.config.stash.get(_CONFIG_KEY, None)
+    slicer_name = (
+        resolved.slicer
+        if resolved and hasattr(resolved, "slicer")
+        else (
+            session.config.getoption("hexaqueue_slicer", default="round-robin")
+            or "round-robin"
+        )
+    )
+    slicer = _get_slicer(slicer_name)
+
+    total_slices, local_slices, remote_slices = _resolve_slice_counts(
+        session.config, item_count=len(session.items)
+    )
+    session.config.stash[_HYBRID_COUNTS_KEY] = (local_slices, remote_slices)
+
+    slices = slicer.slice_items(items, total_slices)
+    session.config.stash[_SLICES_KEY] = slices

@@ -1,0 +1,528 @@
+"""Standalone in-process scheduler controller adapter.
+
+Notes/Architectural Intent:
+    Orchestrates job queues, DAG dependency resolution, and state roll-up
+    in-process without requiring external database or cluster daemon overhead.
+"""
+
+import contextlib
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+from hexaqueue_core.domain.dag import JobDagEngine
+from hexaqueue_core.domain.exceptions import (
+    HexaqueueError,
+)
+from hexaqueue_core.domain.job import JobSpec
+from hexaqueue_core.domain.lifecycle import (
+    JobState,
+    JobStatus,
+    RunState,
+    TerminalOutcome,
+    compute_run_outcome,
+    compute_run_state,
+)
+from hexaqueue_core.domain.notification import (
+    NotificationTrigger,
+    map_lifecycle_to_trigger,
+)
+from hexaqueue_server.domain.models import RunStatusReport, RunSubmission
+
+
+class _JobLifecycleMixin:
+    """Job state transitions, dependency advancement, cancel, hold, and release."""
+
+    if TYPE_CHECKING:
+        _storage: Any
+        _hydrated: bool
+        _lock: Any
+        _jobs: dict[str, Any]
+        _runs: dict[str, Any]
+        _dag_engines: dict[str, Any]
+        _persisted_runs: dict[str, Any]
+        _nodes: dict[str, Any]
+        _queue: Any
+        _governor: Any
+        _budget_port: Any
+        _collateral_service: Any
+        _notification_dispatcher: Any
+        _run_terminal_hook: Any
+        _lease_coordinator: Any
+        _dead_letters: list[Any]
+        _placement_engine: Any
+        _node_timeout_seconds: float
+        _free_tier_enforced: bool
+        _active_leader: bool
+
+        def __getattr__(self, name: str) -> Any: ...
+
+    async def mark_job_running(self, job_id: str, worker_id: str) -> None:
+        """Transition a leased job from PENDING to RUNNING and assign worker_id.
+
+        Args:
+            job_id: Unique job identifier.
+            worker_id: Worker node identifier holding the lease.
+        """
+        await self._ensure_hydrated()
+        async with self._lock:
+            current_job = self._jobs.get(job_id)
+            if current_job is None or current_job.state == JobState.DONE:
+                return
+            await self._queue.remove(job_id)
+            now = datetime.now(UTC)
+            deadline_at = current_job.deadline_at
+            if deadline_at is None and current_job.timeout_seconds is not None:
+                deadline_at = now + timedelta(seconds=current_job.timeout_seconds)
+            running_job = current_job.model_copy(
+                update={
+                    "assigned_worker_id": worker_id,
+                    "deadline_at": deadline_at,
+                    "status": JobStatus(state=JobState.RUNNING),
+                    "running_at": current_job.running_at or now,
+                    "updated_at": now,
+                }
+            ).with_recorded_lifecycle()
+            self._jobs[job_id] = running_job
+            await self._persist_job(running_job)
+            await self._persist_run_unlocked(running_job.run_id)
+
+    async def mark_job_pending(self, job_id: str, reason: str | None = None) -> None:
+        """Transition a reclaimed job back from RUNNING to PENDING.
+
+        Args:
+            job_id: Unique job identifier.
+            reason: Optional reclamation reason.
+        """
+        await self._ensure_hydrated()
+        async with self._lock:
+            current_job = self._jobs.get(job_id)
+            if current_job is None or current_job.state == JobState.DONE:
+                return
+            now = datetime.now(UTC)
+            pending_job = current_job.model_copy(
+                update={
+                    "assigned_worker_id": None,
+                    "status": JobStatus(state=JobState.PENDING, reason=reason),
+                    "updated_at": now,
+                }
+            ).with_recorded_lifecycle()
+            self._jobs[job_id] = pending_job
+            await self._queue.enqueue(pending_job)
+            await self._persist_job(pending_job)
+            await self._persist_run_unlocked(pending_job.run_id)
+
+    async def update_job_outcome(
+        self,
+        job_id: str,
+        outcome: TerminalOutcome,
+        reason: str | None = None,
+        walltime_seconds: float | None = None,
+        consumed_credits: float | None = None,
+    ) -> None:
+        """Record terminal outcome and advance eligible downstream dependents."""
+        await self._check_leadership()
+        async with self._lock:
+            if job_id not in self._jobs:
+                msg = f"Job with ID '{job_id}' not found"
+                raise HexaqueueError(msg)
+
+            current_job = self._jobs[job_id]
+            run_id = current_job.run_id
+
+            # Update job to terminal state
+            now = datetime.now(UTC)
+            terminal_job = current_job.model_copy(
+                update={
+                    "status": JobStatus(
+                        state=JobState.DONE,
+                        outcome=outcome,
+                        reason=reason,
+                    ),
+                    "completed_at": current_job.completed_at or now,
+                    "updated_at": now,
+                }
+            ).with_recorded_lifecycle()
+            self._jobs[job_id] = terminal_job
+
+            # Unpin collateral bundles upon job completion
+            if self._collateral_service and current_job.collateral_ids:
+                for cid in current_job.collateral_ids:
+                    with contextlib.suppress(Exception):
+                        await self._collateral_service.unpin_bundle(cid)
+
+            # Settle or release budget reservation
+            await self._settle_or_release_job_budget(
+                job_id=job_id,
+                outcome=outcome,
+                walltime_seconds=walltime_seconds,
+                consumed_credits=consumed_credits,
+            )
+
+            # Dispatch job-level notification
+            job_trigger = map_lifecycle_to_trigger(JobState.DONE, outcome)
+            if job_trigger:
+                await self._dispatcher.async_dispatch_job_event(
+                    terminal_job,
+                    job_trigger,
+                    details={"reason": reason},
+                )
+
+            # Evaluate downstream dependents and check run completion
+            if run_id in self._runs:
+                submission = self._runs[run_id]
+                dag = self._dag_engines[run_id]
+                await self._advance_dependents(submission, dag)
+                await self._check_and_notify_run_completion(submission)
+                await self._persist_run_unlocked(run_id)
+            else:
+                await self._persist_job(terminal_job)
+
+    async def _advance_dependents(
+        self,
+        submission: RunSubmission,
+        dag: JobDagEngine,
+    ) -> None:
+        """Evaluate DAG readiness and advance dependent tasks."""
+        outcomes: dict[str, TerminalOutcome | None] = {}
+        for j in submission.jobs:
+            job = self._jobs[j.id]
+            if job.state == JobState.BLOCKED:
+                outcomes[j.id] = TerminalOutcome.FAILED
+            else:
+                outcomes[j.id] = job.outcome
+
+        changed = True
+        while changed:
+            changed = False
+            for job_spec in submission.jobs:
+                j_id = job_spec.id
+                stored = self._jobs[j_id]
+                if stored.state != JobState.SUBMITTED:
+                    continue
+
+                if dag.is_job_ready(j_id, outcomes):
+                    ready_job = stored.model_copy(
+                        update={
+                            "status": JobStatus(state=JobState.PENDING),
+                            "updated_at": datetime.now(UTC),
+                        }
+                    ).with_recorded_lifecycle()
+                    self._jobs[j_id] = ready_job
+                    await self._queue.enqueue(ready_job)
+                    if self._lease_coordinator is not None:
+                        await self._lease_coordinator.enqueue_job(ready_job)
+                elif dag.is_job_blocked(j_id, outcomes):
+                    blocked_job = stored.model_copy(
+                        update={
+                            "status": JobStatus(
+                                state=JobState.BLOCKED,
+                                reason="Upstream prerequisite task failed",
+                            ),
+                            "updated_at": datetime.now(UTC),
+                        }
+                    ).with_recorded_lifecycle()
+                    self._jobs[j_id] = blocked_job
+                    outcomes[j_id] = TerminalOutcome.FAILED
+                    changed = True
+
+    async def _check_and_notify_run_completion(
+        self,
+        submission: RunSubmission,
+    ) -> None:
+        """Check if all jobs in the run reached terminal state and dispatch run notification."""
+        run_jobs = [self._jobs[j.id] for j in submission.jobs]
+        run_state = compute_run_state([j.state for j in run_jobs])
+        if run_state not in (RunState.DONE, RunState.BLOCKED):
+            return
+
+        job_outcomes = [j.outcome for j in run_jobs if j.outcome is not None]
+        run_outcome = compute_run_outcome(job_outcomes)
+        if self._on_run_terminal is not None and run_outcome is not None:
+            with contextlib.suppress(Exception):
+                await self._on_run_terminal(submission.run_spec.id, run_outcome.value)
+        trigger = map_lifecycle_to_trigger(run_state, run_outcome)
+        if trigger:
+            completed_cnt = sum(
+                1 for j in run_jobs if j.outcome == TerminalOutcome.COMPLETED
+            )
+            failed_cnt = sum(
+                1
+                for j in run_jobs
+                if j.outcome in (TerminalOutcome.FAILED, TerminalOutcome.TIMED_OUT)
+            )
+            await self._dispatcher.async_dispatch_run_event(
+                submission.run_spec,
+                trigger,
+                details={
+                    "completed_jobs": completed_cnt,
+                    "failed_jobs": failed_cnt,
+                },
+            )
+
+    async def _cancel_single_job_unlocked(
+        self, job_id: str, *, reason: str
+    ) -> JobSpec | None:
+        """Cancel one non-terminal job, unpin collateral, and settle budget (caller holds _lock)."""
+        current = self._jobs[job_id]
+        if current.state == JobState.DONE:
+            return None
+        await self._queue.remove(job_id)
+        now = datetime.now(UTC)
+        cancelled_job = current.model_copy(
+            update={
+                "status": JobStatus(
+                    state=JobState.DONE,
+                    outcome=TerminalOutcome.CANCELLED,
+                    reason=reason,
+                ),
+                "completed_at": current.completed_at or now,
+                "updated_at": now,
+            }
+        ).with_recorded_lifecycle()
+        self._jobs[job_id] = cancelled_job
+        if self._collateral_service and current.collateral_ids:
+            for cid in current.collateral_ids:
+                with contextlib.suppress(Exception):
+                    await self._collateral_service.unpin_bundle(cid)
+        await self._settle_or_release_job_budget(
+            job_id=job_id,
+            outcome=TerminalOutcome.CANCELLED,
+            walltime_seconds=(
+                0.0
+                if current.state
+                in (
+                    JobState.PENDING,
+                    JobState.PROVISIONING,
+                    JobState.SUBMITTED,
+                )
+                else 1.0
+            ),
+        )
+        await self._dispatcher.async_dispatch_job_event(
+            cancelled_job, NotificationTrigger.CANCELLED
+        )
+        return cancelled_job
+
+    async def cancel_run(self, run_id: str) -> RunStatusReport:
+        """Cancel run and all active / pending jobs."""
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        async with self._lock:
+            if run_id not in self._runs:
+                msg = f"Run with ID '{run_id}' not found"
+                raise HexaqueueError(msg)
+
+            submission = self._runs[run_id]
+            for job in submission.jobs:
+                await self._cancel_single_job_unlocked(
+                    job.id, reason="Run cancelled by user request"
+                )
+
+            await self._dispatcher.async_dispatch_run_event(
+                submission.run_spec, NotificationTrigger.CANCELLED
+            )
+            await self._persist_run_unlocked(run_id)
+
+        if self._lease_coordinator is not None:
+            await self._lease_coordinator.cancel_task(run_id)
+
+        return await self.get_run_status(run_id)
+
+    async def cancel_group(
+        self, run_id: str, group_path: Sequence[str]
+    ) -> RunStatusReport:
+        """Cancel all non-terminal jobs within a run matching a group_path prefix.
+
+        Args:
+            run_id: Pipeline run identifier containing the target group.
+            group_path: Hierarchical group path segments from outermost to innermost.
+
+        Returns:
+            Updated RunStatusReport reflecting cancelled subtree jobs.
+
+        Raises:
+            HexaqueueError: If group_path is invalid, run is missing, or no jobs match.
+        """
+        raw_segments = tuple(group_path)
+        if not raw_segments:
+            msg = "group_path must contain at least one segment"
+            raise HexaqueueError(msg)
+        cleaned: list[str] = []
+        for seg in raw_segments:
+            stripped = str(seg).strip()
+            if not stripped or stripped in (".", "..") or "/" in seg or "\\" in seg:
+                msg = f"Invalid group_path segment {seg!r}"
+                raise HexaqueueError(msg)
+            cleaned.append(stripped)
+        prefix = tuple(cleaned)
+
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        cancelled_ids: list[str] = []
+        async with self._lock:
+            if run_id not in self._runs:
+                msg = f"Run with ID '{run_id}' not found"
+                raise HexaqueueError(msg)
+
+            submission = self._runs[run_id]
+            matched_jobs = [
+                self._jobs[j.id]
+                for j in submission.jobs
+                if self._jobs[j.id].group_path[: len(prefix)] == prefix
+            ]
+            if not matched_jobs:
+                msg = (
+                    f"No jobs matching group path '{'/'.join(prefix)}' "
+                    f"in run '{run_id}'"
+                )
+                raise HexaqueueError(msg)
+
+            reason = f"Group '{'/'.join(prefix)}' cancelled by user request"
+            for mjob in matched_jobs:
+                res = await self._cancel_single_job_unlocked(mjob.id, reason=reason)
+                if res is not None:
+                    cancelled_ids.append(mjob.id)
+
+            dag = self._dag_engines.get(run_id)
+            if dag is not None:
+                await self._advance_dependents(submission, dag)
+            await self._check_and_notify_run_completion(submission)
+            await self._persist_run_unlocked(run_id)
+
+        if self._lease_coordinator is not None:
+            for jid in cancelled_ids:
+                await self._lease_coordinator.cancel_task(jid)
+
+        return await self.get_run_status(run_id)
+
+    async def cancel_job(self, job_id: str, *, cascade: bool = False) -> JobSpec:
+        """Cancel an individual job and optionally its transitive downstream dependents.
+
+        Args:
+            job_id: Identifier of the job to cancel.
+            cascade: If True, also cancel transitive downstream DAG dependents.
+
+        Returns:
+            Updated JobSpec with CANCELLED terminal outcome.
+
+        Raises:
+            HexaqueueError: If job is not registered.
+        """
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        cancelled_ids: list[str] = []
+        async with self._lock:
+            if job_id not in self._jobs:
+                msg = f"Job with ID '{job_id}' not found"
+                raise HexaqueueError(msg)
+
+            current = self._jobs[job_id]
+            submission = self._runs.get(current.run_id)
+            dag = self._dag_engines.get(current.run_id)
+
+            targets: list[tuple[str, str]] = [(job_id, "Job cancelled by user request")]
+            if cascade and dag is not None:
+                downstream = dag.get_downstream_dependents({job_id})
+                cascade_reason = f"Cancelled via cascade from upstream job '{job_id}'"
+                for dep_id in sorted(downstream):
+                    if dep_id in self._jobs:
+                        targets.append((dep_id, cascade_reason))
+
+            for tid, reason in targets:
+                cancelled = await self._cancel_single_job_unlocked(tid, reason=reason)
+                if cancelled is not None:
+                    cancelled_ids.append(tid)
+
+            if cancelled_ids:
+                if submission and dag:
+                    await self._advance_dependents(submission, dag)
+                    await self._check_and_notify_run_completion(submission)
+                    await self._persist_run_unlocked(current.run_id)
+                else:
+                    await self._persist_job(self._jobs[job_id])
+
+            result_job = self._jobs[job_id]
+
+        if self._lease_coordinator is not None:
+            for tid in cancelled_ids or [job_id]:
+                await self._lease_coordinator.cancel_task(tid)
+
+        return result_job
+
+    async def hold_job(self, job_id: str) -> JobSpec:
+        """Place an administrative hold on a pending job.
+
+        Args:
+            job_id: Identifier of the job to hold.
+
+        Returns:
+            Updated JobSpec transitioned to BLOCKED state.
+
+        Raises:
+            HexaqueueError: If job is not registered.
+        """
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        async with self._lock:
+            if job_id not in self._jobs:
+                msg = f"Job with ID '{job_id}' not found"
+                raise HexaqueueError(msg)
+
+            current = self._jobs[job_id]
+            if current.state == JobState.PENDING:
+                await self._queue.remove(job_id)
+                held_job = current.model_copy(
+                    update={
+                        "status": JobStatus(
+                            state=JobState.BLOCKED,
+                            reason="Administratively held",
+                        ),
+                        "updated_at": datetime.now(UTC),
+                    }
+                ).with_recorded_lifecycle()
+                self._jobs[job_id] = held_job
+                await self._persist_job(held_job)
+                await self._persist_run_unlocked(held_job.run_id)
+
+            return self._jobs[job_id]
+
+    async def release_job(self, job_id: str) -> JobSpec:
+        """Release an administrative hold on a blocked job and re-enqueue it.
+
+        Args:
+            job_id: Identifier of the job to release.
+
+        Returns:
+            Updated JobSpec transitioned back to PENDING state.
+
+        Raises:
+            HexaqueueError: If job is not registered.
+        """
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        async with self._lock:
+            if job_id not in self._jobs:
+                msg = f"Job with ID '{job_id}' not found"
+                raise HexaqueueError(msg)
+
+            current = self._jobs[job_id]
+            if (
+                current.state == JobState.BLOCKED
+                and current.status.reason == "Administratively held"
+            ):
+                released_job = current.model_copy(
+                    update={
+                        "status": JobStatus(
+                            state=JobState.PENDING,
+                            reason=None,
+                        ),
+                        "updated_at": datetime.now(UTC),
+                    }
+                ).with_recorded_lifecycle()
+                self._jobs[job_id] = released_job
+                await self._queue.enqueue(released_job)
+                await self._persist_job(released_job)
+                await self._persist_run_unlocked(released_job.run_id)
+
+            return self._jobs[job_id]

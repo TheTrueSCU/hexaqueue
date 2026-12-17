@@ -16,6 +16,11 @@ from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_dashboard.adapters.ui import inspection_drawer as drawer_mod
 from hexaqueue_dashboard.adapters.ui import logs_view as logs_mod
 from hexaqueue_dashboard.adapters.ui import runs_tree as runs_mod
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import actions as _dr_actions
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import job_drawer as _dr_job
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import run_drawer as _dr_run
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import stats as _dr_stats
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import timeline as _dr_timeline
 from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
 from hexaqueue_server.domain.models import RunStatusReport, RunSubmission
 from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
@@ -50,6 +55,11 @@ async def test_runs_tree_builder_and_selection(
     )
     monkeypatch.setattr(runs_mod, "ui", fake_ui)
     monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(_dr_actions, "ui", fake_ui)
+    monkeypatch.setattr(_dr_job, "ui", fake_ui)
+    monkeypatch.setattr(_dr_run, "ui", fake_ui)
+    monkeypatch.setattr(_dr_stats, "ui", fake_ui)
+    monkeypatch.setattr(_dr_timeline, "ui", fake_ui)
     monkeypatch.setattr(logs_mod, "ui", fake_ui)
 
     root_job = JobSpec(
@@ -193,6 +203,11 @@ async def test_runs_tree_hierarchical_groups_and_selection(
     )
     monkeypatch.setattr(runs_mod, "ui", fake_ui)
     monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(_dr_actions, "ui", fake_ui)
+    monkeypatch.setattr(_dr_job, "ui", fake_ui)
+    monkeypatch.setattr(_dr_run, "ui", fake_ui)
+    monkeypatch.setattr(_dr_stats, "ui", fake_ui)
+    monkeypatch.setattr(_dr_timeline, "ui", fake_ui)
     monkeypatch.setattr(logs_mod, "ui", fake_ui)
 
     core_parent = JobSpec(
@@ -308,6 +323,11 @@ async def test_runs_tree_common_prefix_grouping_respects_explicit_group_path(
     )
     monkeypatch.setattr(runs_mod, "ui", fake_ui)
     monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(_dr_actions, "ui", fake_ui)
+    monkeypatch.setattr(_dr_job, "ui", fake_ui)
+    monkeypatch.setattr(_dr_run, "ui", fake_ui)
+    monkeypatch.setattr(_dr_stats, "ui", fake_ui)
+    monkeypatch.setattr(_dr_timeline, "ui", fake_ui)
     monkeypatch.setattr(logs_mod, "ui", fake_ui)
 
     explicit_job = JobSpec(
