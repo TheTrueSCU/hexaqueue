@@ -99,7 +99,7 @@ def test_poll_health_timeout() -> None:
     """
     with (
         patch(
-            "hexaqueue_cli.commands.cluster.lifecycle._probe_health",
+            "hexaqueue_cli.commands.cluster.ssh._probe_health",
             return_value=(False, None, 0.0),
         ),
         patch("time.sleep", return_value=None),
