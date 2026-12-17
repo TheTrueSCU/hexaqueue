@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import html
-import logging
 import re
 import tempfile
 from pathlib import Path
@@ -14,6 +13,7 @@ from diagrams import Cluster, Diagram
 from diagrams.oci.compute import VM
 from diagrams.oci.database import Autonomous
 from diagrams.oci.storage import ObjectStorage
+from hexastack_core.adapters.logging import get_logger
 
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
@@ -23,7 +23,7 @@ from hexaqueue_dashboard.adapters.ui.nodes_view.rows import (
 )
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
-_logger = logging.getLogger(__name__)
+_logger = get_logger(__name__)
 _TOPOLOGY_SVG_CACHE: dict[tuple[str, ...], str] = {}
 
 _TOPOLOGY_SVG_CACHE: dict[tuple[str, ...], str] = {}
@@ -293,7 +293,7 @@ def generate_cluster_topology_svg(
                 _TOPOLOGY_SVG_CACHE[cache_key] = inlined
                 return inlined
     except Exception as exc:
-        _logger.debug("Falling back to static topology SVG: %s", exc)
+        _logger.debug(f"Falling back to static topology SVG: {exc}")
     return _fallback_topology_svg(nodes, scaling=scaling)
 
 

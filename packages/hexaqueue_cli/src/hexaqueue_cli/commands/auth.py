@@ -9,13 +9,13 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import json
-import logging
 import platform
 import socket
 from typing import Annotated, Any
 
 import httpx
 import typer
+from hexastack_core.adapters.logging import get_logger
 from pydantic import SecretStr
 from rich.console import Console
 
@@ -455,8 +455,8 @@ def _resolve_remote_whoami(
                 }
     except httpx.HTTPError as exc:
         # Offline / unreachable controller: fall back to local normalized user permissions.
-        logging.getLogger(__name__).debug(
-            "Remote whoami lookup failed (%s); using local fallback.", exc
+        get_logger(__name__).debug(
+            f"Remote whoami lookup failed ({exc}); using local fallback."
         )
 
     fallback = AuthzContext.from_roles(ctx.user_id, ["user"], active_role=role)

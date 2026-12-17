@@ -11,10 +11,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
-import logging
 import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
+
+from hexastack_core.adapters.logging import get_logger
 
 from hexaqueue_core.domain.collateral import CollateralState
 from hexaqueue_scanner.adapters.composite import CompositeQuarantineScannerAdapter
@@ -30,7 +31,7 @@ from hexaqueue_scanner.ports.daemon import ScannerDaemonPort, ScanTaskQueuePort
 if TYPE_CHECKING:
     from hexaqueue_collateral.ports.service import CollateralServicePort
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 EventHandler = Callable[[Any], Awaitable[None] | None]
 
@@ -86,8 +87,10 @@ class ScannerDaemonAdapter(ScannerDaemonPort):
                 res = handler(event)
                 if inspect.isawaitable(res):
                     await res
-            except Exception:
-                logger.exception("Error executing security event handler for %s", event)
+            except Exception as exc:
+                logger.error(
+                    f"Error executing security event handler for {event}", exc=exc
+                )
 
     async def start(self) -> None:
         """Start the background scanner worker loop."""
@@ -271,7 +274,7 @@ class ScannerDaemonAdapter(ScannerDaemonPort):
             duration = time.monotonic() - start_time
             self._total_duration_seconds += duration
             self._error_scans += 1
-            logger.exception("Error processing collateral bundle %s", collateral_id)
+            logger.error(f"Error processing collateral bundle {collateral_id}", exc=exc)
             await self._emit_event(
                 CollateralRejectedEvent(
                     collateral_id=collateral_id,
@@ -288,12 +291,12 @@ class ScannerDaemonAdapter(ScannerDaemonPort):
                     timeout_seconds=self._poll_interval
                 )
                 if collateral_id is not None:
-                    logger.info("Scanner worker picked up task for %s", collateral_id)
+                    logger.info(f"Scanner worker picked up task for {collateral_id}")
                     await self.process_bundle(collateral_id)
             except asyncio.CancelledError:
                 break
-            except Exception:
-                logger.exception("Unexpected error in scanner worker loop")
+            except Exception as exc:
+                logger.error("Unexpected error in scanner worker loop", exc=exc)
                 await asyncio.sleep(self._poll_interval)
 
 

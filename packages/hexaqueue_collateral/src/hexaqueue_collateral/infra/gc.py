@@ -9,12 +9,13 @@ Notes/Architectural Intent:
 
 import asyncio
 import contextlib
-import logging
 from typing import Self
+
+from hexastack_core.adapters.logging import get_logger
 
 from hexaqueue_collateral.ports.service import CollateralServicePort
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class CollateralGcRunner:
@@ -112,11 +113,10 @@ class CollateralGcRunner:
                 self._task = asyncio.create_task(self._run_loop())
 
             logger.info(
-                "Reconfigured CollateralGcRunner (enabled=%s, interval=%.1fs, max_age=%s, watermark=%s)",
-                enabled,
-                self._interval_seconds,
-                self._max_age_seconds,
-                self._high_watermark_bytes,
+                f"Reconfigured CollateralGcRunner (enabled={enabled}, "
+                f"interval={self._interval_seconds:.1f}s, "
+                f"max_age={self._max_age_seconds}, "
+                f"watermark={self._high_watermark_bytes})"
             )
             return self
 
@@ -132,10 +132,9 @@ class CollateralGcRunner:
             self._running = True
             self._task = asyncio.create_task(self._run_loop())
             logger.info(
-                "Started CollateralGcRunner (interval=%.1fs, max_age=%s, watermark=%s)",
-                self._interval_seconds,
-                self._max_age_seconds,
-                self._high_watermark_bytes,
+                f"Started CollateralGcRunner (interval={self._interval_seconds:.1f}s, "
+                f"max_age={self._max_age_seconds}, "
+                f"watermark={self._high_watermark_bytes})"
             )
             return self
 
@@ -169,11 +168,11 @@ class CollateralGcRunner:
             )
             if evicted:
                 logger.info(
-                    "Collateral GC sweep evicted %d bundles: %s", len(evicted), evicted
+                    f"Collateral GC sweep evicted {len(evicted)} bundles: {evicted}"
                 )
             return evicted
-        except Exception:
-            logger.exception("Error during Collateral GC sweep")
+        except Exception as exc:
+            logger.error("Error during Collateral GC sweep", exc=exc)
             return []
 
     async def _run_loop(self) -> None:
@@ -186,8 +185,8 @@ class CollateralGcRunner:
                 await self.run_once()
             except asyncio.CancelledError:
                 break
-            except Exception:
-                logger.exception("Unexpected error in CollateralGcRunner loop")
+            except Exception as exc:
+                logger.error("Unexpected error in CollateralGcRunner loop", exc=exc)
 
 
 __all__ = [

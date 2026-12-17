@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
-_logger = logging.getLogger(__name__)
 _TOPOLOGY_SVG_CACHE: dict[tuple[str, ...], str] = {}
 
 NODE_TABLE_COLUMNS: list[dict[str, object]] = [

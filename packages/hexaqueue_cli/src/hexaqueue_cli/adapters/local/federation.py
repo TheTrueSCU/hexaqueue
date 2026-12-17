@@ -1,15 +1,14 @@
 """Federated multi-cluster node discovery for hq CLI."""
 
-import logging
-
 import httpx
+from hexastack_core.adapters.logging import get_logger
 
 from hexaqueue_cli.adapters.context_store import get_default_context_store
 from hexaqueue_cli.adapters.local.client import LocalClientAdapter
 from hexaqueue_cli.domain.session import get_default_session
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 async def list_federated_nodes(
@@ -54,7 +53,7 @@ async def list_federated_nodes(
                 user_id=effective_user, elevate=elevate
             )
         except Exception as exc:
-            _LOGGER.debug("Skipping unreachable federated context '%s': %s", name, exc)
+            _LOGGER.debug(f"Skipping unreachable federated context '{name}': {exc}")
             continue
         for node in remote_nodes:
             merged.append(

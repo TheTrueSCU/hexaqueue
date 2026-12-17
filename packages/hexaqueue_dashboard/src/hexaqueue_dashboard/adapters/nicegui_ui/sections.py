@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from hexastack_auth.domain.models import Identity
@@ -48,8 +47,6 @@ from hexaqueue_dashboard.adapters.ui.status import (
 )
 from hexaqueue_server.domain.models import RunStatusReport
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
-
-_logger = logging.getLogger(__name__)
 
 
 def _apply_role_switch(

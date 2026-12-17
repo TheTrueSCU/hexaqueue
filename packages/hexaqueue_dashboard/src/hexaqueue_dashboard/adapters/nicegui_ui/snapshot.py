@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import importlib.resources
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
 from hexastack_auth.domain.models import Identity
+from hexastack_core.adapters.logging import get_logger
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_ui.adapters.nicegui import (
     dispatch_query,
@@ -35,7 +35,7 @@ from hexaqueue_dashboard.adapters.ui.state import ConsoleUIState
 from hexaqueue_server.domain.models import RunStatusReport
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
-_logger = logging.getLogger(__name__)
+_logger = get_logger(__name__)
 
 
 def _resolve_static_dir() -> Path | None:
@@ -56,7 +56,7 @@ def _resolve_static_dir() -> Path | None:
                 return candidate
     except (TypeError, FileNotFoundError, ModuleNotFoundError) as exc:
         _logger.debug(
-            "Could not resolve dashboard static dir via importlib.resources: %s", exc
+            f"Could not resolve dashboard static dir via importlib.resources: {exc}"
         )
     fallback = Path(__file__).parent / "static"
     return fallback if fallback.is_dir() else None

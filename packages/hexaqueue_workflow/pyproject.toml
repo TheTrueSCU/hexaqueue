@@ -9,7 +9,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "hexaflow>=0.5.2",
+    "hexaflow>=0.5.5",
     "hexaqueue-core",
     "hexaqueue-server",
     "hexaqueue-worker",

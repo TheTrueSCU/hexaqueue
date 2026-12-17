@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from hexastack_auth.domain.models import Identity
@@ -41,8 +40,6 @@ from hexaqueue_dashboard.adapters.ui.nodes_view.rows import (
     _total_ready_nodes,
     build_burst_pool_rows,
 )
-
-_logger = logging.getLogger(__name__)
 
 
 def scaling_render_key(

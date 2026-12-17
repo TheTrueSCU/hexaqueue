@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 import secrets
 
@@ -48,8 +47,6 @@ from hexaqueue_dashboard.adapters.ui.logs_view import render_live_logs_page
 from hexaqueue_dashboard.adapters.ui.state import ConsoleUIState, DrawerUIState
 from hexaqueue_server.domain.models import RunStatusReport
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
-
-_logger = logging.getLogger(__name__)
 
 
 async def _render_console_panel(

@@ -8,7 +8,6 @@ Notes/Architectural Intent:
 """
 
 import asyncio
-import logging
 import os
 from collections.abc import AsyncIterator, Sequence
 from contextlib import ExitStack
@@ -67,8 +66,6 @@ from hexaqueue_server.domain.models import RunStatusReport, RunSubmission
 from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
 from hexaqueue_worker.domain.pty import PtySessionInfo, PtySessionRequest
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def _resolve_remote_tokens(
