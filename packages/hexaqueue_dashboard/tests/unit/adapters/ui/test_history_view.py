@@ -14,6 +14,11 @@ from hexaqueue_core.domain.lifecycle import JobState, JobStatus, TerminalOutcome
 from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_dashboard.adapters.ui import history_view as hist_mod
 from hexaqueue_dashboard.adapters.ui import inspection_drawer as drawer_mod
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import actions as _dr_actions
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import job_drawer as _dr_job
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import run_drawer as _dr_run
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import stats as _dr_stats
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import timeline as _dr_timeline
 from hexaqueue_dashboard.adapters.ui.state import DrawerUIState, HistoryUIState
 from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
 from hexaqueue_server.domain.models import RunSubmission
@@ -66,6 +71,11 @@ async def test_history_explorer_pagination_and_drawers(
     )
     monkeypatch.setattr(hist_mod, "ui", fake_ui)
     monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(_dr_actions, "ui", fake_ui)
+    monkeypatch.setattr(_dr_job, "ui", fake_ui)
+    monkeypatch.setattr(_dr_run, "ui", fake_ui)
+    monkeypatch.setattr(_dr_stats, "ui", fake_ui)
+    monkeypatch.setattr(_dr_timeline, "ui", fake_ui)
 
     job = JobSpec(
         id="j-hist-1",

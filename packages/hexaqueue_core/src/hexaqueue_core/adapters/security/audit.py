@@ -9,12 +9,13 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import collections
-import logging
+
+from hexastack_core.adapters.logging import get_logger
 
 from hexaqueue_core.domain.security import BoundaryAuditRecord
 from hexaqueue_core.ports.security import BoundaryAuditLoggerPort
 
-audit_logger = logging.getLogger("hexaqueue.audit")
+audit_logger = get_logger("hexaqueue.audit")
 
 
 class InMemoryBoundaryAuditLoggerAdapter(BoundaryAuditLoggerPort):

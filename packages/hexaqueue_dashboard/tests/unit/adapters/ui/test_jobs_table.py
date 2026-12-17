@@ -15,6 +15,11 @@ from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_dashboard.adapters.ui import inspection_drawer as drawer_mod
 from hexaqueue_dashboard.adapters.ui import jobs_table as jobs_mod
 from hexaqueue_dashboard.adapters.ui import logs_view as logs_mod
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import actions as _dr_actions
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import job_drawer as _dr_job
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import run_drawer as _dr_run
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import stats as _dr_stats
+from hexaqueue_dashboard.adapters.ui.inspection_drawer import timeline as _dr_timeline
 from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
 from hexaqueue_server.domain.models import RunSubmission
 from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
@@ -67,6 +72,11 @@ async def test_jobs_table_filtering_kpis_and_events(
     )
     monkeypatch.setattr(jobs_mod, "ui", fake_ui)
     monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(_dr_actions, "ui", fake_ui)
+    monkeypatch.setattr(_dr_job, "ui", fake_ui)
+    monkeypatch.setattr(_dr_run, "ui", fake_ui)
+    monkeypatch.setattr(_dr_stats, "ui", fake_ui)
+    monkeypatch.setattr(_dr_timeline, "ui", fake_ui)
     monkeypatch.setattr(logs_mod, "ui", fake_ui)
 
     p_job = JobSpec(
@@ -205,6 +215,11 @@ async def test_jobs_table_group_prefix_filter_and_cascade_cancel_dialog(
     )
     monkeypatch.setattr(jobs_mod, "ui", fake_ui)
     monkeypatch.setattr(drawer_mod, "ui", fake_ui)
+    monkeypatch.setattr(_dr_actions, "ui", fake_ui)
+    monkeypatch.setattr(_dr_job, "ui", fake_ui)
+    monkeypatch.setattr(_dr_run, "ui", fake_ui)
+    monkeypatch.setattr(_dr_stats, "ui", fake_ui)
+    monkeypatch.setattr(_dr_timeline, "ui", fake_ui)
     monkeypatch.setattr(logs_mod, "ui", fake_ui)
 
     queue = InMemoryJobQueueAdapter()

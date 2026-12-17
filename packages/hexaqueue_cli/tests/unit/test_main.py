@@ -430,6 +430,9 @@ def test_main_cli_remote_e2e_mock_transport(
         patch(
             "hexaqueue_cli.commands.node.LocalClientAdapter", side_effect=make_client
         ),
+        patch(
+            "hexaqueue_cli.commands.inspect.LocalClientAdapter", side_effect=make_client
+        ),
     ):
         stat_res = runner.invoke(
             app, ["stat", "--url", "http://remote-e2e:8000", "-f", "json"]
@@ -613,7 +616,9 @@ def test_cli_exec_and_attach_error_handling() -> None:
     mock_client = MagicMock()
     mock_client.get_job = AsyncMock(side_effect=RuntimeError("not found"))
 
-    with patch("hexaqueue_cli.main.LocalClientAdapter", return_value=mock_client):
+    with patch(
+        "hexaqueue_cli.commands.inspect.LocalClientAdapter", return_value=mock_client
+    ):
         exec_res = runner.invoke(app, ["exec", "job-missing", "bash"])
         attach_res = runner.invoke(app, ["attach", "job-missing"])
 

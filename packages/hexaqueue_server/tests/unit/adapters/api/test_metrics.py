@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -12,25 +13,6 @@ from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState, JobStatus, TerminalOutcome
 from hexaqueue_server.adapters.api.metrics import create_metrics_router
 from hexaqueue_server.ports.controller import SchedulerControllerPort
-
-
-class _FakeController:
-    def __init__(self, jobs: list[JobSpec]) -> None:
-        self._jobs = jobs
-
-    async def list_jobs(self) -> list[JobSpec]:
-        return list(self._jobs)
-
-
-class _FakeContainer:
-    def __init__(self, mapping: dict[Any, Any]) -> None:
-        self._mapping = mapping
-
-    def __contains__(self, key: Any) -> bool:
-        return key in self._mapping
-
-    def resolve(self, key: Any) -> Any:
-        return self._mapping[key]
 
 
 def _make_job(job_id: str, user: str, worker_id: str) -> JobSpec:
@@ -51,17 +33,23 @@ def _make_job(job_id: str, user: str, worker_id: str) -> JobSpec:
     )
 
 
-def _build_app(jobs: list[JobSpec] | None) -> FastAPI:
-    app = FastAPI()
-    if jobs is not None:
-        app.state.container = _FakeContainer(
-            {SchedulerControllerPort: _FakeController(jobs)}
-        )
-    app.include_router(create_metrics_router(), prefix="/v1")
-    return app
+@pytest.fixture
+def _build_app(fake_container_cls: Any, fake_controller_cls: Any) -> Any:
+    def _factory(jobs: list[JobSpec] | None) -> FastAPI:
+        app = FastAPI()
+        if jobs is not None:
+            app.state.container = fake_container_cls(
+                {SchedulerControllerPort: fake_controller_cls(jobs)}
+            )
+        app.include_router(create_metrics_router(), prefix="/v1")
+        return app
+
+    return _factory
 
 
-def test_flow_metrics_user_scope_filters_jobs_and_hides_workers() -> None:
+def test_flow_metrics_user_scope_filters_jobs_and_hides_workers(
+    _build_app: Any,
+) -> None:
     """Verify non-elevated callers only see their own jobs and no worker lifetimes."""
     app = _build_app(
         [
@@ -82,6 +70,7 @@ def test_flow_metrics_user_scope_filters_jobs_and_hides_workers() -> None:
 
 def test_flow_metrics_elevated_scope_returns_cluster_and_workers(
     monkeypatch: Any,
+    _build_app: Any,
 ) -> None:
     """Verify elevated operators see cluster-wide metrics and worker lifetimes."""
     monkeypatch.setenv("HEXAQUEUE_ADMIN_TOKEN", "secret-token")
@@ -108,7 +97,7 @@ def test_flow_metrics_elevated_scope_returns_cluster_and_workers(
     assert [w["worker_id"] for w in body["workers"]] == ["w-1", "w-2"]
 
 
-def test_flow_metrics_invalid_window_and_missing_controller() -> None:
+def test_flow_metrics_invalid_window_and_missing_controller(_build_app: Any) -> None:
     """Verify 422 on invalid window and 503 when controller is absent."""
     client_ok = TestClient(_build_app([]))
     res_bad = client_ok.get("/v1/metrics/flow?window=5m")

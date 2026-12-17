@@ -14,12 +14,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import logging
 import os
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+from hexastack_core.adapters.logging import get_logger
 from hexastack_core.utils.imports import require_dependency
 from sqlalchemy import (
     Boolean,
@@ -50,7 +50,7 @@ try:
 except ImportError:  # pragma: no cover
     oracledb = None  # type: ignore[assignment]
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = [
     "HexaqueueCollateralModel",
@@ -387,7 +387,7 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                logger.warning("Transient error in ADB write-behind loop: %s", exc)
+                logger.warning(f"Transient error in ADB write-behind loop: {exc}")
                 await asyncio.sleep(self._flush_interval)
 
     async def _drain_batch(self) -> None:
@@ -421,9 +421,8 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
             except Exception as exc:
                 if attempt == self._max_retries - 1:
                     logger.error(
-                        "Exhausted %d retries persisting batch to ADB: %s",
-                        self._max_retries,
-                        exc,
+                        f"Exhausted {self._max_retries} retries persisting batch to ADB: {exc}",
+                        exc=exc,
                     )
                     raise HexaqueueError(
                         f"Failed to persist batch to ADB: {exc}"

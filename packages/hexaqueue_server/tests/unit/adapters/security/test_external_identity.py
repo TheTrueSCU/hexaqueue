@@ -94,42 +94,19 @@ def test_sqlite_external_identity_resolver(tmp_path: Path) -> None:
     assert inactive_res is None
 
 
-def test_oracle_adb_external_identity_resolver_mocked() -> None:
+def test_oracle_adb_external_identity_resolver_mocked(
+    fake_oracle_conn_cls: Any,
+) -> None:
     """Verify OracleAdbExternalIdentityResolverAdapter query and active check."""
 
-    class _FakeCursor:
-        def __init__(self, row: tuple[Any, ...] | None) -> None:
-            self._row = row
-            self.closed = False
-
-        def execute(self, _sql: str, _params: tuple[str, str]) -> None:
-            return None
-
-        def fetchone(self) -> tuple[Any, ...] | None:
-            return self._row
-
-        def close(self) -> None:
-            self.closed = True
-
-    class _FakeConn:
-        def __init__(self, row: tuple[Any, ...] | None) -> None:
-            self._row = row
-            self.closed = False
-
-        def cursor(self) -> _FakeCursor:
-            return _FakeCursor(self._row)
-
-        def close(self) -> None:
-            self.closed = True
-
     active = OracleAdbExternalIdentityResolverAdapter(
-        dsn="fake", connection_factory=lambda: _FakeConn(("rjdw", 1))
+        dsn="fake", connection_factory=lambda: fake_oracle_conn_cls(("rjdw", 1))
     )
     inactive = OracleAdbExternalIdentityResolverAdapter(
-        dsn="fake", connection_factory=lambda: _FakeConn(("rjdw", 0))
+        dsn="fake", connection_factory=lambda: fake_oracle_conn_cls(("rjdw", 0))
     )
     missing = OracleAdbExternalIdentityResolverAdapter(
-        dsn="fake", connection_factory=lambda: _FakeConn(None)
+        dsn="fake", connection_factory=lambda: fake_oracle_conn_cls(None)
     )
 
     assert active.find_principal_by_external_identity("github", "57961660") == "rjdw"
