@@ -12,6 +12,8 @@ updates:
   # ── GitHub Actions ──────────────────────────────────────────────────────────
   - package-ecosystem: github-actions
     directory: /
+    cooldown:
+      default-days: 7
     schedule:
       interval: weekly
       day: tuesday
@@ -25,6 +27,9 @@ updates:
 
   # ── Python: Workspace Root (uv) ─────────────────────────────────────────────
   - package-ecosystem: uv
+    cooldown:
+      default-days: 7
+      exclude: ["hexaqual*", "hexaflow*", "hexastack*", "hexaqueue*"]
     directory: /
     schedule:
       interval: weekly
@@ -38,6 +43,9 @@ updates:
 
   # ── Python: Examples (uv) ───────────────────────────────────────────────────
   - package-ecosystem: uv
+    cooldown:
+      default-days: 7
+      exclude: ["hexaqual*", "hexaflow*", "hexastack*", "hexaqueue*"]
     directory: /examples/monte-carlo
     schedule:
       interval: weekly
