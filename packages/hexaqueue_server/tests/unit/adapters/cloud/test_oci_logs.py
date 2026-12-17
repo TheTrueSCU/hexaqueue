@@ -15,18 +15,6 @@ from hexaqueue_server.adapters.cloud.oci_logs import (
 )
 
 
-class _FakeOciSearchClient:
-    """In-memory stub for oci.loggingsearch.LogSearchClient."""
-
-    def __init__(self, results: list[Any]) -> None:
-        self.calls: list[dict[str, Any]] = []
-        self._results = results
-
-    def search_logs(self, *, search_logs_details: Any, limit: int) -> SimpleNamespace:
-        self.calls.append({"details": search_logs_details, "limit": limit})
-        return SimpleNamespace(data=SimpleNamespace(results=self._results))
-
-
 @pytest.mark.asyncio
 async def test_noop_infra_log_query_adapter() -> None:
     """Verify NoOpInfraLogQueryAdapter reports disabled cleanly."""
@@ -53,10 +41,12 @@ async def test_oci_infra_log_query_adapter_unconfigured(monkeypatch: Any) -> Non
 
 
 @pytest.mark.asyncio
-async def test_oci_infra_log_query_adapter_executes_and_normalizes() -> None:
+async def test_oci_infra_log_query_adapter_executes_and_normalizes(
+    fake_oci_search_client_cls: Any,
+) -> None:
     """Verify OciInfraLogQueryAdapter builds query and normalizes OCI records."""
     now_iso = datetime(2026, 12, 14, 12, 0, 0, tzinfo=UTC).isoformat()
-    fake_client = _FakeOciSearchClient(
+    fake_client = fake_oci_search_client_cls(
         results=[
             SimpleNamespace(
                 data={

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
@@ -12,6 +10,8 @@ from hexaqueue_dashboard.adapters.rbac_store.oracle_tokens import (
     _OracleTokensSessionsMixin,
 )
 from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink
+
+from .conftest import make_oracle_tokens_conn_factory
 
 
 def test_oracle_tokens_mixin_abstract_hooks() -> None:
@@ -25,140 +25,9 @@ def test_oracle_tokens_mixin_abstract_hooks() -> None:
 
 def test_oracle_tokens_audit_and_sessions_hermetic() -> None:
     """Verify Oracle token, audit, CLI session, and external identity operations."""
-    principals = {"u1": (1, "u1", "hash", "[]", 1)}
-    tokens: list[tuple[Any, ...]] = []
-    audits: list[tuple[Any, ...]] = []
-    sessions: list[tuple[Any, ...]] = []
-    ext_links: list[dict[str, Any]] = []
-
-    class _FakeCursor:
-        def __init__(self) -> None:
-            self._rows: list[Any] = []
-            self.rowcount = 0
-
-        def execute(
-            self,
-            sql: str,
-            params: tuple[Any, ...] | dict[str, Any] = (),
-        ) -> None:
-            norm = " ".join(sql.split()).upper()
-            if norm.startswith("CREATE TABLE"):
-                return
-            if norm.startswith("SELECT ID FROM HXQ_RBAC_PRINCIPALS"):
-                assert isinstance(params, tuple)
-                row = principals.get(params[0])
-                self._rows = [(row[0],)] if row is not None else []
-            elif "SELECT P.PRINCIPAL_ID FROM HXQ_PRINCIPAL_EXTERNAL_IDENTITIES" in norm:
-                assert isinstance(params, tuple)
-                matches = [
-                    ("u1",)
-                    for e in ext_links
-                    if e["provider"] == params[0] and e["external_id"] == params[1]
-                ]
-                self._rows = matches
-            elif norm.startswith("MERGE INTO HXQ_PRINCIPAL_EXTERNAL_IDENTITIES"):
-                assert isinstance(params, dict)
-                ext_links.append(dict(params))
-                self.rowcount = 1
-            elif norm.startswith("DELETE FROM HXQ_PRINCIPAL_EXTERNAL_IDENTITIES"):
-                assert isinstance(params, tuple)
-                before = len(ext_links)
-                ext_links[:] = [e for e in ext_links if e["provider"] != params[1]]
-                self.rowcount = before - len(ext_links)
-            elif "SELECT P.ID, P.PRINCIPAL_ID" in norm:
-                self._rows = [principals["u1"]]
-            elif "FROM HXQ_PRINCIPAL_EXTERNAL_IDENTITIES" in norm:
-                self._rows = [
-                    (
-                        "u1",
-                        e["provider"],
-                        e["external_id"],
-                        e["external_login"],
-                        e["linked_at"],
-                    )
-                    for e in ext_links
-                ]
-            elif "FROM HXQ_RBAC_ROLES R" in norm:
-                self._rows = [("admin",)]
-            elif norm.startswith("INSERT INTO HXQ_API_TOKENS"):
-                assert isinstance(params, tuple)
-                tokens.append(params)
-                self.rowcount = 1
-            elif "FROM HXQ_API_TOKENS" in norm:
-                self._rows = [
-                    (
-                        t[0],
-                        "u1",
-                        t[2],
-                        t[3],
-                        t[4],
-                        t[5],
-                        t[6],
-                        t[7],
-                        t[8],
-                        t[9],
-                        t[10],
-                        t[11],
-                        t[12],
-                    )
-                    for t in tokens
-                ]
-            elif norm.startswith("UPDATE HXQ_API_TOKENS"):
-                assert isinstance(params, tuple)
-                self.rowcount = 1 if any(t[0] == params[1] for t in tokens) else 0
-            elif norm.startswith("INSERT INTO HXQ_AUDIT_LOG"):
-                assert isinstance(params, tuple)
-                audits.append(params)
-                self.rowcount = 1
-            elif "FROM HXQ_AUDIT_LOG" in norm:
-                self._rows = list(audits)
-            elif norm.startswith("INSERT INTO HXQ_CLI_SESSIONS"):
-                assert isinstance(params, tuple)
-                sessions.append(params)
-                self.rowcount = 1
-            elif "SELECT IS_ACTIVE FROM HXQ_CLI_SESSIONS" in norm:
-                self._rows = [(0,)]
-            elif "FROM HXQ_CLI_SESSIONS" in norm:
-                self._rows = [
-                    (
-                        s[0],
-                        "u1",
-                        s[2],
-                        s[3],
-                        s[4],
-                        s[5],
-                        s[6],
-                        s[7],
-                        s[8],
-                        s[9],
-                        s[10],
-                        s[11],
-                    )
-                    for s in sessions
-                ]
-            elif norm.startswith("UPDATE HXQ_CLI_SESSIONS"):
-                self.rowcount = 1 if sessions else 0
-
-        def fetchone(self) -> Any:
-            return self._rows[0] if self._rows else None
-
-        def fetchall(self) -> list[Any]:
-            return list(self._rows)
-
-        def close(self) -> None:
-            return None
-
-    class _FakeConn:
-        def cursor(self) -> _FakeCursor:
-            return _FakeCursor()
-
-        def commit(self) -> None:
-            return None
-
-        def close(self) -> None:
-            return None
-
-    store = OracleAdbRbacPolicyAdapter(connection_factory=_FakeConn)
+    store = OracleAdbRbacPolicyAdapter(
+        connection_factory=make_oracle_tokens_conn_factory()
+    )
     tok = ApiTokenSpec(
         token_id="t1",
         principal_id="u1",

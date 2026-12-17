@@ -978,18 +978,11 @@ def test_normalize_cov_sources_and_managed_ssh_tunnel(
     assert "hexaqueue-ci@129.146.115.79" in cmd
     assert str(key_file) in cmd
 
-    class _FakeProc:
-        returncode: int | None = None
+    from .conftest import FakeAsyncProc
 
-        def terminate(self) -> None:
-            self.returncode = 0
+    fake_proc = FakeAsyncProc()
 
-        async def wait(self) -> int:
-            return 0
-
-    fake_proc = _FakeProc()
-
-    async def _fake_exec(*args: Any, **kwargs: Any) -> _FakeProc:
+    async def _fake_exec(*args: Any, **kwargs: Any) -> FakeAsyncProc:
         return fake_proc
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", _fake_exec)

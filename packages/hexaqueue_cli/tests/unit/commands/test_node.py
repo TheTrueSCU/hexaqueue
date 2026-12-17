@@ -152,15 +152,9 @@ def test_node_join_resolves_context_and_runs_worker(
     )
     captured_configs: list[Any] = []
 
-    class _FakeWorkerAgent:
-        def __init__(self, config: Any) -> None:
-            captured_configs.append(config)
+    from .conftest import FakeWorkerAgentFactory
 
-        def stop(self) -> None:
-            pass
-
-        async def run(self) -> None:
-            assert pid_file.is_file()
+    _FakeWorkerAgent = FakeWorkerAgentFactory(captured_configs, pid_file)
 
     with (
         patch("hexaqueue_cli.commands.node.resolve_active_context", return_value=ctx),

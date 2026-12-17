@@ -146,105 +146,10 @@ def test_in_memory_and_sqlite_rbac_stores(tmp_path: Path) -> None:
 
 def test_oracle_adb_rbac_store_with_hermetic_connection() -> None:
     """Verify OracleAdbRbacPolicyAdapter normalized 3-table queries via fake DB-API."""
-    principals: dict[str, tuple[int, str, str, str, int]] = {}
-    roles: dict[str, tuple[int, str]] = {}
-    links: set[tuple[int, int]] = set()
-    seq = {"p": 0, "r": 0}
+    from .conftest import make_oracle_rbac_conn_factory
 
-    class _FakeCursor:
-        def __init__(self) -> None:
-            self._results: list[Any] = []
-            self.rowcount = 0
-
-        def execute(
-            self,
-            sql: str,
-            params: tuple[Any, ...] | dict[str, Any] = (),
-        ) -> None:
-            norm = " ".join(sql.split()).upper()
-            if norm.startswith("CREATE TABLE"):
-                return
-            if norm.startswith("MERGE INTO HXQ_RBAC_PRINCIPALS"):
-                assert isinstance(params, dict)
-                pid = params["principal_id"]
-                secret = params["hashed_secret"]
-                p_json = params["permissions_json"]
-                active = params["is_active"]
-                if pid in principals:
-                    pk = principals[pid][0]
-                else:
-                    seq["p"] += 1
-                    pk = seq["p"]
-                principals[pid] = (pk, pid, secret, p_json, active)
-                self.rowcount = 1
-            elif norm.startswith("MERGE INTO HXQ_RBAC_ROLES"):
-                assert isinstance(params, dict)
-                rname = params["role_name"]
-                if rname not in roles:
-                    seq["r"] += 1
-                    roles[rname] = (seq["r"], rname)
-                self.rowcount = 1
-            elif norm.startswith("MERGE INTO HXQ_RBAC_PRINCIPAL_ROLES"):
-                assert isinstance(params, dict)
-                links.add((int(params["principal_pk"]), int(params["role_pk"])))
-                self.rowcount = 1
-            elif norm.startswith("SELECT ID FROM HXQ_RBAC_PRINCIPALS"):
-                assert isinstance(params, tuple)
-                row = principals.get(params[0])
-                self._results = [(row[0],)] if row else []
-            elif norm.startswith("SELECT ID FROM HXQ_RBAC_ROLES"):
-                assert isinstance(params, tuple)
-                row = roles.get(params[0])
-                self._results = [(row[0],)] if row else []
-            elif norm.startswith("SELECT R.ROLE_NAME"):
-                assert isinstance(params, tuple)
-                pk = int(params[0])
-                id_to_name = {v[0]: v[1] for v in roles.values()}
-                self._results = [
-                    (id_to_name[r_pk],) for p_pk, r_pk in links if p_pk == pk
-                ]
-            elif "WHERE PRINCIPAL_ID = :1" in norm and norm.startswith("SELECT"):
-                assert isinstance(params, tuple)
-                row = principals.get(params[0])
-                self._results = [row] if row else []
-            elif norm.startswith("SELECT ID, PRINCIPAL_ID"):
-                self._results = [principals[k] for k in sorted(principals)]
-            elif norm.startswith("DELETE FROM HXQ_RBAC_PRINCIPAL_ROLES"):
-                assert isinstance(params, tuple)
-                pk = int(params[0])
-                to_drop = {pair for pair in links if pair[0] == pk}
-                links.difference_update(to_drop)
-                self.rowcount = len(to_drop)
-            elif norm.startswith("DELETE FROM HXQ_RBAC_PRINCIPALS"):
-                assert isinstance(params, tuple)
-                removed = principals.pop(params[0], None)
-                if removed is not None:
-                    to_drop = {pair for pair in links if pair[0] == removed[0]}
-                    links.difference_update(to_drop)
-                    self.rowcount = 1
-                else:
-                    self.rowcount = 0
-
-        def fetchone(self) -> Any:
-            return self._results[0] if self._results else None
-
-        def fetchall(self) -> list[Any]:
-            return list(self._results)
-
-        def close(self) -> None:
-            return None
-
-    class _FakeConn:
-        def cursor(self) -> _FakeCursor:
-            return _FakeCursor()
-
-        def commit(self) -> None:
-            return None
-
-        def close(self) -> None:
-            return None
-
-    store = OracleAdbRbacPolicyAdapter(connection_factory=_FakeConn)
+    conn_factory, principals, roles, links = make_oracle_rbac_conn_factory()
+    store = OracleAdbRbacPolicyAdapter(connection_factory=conn_factory)
     _exercise_store(store)
     assert "rjdw" in principals
     assert "admin" in roles

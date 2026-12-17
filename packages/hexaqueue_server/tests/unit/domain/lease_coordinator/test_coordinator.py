@@ -1127,22 +1127,11 @@ async def test_lease_slice_pends_until_collateral_approved_without_hol_blocking(
     None
 ):
     """Verify tasks wait for APPROVED collateral without head-of-line blocking ready jobs."""
-    from types import SimpleNamespace
 
     from hexaqueue_core.domain.collateral import CollateralState
     from hexaqueue_core.domain.job import JobSpec
 
-    class FakeCollateralService:
-        def __init__(self) -> None:
-            self.states: dict[str, CollateralState] = {
-                "col-shared": CollateralState.SCANNING,
-            }
-
-        async def get_bundle(self, collateral_id: str) -> SimpleNamespace:
-            return SimpleNamespace(id=collateral_id, state=self.states[collateral_id])
-
-        async def get_download_url(self, collateral_id: str) -> str:
-            return f"https://cas.example/{collateral_id}"
+    from .conftest import FakeCollateralService
 
     collateral_svc = FakeCollateralService()
     coord = SliceLeaseCoordinator(collateral_service=collateral_svc)
