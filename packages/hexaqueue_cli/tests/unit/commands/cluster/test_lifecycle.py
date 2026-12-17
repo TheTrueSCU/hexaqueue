@@ -399,9 +399,9 @@ def test_cluster_tunnel_already_healthy() -> None:
     """
     dummy_runner = HexaqueueProfileConfig(host="1.2.3.4")
     with (
-        patch("hexaqueue_cli.commands.cluster.lifecycle.load_project_config"),
+        patch("hexaqueue_cli.commands.cluster.ssh.load_project_config"),
         patch(
-            "hexaqueue_cli.commands.cluster.lifecycle.resolve_runner_config",
+            "hexaqueue_cli.commands.cluster.ssh.resolve_runner_config",
             return_value=dummy_runner,
         ),
         patch(
@@ -427,9 +427,9 @@ def test_cluster_tunnel_success() -> None:
     mock_proc.stderr = ""
 
     with (
-        patch("hexaqueue_cli.commands.cluster.lifecycle.load_project_config"),
+        patch("hexaqueue_cli.commands.cluster.ssh.load_project_config"),
         patch(
-            "hexaqueue_cli.commands.cluster.lifecycle.resolve_runner_config",
+            "hexaqueue_cli.commands.cluster.ssh.resolve_runner_config",
             return_value=dummy_runner,
         ),
         patch(
@@ -460,9 +460,9 @@ def test_cluster_tunnel_ssh_cmd_error() -> None:
     mock_proc.stderr = "Permission denied (publickey)"
 
     with (
-        patch("hexaqueue_cli.commands.cluster.lifecycle.load_project_config"),
+        patch("hexaqueue_cli.commands.cluster.ssh.load_project_config"),
         patch(
-            "hexaqueue_cli.commands.cluster.lifecycle.resolve_runner_config",
+            "hexaqueue_cli.commands.cluster.ssh.resolve_runner_config",
             return_value=dummy_runner,
         ),
         patch(
