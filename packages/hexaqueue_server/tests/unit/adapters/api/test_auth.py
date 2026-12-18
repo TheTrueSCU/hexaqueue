@@ -70,20 +70,20 @@ def test_auth_context_github_oidc_run_owner_attribution_and_negative_controls(
 ) -> None:
     """Verify OIDC JWT attribution on POST /v1/runs and fail-closed negative controls."""
     from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
     from typing import Any
 
     import jwt
     from cryptography.hazmat.primitives.asymmetric import rsa
     from fastapi.testclient import TestClient
+    from hexastack_auth.adapters.github_oidc import (
+        DEFAULT_GITHUB_OIDC_ISSUER,
+        GitHubActionsOidcAdapter,
+    )
 
     from hexaqueue_server.adapters.api.app import create_server_app
     from hexaqueue_server.adapters.security.external_identity import (
         InMemoryExternalIdentityResolverAdapter,
-    )
-    from hexaqueue_server.adapters.security.github_oidc import (
-        DEFAULT_GITHUB_OIDC_AUDIENCE,
-        DEFAULT_GITHUB_OIDC_ISSUER,
-        GitHubOidcVerifier,
     )
 
     priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -93,7 +93,7 @@ def test_auth_context_github_oidc_run_owner_attribution_and_negative_controls(
     def _mint(
         signing_key: rsa.RSAPrivateKey = priv,
         *,
-        aud: str = DEFAULT_GITHUB_OIDC_AUDIENCE,
+        aud: str = "hexaqueue",
         repo: str = "TheTrueSCU/hexaqueue",
         actor_id: str = "57961660",
         exp_delta: int = 300,
@@ -111,11 +111,18 @@ def test_auth_context_github_oidc_run_owner_attribution_and_negative_controls(
         }
         return jwt.encode(payload, signing_key, algorithm="RS256")
 
+    class _StaticJwkClient:
+        def get_jwk_set(self, *, refresh: bool = False) -> None:
+            return None
+
+        def get_signing_key_from_jwt(self, _token: str) -> SimpleNamespace:
+            return SimpleNamespace(key=pub)
+
     app = create_server_app()
-    app.state.github_oidc_verifier = GitHubOidcVerifier(
+    app.state.github_oidc_verifier = GitHubActionsOidcAdapter(
         audience="hexaqueue",
         allowed_repositories=("TheTrueSCU/hexaqueue",),
-        signing_key_resolver=lambda _tok: pub,
+        jwk_client=_StaticJwkClient(),
     )
     app.state.external_identity_resolver = InMemoryExternalIdentityResolverAdapter(
         {("github", "57961660"): "rjdw"}

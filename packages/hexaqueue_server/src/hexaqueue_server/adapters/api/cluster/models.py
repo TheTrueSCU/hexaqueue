@@ -104,6 +104,7 @@ async def _stage_collateral_serialized(
             req = IngestionRequest(
                 filename=filename,
                 job_id=user_id,
+                owner=user_id or "default",
                 sha256_checksum=actual_sha,
                 size_bytes=len(body_bytes),
             )

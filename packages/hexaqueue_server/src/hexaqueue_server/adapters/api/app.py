@@ -35,6 +35,7 @@ from hexaqueue_core.domain.security import SpiffeAuthorizationPolicy
 from hexaqueue_core.domain.settings import SettingNamespace, SettingSource
 from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.ports.settings import ClusterSettingsPort
+from hexaqueue_server.adapters.api.auth import create_github_oidc_adapter_from_env
 from hexaqueue_server.adapters.api.budget import create_budget_router
 from hexaqueue_server.adapters.api.cluster import create_cluster_router
 from hexaqueue_server.adapters.api.jobs import create_jobs_router
@@ -50,7 +51,6 @@ from hexaqueue_server.adapters.mcp import mount_mcp_server
 from hexaqueue_server.adapters.security.external_identity import (
     create_external_identity_resolver,
 )
-from hexaqueue_server.adapters.security.github_oidc import GitHubOidcVerifier
 from hexaqueue_server.domain.autoscaler import (
     BudgetAwareInstancePoolAutoscaler,
     CreditPacingPolicy,
@@ -264,7 +264,7 @@ def create_server_app(
         app.state.spiffe_authorizer = PolicySpiffeAuthorizerAdapter(policy)
 
     if not hasattr(app.state, "github_oidc_verifier"):
-        app.state.github_oidc_verifier = GitHubOidcVerifier.from_env()
+        app.state.github_oidc_verifier = create_github_oidc_adapter_from_env()
 
     if not hasattr(app.state, "external_identity_resolver"):
         app.state.external_identity_resolver = create_external_identity_resolver()

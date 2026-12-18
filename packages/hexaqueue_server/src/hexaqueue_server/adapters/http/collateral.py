@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -16,13 +17,14 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 import httpx
+from hexastack_auth.adapters.github_oidc import fetch_github_actions_oidc_token
+from hexastack_auth.domain.exceptions import OAuthProviderError
 from pydantic import SecretStr
 
 from hexaqueue_collateral.domain.models import IngestionRequest, StagedUploadDescriptor
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.domain.collateral import CollateralBundle
 from hexaqueue_core.domain.exceptions import HexaqueueError
-from hexaqueue_server.adapters.http.github_oidc import fetch_github_oidc_token
 
 
 class HttpCollateralServiceAdapter(CollateralServicePort):
@@ -120,9 +122,19 @@ class HttpCollateralServiceAdapter(CollateralServicePort):
         url = f"{self._base_url}{path}"
         headers = self._headers(extra_headers)
         if "X-Hexaqueue-GitHub-OIDC" not in headers and self._transport is None:
-            oidc_token = await fetch_github_oidc_token(
-                timeout_seconds=min(10.0, self._timeout),
+            audience = (
+                os.environ.get("HEXAQUEUE_GITHUB_OIDC_AUDIENCE", "hexaqueue").strip()
+                or "hexaqueue"
             )
+            require_oidc = os.environ.get("HEXAQUEUE_REQUIRE_GITHUB_OIDC", "0") == "1"
+            try:
+                oidc_token = await fetch_github_actions_oidc_token(
+                    audience=audience,
+                    require_oidc=require_oidc,
+                    timeout_seconds=min(10.0, self._timeout),
+                )
+            except OAuthProviderError as exc:
+                raise HexaqueueError(str(exc)) from exc
             if oidc_token:
                 headers["X-Hexaqueue-GitHub-OIDC"] = oidc_token
         try:

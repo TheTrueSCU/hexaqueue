@@ -12,6 +12,11 @@ from typing import Annotated, Any, cast
 from uuid import uuid4
 
 from fastapi import Depends, Header, HTTPException, Query, Request, status
+from hexastack_auth.adapters.github_oidc import (
+    DEFAULT_GITHUB_OIDC_ISSUER,
+    DEFAULT_GITHUB_OIDC_JWKS_URL,
+    GitHubActionsOidcAdapter,
+)
 from hexastack_auth.adapters.jwt import JwtSecurityAdapter
 from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 from hexastack_auth.domain.exceptions import AuthError
@@ -26,10 +31,6 @@ from hexaqueue_core.domain.rbac import (
 from hexaqueue_server.adapters.security.external_identity import (
     create_external_identity_resolver,
 )
-from hexaqueue_server.adapters.security.github_oidc import (
-    GitHubOidcVerificationError,
-    GitHubOidcVerifier,
-)
 from hexaqueue_server.adapters.security.policy import (
     HexaqueuePolicyEngine,
     create_policy_engine_from_env,
@@ -37,13 +38,43 @@ from hexaqueue_server.adapters.security.policy import (
 from hexaqueue_server.ports.identity import ExternalIdentityResolverPort
 
 
-def _get_oidc_verifier(request: Request | None) -> GitHubOidcVerifier:
-    """Resolve GitHubOidcVerifier from FastAPI app state or environment."""
+def create_github_oidc_adapter_from_env() -> GitHubActionsOidcAdapter:
+    """Construct a ``GitHubActionsOidcAdapter`` from server environment variables."""
+    audience = (
+        os.environ.get("HEXAQUEUE_GITHUB_OIDC_AUDIENCE", "hexaqueue").strip()
+        or "hexaqueue"
+    )
+    raw_repos = os.environ.get("HEXAQUEUE_GITHUB_OIDC_ALLOWED_REPOS", "")
+    allowed_repos = tuple(
+        item.strip().lower() for item in raw_repos.split(",") if item and item.strip()
+    )
+    issuer = (
+        os.environ.get(
+            "HEXAQUEUE_GITHUB_OIDC_ISSUER", DEFAULT_GITHUB_OIDC_ISSUER
+        ).strip()
+        or DEFAULT_GITHUB_OIDC_ISSUER
+    )
+    jwks_uri = (
+        os.environ.get(
+            "HEXAQUEUE_GITHUB_OIDC_JWKS_URL", DEFAULT_GITHUB_OIDC_JWKS_URL
+        ).strip()
+        or DEFAULT_GITHUB_OIDC_JWKS_URL
+    )
+    return GitHubActionsOidcAdapter(
+        audience=audience,
+        allowed_repositories=allowed_repos,
+        issuer=issuer,
+        jwks_uri=jwks_uri,
+    )
+
+
+def _get_oidc_verifier(request: Request | None) -> GitHubActionsOidcAdapter:
+    """Resolve ``GitHubActionsOidcAdapter`` from FastAPI app state or environment."""
     state = getattr(getattr(request, "app", None), "state", None)
     verifier = getattr(state, "github_oidc_verifier", None)
-    if isinstance(verifier, GitHubOidcVerifier):
+    if isinstance(verifier, GitHubActionsOidcAdapter):
         return verifier
-    return GitHubOidcVerifier.from_env()
+    return create_github_oidc_adapter_from_env()
 
 
 def _get_identity_resolver(
@@ -180,8 +211,8 @@ def get_auth_context(
     if x_hexaqueue_github_oidc is not None:
         verifier = _get_oidc_verifier(request)
         try:
-            claims = verifier.verify(x_hexaqueue_github_oidc)
-        except GitHubOidcVerificationError as exc:
+            claims = verifier.verify_claims(x_hexaqueue_github_oidc)
+        except AuthError as exc:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=str(exc),

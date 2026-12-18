@@ -589,6 +589,7 @@ async def test_stage_collateral_concurrent_same_sha_deduplicates(
     b1 = resp1.json()
     b2 = resp2.json()
     assert b1["id"] == b2["id"]
+    assert b1["owner"] == "operator"
     assert b1["state"] == "APPROVED"
     assert scanner.calls == 1
     assert notify_calls == 1
