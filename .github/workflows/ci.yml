@@ -591,6 +591,8 @@ jobs:
           CI_MODE: ${{ needs.cluster-probe.outputs.ci_mode }}
           CLUSTER_READY: ${{ needs.cluster-probe.outputs.cluster_ready }}
           MUTATION_RESULT: ${{ needs.mutation-verification.result }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PROBE_ATTEMPT: ${{ needs.cluster-probe.outputs.attempt }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           ANY_SIBLING_FAILED: >-
             ${{
@@ -627,6 +629,8 @@ jobs:
           CI_MODE: ${{ needs.cluster-probe.outputs.ci_mode }}
           CLUSTER_READY: ${{ needs.cluster-probe.outputs.cluster_ready }}
           MUTATION_RESULT: ${{ needs.mutation-verification.result }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PROBE_ATTEMPT: ${{ needs.cluster-probe.outputs.attempt }}
         run: |
           echo "Evaluating CI pipeline status:"
           echo "  Changed CI Surfaces:          ${{ needs.changes.result }}"
@@ -639,6 +643,25 @@ jobs:
           echo "  E2E Browser & A11y:           ${{ needs.e2e-a11y.result }}"
           echo "  Mutation Verification:        ${{ needs.mutation-verification.result }}"
           echo "  CI Workflow & Action Tests:   ${{ needs.ci-workflow-tests.result }}"
+          if [ "${RUN_ATTEMPT:-1}" -gt 1 ]; then
+            if [ "${PROBE_ATTEMPT:-}" = "${RUN_ATTEMPT}" ]; then
+              echo "  Rerun Mode:                   all (attempt ${RUN_ATTEMPT})"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                {
+                  echo "> [!NOTE]"
+                  echo "> **CI Rerun Mode**: \`all\` (attempt \`${RUN_ATTEMPT}\`)"
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
+            else
+              echo "  Rerun Mode:                   failed-only (originating attempt ${PROBE_ATTEMPT})"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                {
+                  echo "> [!NOTE]"
+                  echo "> **CI Rerun Mode**: \`failed-only\` (attempt \`${RUN_ATTEMPT}\`, originating \`cluster-probe\` attempt \`${PROBE_ATTEMPT}\`)"
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+          fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             if [ "${{ contains(github.event.pull_request.labels.*.name, 'ci:local-only') }}" = "true" ]; then
               echo "  ⚠️ Override Label Active:     ci:local-only"

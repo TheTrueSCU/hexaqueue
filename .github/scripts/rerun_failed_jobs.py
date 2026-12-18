@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 _DUPLICATE_ATTEMPT_RE = re.compile(r"(-attempt-\d+)(?:-attempt-\d+)+")
 
@@ -42,6 +43,80 @@ def _write_github_output(name: str, value: str) -> None:
         return
     with Path(out_path).open("a", encoding="utf-8") as handle:
         handle.write(f"{name}={value}\n")
+
+
+def _append_step_summary(markdown: str) -> None:
+    """Append Markdown content to ``GITHUB_STEP_SUMMARY`` when set."""
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    with Path(summary_path).open("a", encoding="utf-8") as handle:
+        handle.write(markdown.rstrip() + "\n\n")
+
+
+def _fetch_run_jobs(run_id: str) -> list[dict[str, Any]]:
+    """Best-effort fetch of JobSpec records for ``run_id`` via ``hq jobs``."""
+    res = subprocess.run(
+        _hq_cmd("jobs", "--run-id", run_id, "--format", "json"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return []
+    try:
+        parsed = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(parsed, dict) and isinstance(parsed.get("jobs"), list):
+        return [j for j in parsed["jobs"] if isinstance(j, dict)]
+    if isinstance(parsed, list):
+        return [j for j in parsed if isinstance(j, dict)]
+    return []
+
+
+def _format_chronology_markdown(run_id: str, jobs: list[dict[str, Any]]) -> str:
+    """Render a chronological Markdown table of rerun attempts and outcomes."""
+    rows: list[str] = []
+    for job in jobs:
+        job_label = str(job.get("name") or job.get("id") or "unknown")
+        events = job.get("lifecycle_events") or []
+        retry_count = int(job.get("retry_count") or 0)
+        if not isinstance(events, list) or not events:
+            status = job.get("status") or {}
+            state = str(status.get("state") or "UNKNOWN")
+            outcome = str(status.get("outcome") or "-")
+            reason = str(status.get("reason") or "-")
+            rows.append(
+                f"| `{job_label}` | {retry_count + 1} | `{state}` | `{outcome}` | - | {reason} |"
+            )
+            continue
+
+        attempt = 1
+        for idx, ev in enumerate(events):
+            if not isinstance(ev, dict):
+                continue
+            state = str(ev.get("state") or "")
+            outcome = ev.get("outcome")
+            reason = str(ev.get("reason") or "-")
+            ts = str(ev.get("timestamp") or "-")[:19].replace("T", " ")
+            is_terminal = state in ("DONE", "BLOCKED") or outcome is not None
+            is_last = idx == len(events) - 1
+            if is_terminal or is_last:
+                rows.append(
+                    f"| `{job_label}` | {attempt} | `{state}` | `{outcome or '-'}` | `{ts}` | {reason} |"
+                )
+            if is_terminal:
+                attempt += 1
+
+    if not rows:
+        return ""
+    header = (
+        f"#### Rerun Chronology (`{run_id}`)\n\n"
+        "| Job | Attempt | State | Outcome | Timestamp (UTC) | Reason |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+    )
+    return header + "\n".join(rows)
 
 
 def _hq_cmd(*args: str) -> list[str]:
@@ -102,6 +177,9 @@ def rerun_failed_jobs(
                 f"Run '{target_run_id}' not found on controller; falling back to normal execution.\n"
             )
             _write_github_output("reran", "false")
+            _append_step_summary(
+                f"> [!WARNING]\n> **Hexaqueue Rerun Fallback**: Run `{target_run_id}` was not found on the controller; falling back to full execution."
+            )
             return 0
         sys.stderr.write(
             f"Failed to rerun '{target_run_id}': {res.stderr or res.stdout}\n"
@@ -112,7 +190,30 @@ def rerun_failed_jobs(
     _write_github_output("reran", "true")
     sys.stdout.write(f"Re-enqueued failed jobs in run '{target_run_id}'.\n")
 
+    rerun_info = ""
+    if res.stdout.strip():
+        try:
+            rerun_data = json.loads(res.stdout)
+            if isinstance(rerun_data, dict):
+                pending = rerun_data.get("pending_jobs")
+                total = rerun_data.get("total_jobs")
+                if pending is not None and total is not None:
+                    rerun_info = f" (pending: {pending} / total: {total})"
+        except json.JSONDecodeError:
+            pass
+
     if mode.strip().lower() == "async":
+        if os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
+            chronology = _format_chronology_markdown(
+                target_run_id, _fetch_run_jobs(target_run_id)
+            )
+            summary = (
+                f"> [!NOTE]\n"
+                f"> **Hexaqueue Failed-Only Rerun** (`async`): Re-enqueued failed jobs in `{target_run_id}`{rerun_info}; final status deferred to async callback."
+            )
+            if chronology:
+                summary = f"{summary}\n\n{chronology}"
+            _append_step_summary(summary)
         return 0
 
     deadline = time.monotonic() + max(1.0, timeout_seconds)
@@ -132,12 +233,28 @@ def rerun_failed_jobs(
                     sys.stdout.write(
                         f"Rerun '{target_run_id}' finished with state={state}, outcome={outcome}.\n"
                     )
-                    return 0 if outcome in ("SUCCEEDED", "COMPLETED") else 1
+                    succeeded = outcome in ("SUCCEEDED", "COMPLETED")
+                    if os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
+                        callout = "NOTE" if succeeded else "CAUTION"
+                        chronology = _format_chronology_markdown(
+                            target_run_id, _fetch_run_jobs(target_run_id)
+                        )
+                        summary = (
+                            f"> [!{callout}]\n"
+                            f"> **Hexaqueue Failed-Only Rerun** (`sync`): `{target_run_id}`{rerun_info} finished with `{state}` / `{outcome}`."
+                        )
+                        if chronology:
+                            summary = f"{summary}\n\n{chronology}"
+                        _append_step_summary(summary)
+                    return 0 if succeeded else 1
             except json.JSONDecodeError:
                 pass
         time.sleep(max(0.1, poll_interval_seconds))
 
     sys.stderr.write(f"Timed out waiting for rerun '{target_run_id}' to complete.\n")
+    _append_step_summary(
+        f"> [!CAUTION]\n> **Hexaqueue Failed-Only Rerun** (`sync`): Timed out waiting for `{target_run_id}`."
+    )
     return 1
 
 
