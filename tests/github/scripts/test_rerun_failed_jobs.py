@@ -46,6 +46,7 @@ def test_rerun_failed_jobs_async_returns_zero_and_sets_output(
     mod = _load_module()
     out_file = tmp_path / "github_output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
     with patch.object(
         subprocess,
@@ -76,6 +77,7 @@ def test_rerun_failed_jobs_falls_back_when_run_not_found(
     mod = _load_module()
     out_file = tmp_path / "github_output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
     with patch.object(
         subprocess,
@@ -102,6 +104,7 @@ def test_rerun_failed_jobs_sync_polls_until_succeeded(
     mod = _load_module()
     out_file = tmp_path / "github_output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
     responses = [
         subprocess.CompletedProcess(args=[], returncode=0, stdout="{}", stderr=""),
@@ -139,6 +142,7 @@ def test_rerun_failed_jobs_skips_when_probe_ran_on_same_attempt(
     mod = _load_module()
     out_file = tmp_path / "github_output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
     with patch.object(subprocess, "run") as mock_run:
         rc = mod.rerun_failed_jobs(
