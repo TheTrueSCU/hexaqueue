@@ -29,6 +29,7 @@ from hexaqueue_core.domain.cqrs import (
     HoldJobCommand,
     ListJobsQuery,
     ReleaseJobCommand,
+    RerunJobCommand,
     SimulatePlacementQuery,
     SubmitRunCommand,
 )
@@ -227,6 +228,26 @@ def create_jobs_router() -> APIRouter:
         cmd = CancelJobCommand(
             job_id=job_id,
             cascade=cascade,
+            user_id=user_id,
+            elevate=is_elevated,
+        )
+        return _dispatch(pipeline, cmd)
+
+    # 7b. Rerun Job
+    @router.post(
+        "/jobs/{job_id}/rerun",
+        response_model=JobSpec,
+        summary="Rerun an individual terminal or blocked job",
+    )
+    def rerun_job(
+        job_id: str,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+    ) -> JobSpec:
+        """Re-enqueue an individual job while resetting execution state and incrementing retry_count."""
+        user_id, is_elevated = auth
+        cmd = RerunJobCommand(
+            job_id=job_id,
             user_id=user_id,
             elevate=is_elevated,
         )

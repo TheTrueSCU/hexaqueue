@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -88,4 +89,72 @@ async def test_dispatcher_dedups_pr_runs_and_retries_failed_callbacks() -> None:
     flushed = await dispatcher.flush_pending(now=now + timedelta(seconds=3))
     assert flushed == 1
     assert await dispatcher.flush_pending(now=now + timedelta(seconds=10)) == 0
+    outbox.close()
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_commit_status_resets_to_pending_on_retry_and_updates_on_completion() -> (
+    None
+):
+    """Verify commit status goes pending -> failure -> pending (retry) -> success."""
+    posted_statuses: list[tuple[str, str, str]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/statuses/{'a' * 40}"):
+            body = json.loads(request.content.decode("utf-8"))
+            posted_statuses.append(
+                (body["context"], body["state"], body["description"])
+            )
+            return httpx.Response(201, json={"id": len(posted_statuses)})
+        if request.url.path.endswith("/check-runs"):
+            return httpx.Response(201, json={"id": 999})
+        return httpx.Response(200, json={"id": 999})
+
+    outbox = SqliteCallbackOutboxAdapter(":memory:")
+    gh = GitHubRestCallbackAdapter(
+        token_provider=lambda: "tok",
+        transport=httpx.MockTransport(_handler),
+    )
+    dispatcher = GitHubCallbackDispatcher(outbox, gh)
+
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    controller.set_run_terminal_hook(
+        lambda run_id, outcome: dispatcher.on_run_completed(run_id, outcome)
+    )
+    controller.set_run_retried_hook(lambda run_id: dispatcher.on_run_retried(run_id))
+
+    run_id = "github-action-42"
+    await controller.submit_run(
+        RunSubmission(
+            run_spec=RunSpec(id=run_id, name="ci"),
+            jobs=[
+                JobSpec(id="j1", run_id=run_id, name="lint", command="echo lint"),
+                JobSpec(id="j2", run_id=run_id, name="test", command="echo test"),
+            ],
+        )
+    )
+    await dispatcher.on_run_submitted(
+        run_id,
+        GitHubCorrelationContext(
+            repository="TheTrueSCU/hexaqueue",
+            head_sha="a" * 40,
+            gh_run_id="42",
+            status_context="ci-success",
+        ),
+        controller=controller,
+    )
+    assert posted_statuses[-1][:2] == ("ci-success", "pending")
+
+    await controller.update_job_outcome("j1", outcome=TerminalOutcome.COMPLETED)
+    await controller.update_job_outcome(
+        "j2", outcome=TerminalOutcome.FAILED, reason="boom"
+    )
+    assert posted_statuses[-1][:2] == ("ci-success", "failure")
+
+    await controller.rerun_run(run_id, failed_only=True)
+    assert posted_statuses[-1][:2] == ("ci-success", "pending")
+
+    await controller.update_job_outcome("j2", outcome=TerminalOutcome.COMPLETED)
+    assert posted_statuses[-1][:2] == ("ci-success", "success")
     outbox.close()

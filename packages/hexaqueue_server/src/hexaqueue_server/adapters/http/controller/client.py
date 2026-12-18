@@ -451,6 +451,45 @@ class HttpSchedulerControllerAdapter(_HttpClusterOpsMixin, SchedulerControllerPo
         data = await self._request("POST", f"/v1/jobs/{job_id}/release")
         return JobSpec.model_validate(data)
 
+    async def rerun_job(self, job_id: str) -> JobSpec:
+        """Re-enqueue an individual terminal or blocked job on the remote controller.
+
+        Args:
+            job_id: Unique job identifier.
+
+        Returns:
+            Updated JobSpec reset to PENDING with incremented ``retry_count``.
+
+        Raises:
+            HexaqueueError: If the controller request fails.
+        """
+        encoded_job_id = quote(job_id, safe="")
+        data = await self._request("POST", f"/v1/jobs/{encoded_job_id}/rerun")
+        return JobSpec.model_validate(data)
+
+    async def rerun_run(
+        self,
+        run_id: str,
+        *,
+        failed_only: bool = False,
+    ) -> RunStatusReport:
+        """Re-enqueue jobs within an existing run on the remote controller.
+
+        Args:
+            run_id: Pipeline run identifier.
+            failed_only: When ``True``, rerun only failed/timed-out/cancelled/blocked jobs.
+
+        Returns:
+            Updated RunStatusReport reflecting re-enqueued jobs.
+
+        Raises:
+            HexaqueueError: If the controller request fails.
+        """
+        encoded_run_id = quote(run_id, safe="")
+        suffix = "?failed_only=true" if failed_only else ""
+        data = await self._request("POST", f"/v1/runs/{encoded_run_id}/rerun{suffix}")
+        return RunStatusReport.model_validate(data)
+
     async def explain_job(self, job_id: str) -> SchedulingDecisionReport:
         """Retrieve placement and priority diagnostics for a job from the remote controller.
 

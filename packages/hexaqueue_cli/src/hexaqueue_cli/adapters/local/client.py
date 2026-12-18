@@ -46,6 +46,8 @@ from hexaqueue_core.domain.cqrs import (
     ListRunsQuery,
     PresignedDownloadUrl,
     ReleaseJobCommand,
+    RerunJobCommand,
+    RerunRunCommand,
     SubmitRunCommand,
     SubmitSuiteCommand,
 )
@@ -401,6 +403,60 @@ class LocalClientAdapter(_LocalCollateralMixin, ClientPort):
             elevate=elevate,
         )
         res: JobSpec = await self._execute_async(cmd, user_id=user_id, elevate=elevate)
+        return res
+
+    async def rerun_job(
+        self,
+        job_id: str,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> JobSpec:
+        """Re-enqueue an individual terminal or blocked job via CQRS.
+
+        Args:
+            job_id: Identifier of the target job.
+            user_id: Requesting actor identity.
+            elevate: Whether explicit admin elevation was requested.
+
+        Returns:
+            Updated JobSpec reset to PENDING with incremented ``retry_count``.
+        """
+        cmd = RerunJobCommand(
+            job_id=job_id,
+            user_id=user_id,
+            elevate=elevate,
+        )
+        res: JobSpec = await self._execute_async(cmd, user_id=user_id, elevate=elevate)
+        return res
+
+    async def rerun_run(
+        self,
+        run_id: str,
+        *,
+        failed_only: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> RunStatusReport:
+        """Re-enqueue failed or all jobs in an existing run via CQRS.
+
+        Args:
+            run_id: Identifier of the target run.
+            failed_only: When ``True``, rerun only failed/timed-out/cancelled/blocked jobs.
+            user_id: Requesting actor identity.
+            elevate: Whether explicit admin elevation was requested.
+
+        Returns:
+            Updated RunStatusReport reflecting re-enqueued jobs.
+        """
+        cmd = RerunRunCommand(
+            run_id=run_id,
+            failed_only=failed_only,
+            user_id=user_id,
+            elevate=elevate,
+        )
+        res: RunStatusReport = await self._execute_async(
+            cmd, user_id=user_id, elevate=elevate
+        )
         return res
 
     async def hold_job(

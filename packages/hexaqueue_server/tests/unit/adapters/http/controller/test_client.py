@@ -256,6 +256,37 @@ async def test_controller_cancel_group_and_cascade_cancel_job() -> None:
 
 
 @pytest.mark.asyncio
+async def test_controller_rerun_job_and_run_urls() -> None:
+    """Verify HttpSchedulerControllerAdapter.rerun_job and rerun_run endpoints."""
+    sample_job = JobSpec(id="job-1", run_id="run-1", name="j", command="echo 1")
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        full_target = request.url.raw_path.decode("ascii")
+        calls.append((request.method, full_target))
+        if "/runs/" in request.url.path:
+            return httpx.Response(
+                200, json=_run_report("run-1").model_dump(mode="json")
+            )
+        return httpx.Response(200, json=sample_job.model_dump(mode="json"))
+
+    adapter = HttpSchedulerControllerAdapter(transport=httpx.MockTransport(handler))
+    with adapter.acting_as("alice", elevate=True):
+        job_res = await adapter.rerun_job("job-1")
+        run_all = await adapter.rerun_run("run-1")
+        run_failed = await adapter.rerun_run("run-1", failed_only=True)
+
+    assert job_res.id == "job-1"
+    assert run_all.run_id == "run-1"
+    assert run_failed.run_id == "run-1"
+    assert calls == [
+        ("POST", "/v1/jobs/job-1/rerun"),
+        ("POST", "/v1/runs/run-1/rerun"),
+        ("POST", "/v1/runs/run-1/rerun?failed_only=true"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_controller_notification_settings_and_test_alert() -> None:
     """Verify HttpSchedulerControllerAdapter notification settings and test alert calls."""
     calls: list[tuple[str, str, dict[str, object] | None]] = []

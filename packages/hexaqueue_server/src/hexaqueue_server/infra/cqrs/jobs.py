@@ -15,6 +15,7 @@ from hexaqueue_core.domain.cqrs import (
     HoldJobCommand,
     ListJobsQuery,
     ReleaseJobCommand,
+    RerunJobCommand,
     SimulatePlacementQuery,
 )
 from hexaqueue_core.domain.exceptions import PermissionDeniedError
@@ -75,6 +76,19 @@ class JobsCqrsMixin(BaseCqrsService):
         job = await self.controller.get_job(cmd.job_id)
         _check_job_mutation_permission(job, cmd.user_id, cmd.elevate, "cancel")
         return await self.controller.cancel_job(cmd.job_id, cascade=cmd.cascade)
+
+    async def handle_rerun_job(self, cmd: RerunJobCommand) -> JobSpec:
+        """Handle RerunJobCommand with permission elevation check.
+
+        Args:
+            cmd: Command payload.
+
+        Returns:
+            Updated JobSpec reset to PENDING.
+        """
+        job = await self.controller.get_job(cmd.job_id)
+        _check_job_mutation_permission(job, cmd.user_id, cmd.elevate, "rerun")
+        return await self.controller.rerun_job(cmd.job_id)
 
     async def handle_create_pty_session(
         self, cmd: CreatePtySessionCommand

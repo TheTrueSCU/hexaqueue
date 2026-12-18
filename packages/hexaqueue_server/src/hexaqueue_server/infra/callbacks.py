@@ -77,9 +77,64 @@ class GitHubCallbackDispatcher:
                 updated_corr = correlation.model_copy(
                     update={"check_run_id": res.external_id}
                 )
+        if (
+            correlation.callback_kind is CallbackKind.COMMIT_STATUS
+            or correlation.status_context is not None
+        ):
+            await self._github.set_commit_status(
+                run_id,
+                updated_corr,
+                state="pending",
+                description=f"Hexaqueue run {run_id}: pending",
+            )
 
         await self._outbox.register_correlation(run_id, updated_corr)
         return superseded
+
+    async def on_run_retried(
+        self,
+        run_id: str,
+    ) -> CallbackDeliveryResult | None:
+        """Reset GitHub commit status / check run to pending when a run is retried.
+
+        Args:
+            run_id: Retried Hexaqueue run identifier.
+
+        Returns:
+            ``CallbackDeliveryResult`` if correlation existed, else ``None``.
+        """
+        correlation = await self._outbox.get_correlation(run_id)
+        if correlation is None:
+            return None
+
+        updated = correlation.model_copy(
+            update={"retry_epoch": correlation.retry_epoch + 1}
+        )
+        await self._outbox.register_correlation(run_id, updated)
+
+        res: CallbackDeliveryResult | None = None
+        if (
+            updated.status_context is not None
+            or updated.callback_kind is CallbackKind.COMMIT_STATUS
+        ):
+            res = await self._github.set_commit_status(
+                run_id,
+                updated,
+                state="pending",
+                description=f"Hexaqueue run {run_id} retried (attempt {updated.retry_epoch})",
+            )
+
+        if updated.callback_kind is CallbackKind.CHECK_RUN:
+            check_res = await self._github.create_check_run_in_progress(run_id, updated)
+            if check_res.delivered and check_res.external_id:
+                updated_with_id = updated.model_copy(
+                    update={"check_run_id": check_res.external_id}
+                )
+                await self._outbox.register_correlation(run_id, updated_with_id)
+            if res is None:
+                res = check_res
+
+        return res
 
     async def on_run_completed(
         self,
@@ -105,8 +160,11 @@ class GitHubCallbackDispatcher:
             return None
 
         ref_now = now or datetime.now(UTC)
+        epoch_suffix = (
+            f":retry-{correlation.retry_epoch}" if correlation.retry_epoch > 0 else ""
+        )
         record = CallbackOutboxRecord(
-            idempotency_key=f"{run_id}:{terminal_status.upper()}",
+            idempotency_key=f"{run_id}:{terminal_status.upper()}{epoch_suffix}",
             run_id=run_id,
             correlation=correlation,
             terminal_status=terminal_status.upper(),
@@ -139,10 +197,39 @@ class GitHubCallbackDispatcher:
     async def _deliver_record(
         self, record: CallbackOutboxRecord, *, now: datetime
     ) -> CallbackDeliveryResult:
+        status_state = (
+            "success"
+            if record.terminal_status.upper() in ("COMPLETED", "SUCCEEDED")
+            else "failure"
+        )
         if record.correlation.callback_kind is CallbackKind.REPOSITORY_DISPATCH:
             res = await self._github.emit_repository_dispatch(record)
+            if res.delivered and record.correlation.status_context is not None:
+                await self._github.set_commit_status(
+                    record.run_id,
+                    record.correlation,
+                    state=status_state,
+                    description=record.summary
+                    or f"Hexaqueue run {record.run_id}: {record.terminal_status}",
+                )
+        elif record.correlation.callback_kind is CallbackKind.COMMIT_STATUS:
+            res = await self._github.set_commit_status(
+                record.run_id,
+                record.correlation,
+                state=status_state,
+                description=record.summary
+                or f"Hexaqueue run {record.run_id}: {record.terminal_status}",
+            )
         else:
             res = await self._github.complete_check_run(record)
+            if res.delivered and record.correlation.status_context is not None:
+                await self._github.set_commit_status(
+                    record.run_id,
+                    record.correlation,
+                    state=status_state,
+                    description=record.summary
+                    or f"Hexaqueue run {record.run_id}: {record.terminal_status}",
+                )
 
         if res.delivered:
             await self._outbox.mark_delivered(record.idempotency_key, delivered_at=now)

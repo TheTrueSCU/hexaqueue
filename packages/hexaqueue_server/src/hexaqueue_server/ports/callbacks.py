@@ -150,6 +150,27 @@ class GitHubCallbackPort(ABC):
         """
 
     @abstractmethod
+    async def set_commit_status(
+        self,
+        run_id: str,
+        correlation: GitHubCorrelationContext,
+        *,
+        state: str,
+        description: str = "",
+    ) -> CallbackDeliveryResult:
+        """Create or update a GitHub Commit Status for ``head_sha``.
+
+        Args:
+            run_id: Hexaqueue run identifier.
+            correlation: GitHub correlation context.
+            state: Commit status state (``pending``, ``success``, ``failure``, ``error``).
+            description: Short human-readable status description.
+
+        Returns:
+            ``CallbackDeliveryResult`` indicating delivery status.
+        """
+
+    @abstractmethod
     async def emit_repository_dispatch(
         self, record: CallbackOutboxRecord
     ) -> CallbackDeliveryResult:

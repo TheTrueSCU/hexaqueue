@@ -248,3 +248,47 @@ def test_cancel_job_cascade_query_param(hermetic_api_client: TestClient) -> None
         "/v1/jobs/j-api-child", headers={"X-Hexaqueue-User": "alice"}
     )
     assert child_resp.json()["status"]["outcome"] == "CANCELLED"
+
+
+def test_rerun_job_endpoint(hermetic_api_client: TestClient) -> None:
+    """Verify POST /v1/jobs/{job_id}/rerun resets cancelled job and increments retry_count."""
+    client = hermetic_api_client
+    payload = {
+        "run_spec": {
+            "id": "run-api-rerun-job",
+            "name": "api-rerun-job",
+            "tags": ["owner:alice"],
+        },
+        "jobs": [
+            {
+                "id": "j-api-rerun-1",
+                "run_id": "run-api-rerun-job",
+                "name": "job1",
+                "command": "echo rerun",
+                "tags": ["owner:alice"],
+            },
+        ],
+    }
+    post_resp = client.post(
+        "/v1/runs", json=payload, headers={"X-Hexaqueue-User": "alice"}
+    )
+    post_code = post_resp.status_code
+    assert post_code == 201
+
+    cancel_resp = client.post(
+        "/v1/jobs/j-api-rerun-1/cancel",
+        headers={"X-Hexaqueue-User": "alice"},
+    )
+    cancel_code = cancel_resp.status_code
+    assert cancel_code == 200
+
+    rerun_resp = client.post(
+        "/v1/jobs/j-api-rerun-1/rerun",
+        headers={"X-Hexaqueue-User": "alice"},
+    )
+    rerun_code = rerun_resp.status_code
+    assert rerun_code == 200
+    body = rerun_resp.json()
+    assert body["status"]["state"] == "PENDING"
+    assert body["status"]["outcome"] is None
+    assert body["retry_count"] == 1

@@ -76,6 +76,7 @@ Usage: hq [OPTIONS] COMMAND [ARGS]...
 │ cluster     Manage and monitor remote cluster nodes, SSH tunnels, and CSP    │
 │             controllers                                                      │
 │ context     Manage named remote Hexaqueue cluster contexts                   │
+│ rerun       Rerun failed or completed jobs and pipeline runs.                │
 │ run         Pipeline run management commands.                                │
 │ workflow    Hexaflow distributed workflow orchestration and cluster          │
 │             scheduling commands.                                             │
@@ -1958,6 +1959,99 @@ Usage: hq release [OPTIONS] {job_id}
 │                                         elevation for cross-user release     │
 │ --user                  -u      <str>   Requesting user identity             │
 │                                         [default: default]                   │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `hq rerun`
+
+```text
+Usage: hq rerun [OPTIONS] COMMAND [ARGS]...
+
+ Rerun failed or completed jobs and pipeline runs.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ job  Re-enqueue an individual terminal or blocked job.                       │
+│ run  Re-enqueue failed or all jobs within an existing pipeline run.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq rerun job`
+
+```text
+Usage: hq rerun job [OPTIONS] {job_id}
+
+ Re-enqueue an individual terminal or blocked job.
+
+ Args:
+     job_id: Unique job identifier.
+     admin: Explicit administrative elevation.
+     user: Requesting user identity.
+     format_type: Output format (table, json, yaml, etc.).
+     url: Optional remote controller base URL.
+
+ Notes/Architectural Intent:
+     Clones the original JobSpec while resetting execution state and
+     incrementing ``retry_count`` without resubmitting the entire run.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Job ID to rerun [required]                           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --admin                         <bool>  Assert explicit administrative       │
+│                                         elevation for cross-user rerun       │
+│ --user                  -u      <str>   Requesting user identity             │
+│                                         [default: default]                   │
+│ --format                -f      <str>   Output presentation format (table,   │
+│                                         json, markdown, rich, plain, auto).  │
+│                                         [default: table]                     │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq rerun run`
+
+```text
+Usage: hq rerun run [OPTIONS] {run_id}
+
+ Re-enqueue failed or all jobs within an existing pipeline run.
+
+ Args:
+     run_id: Pipeline run identifier.
+     failed_only: When True, rerun only failed/timed-out/cancelled/blocked
+ jobs.
+     admin: Explicit administrative elevation.
+     user: Requesting user identity.
+     format_type: Output format (table, json, yaml, etc.).
+     url: Optional remote controller base URL.
+
+ Notes/Architectural Intent:
+     Preserves run identity and DAG dependencies so aggregate run status
+     and GitHub commit status callbacks are re-evaluated once retried jobs
+     complete.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    run_id      <str>  Run ID to rerun [required]                           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --failed-only                   <bool>  Only rerun failed, timed-out,        │
+│                                         cancelled, or blocked jobs           │
+│ --admin                         <bool>  Assert explicit administrative       │
+│                                         elevation for cross-user rerun       │
+│ --user                  -u      <str>   Requesting user identity             │
+│                                         [default: default]                   │
+│ --format                -f      <str>   Output presentation format (table,   │
+│                                         json, markdown, rich, plain, auto).  │
+│                                         [default: table]                     │
 │ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
 │                                         set HEXAQUEUE_CONTROLLER_URL /       │
 │                                         HEXAQUEUE_URL).                      │

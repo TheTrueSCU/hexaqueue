@@ -335,3 +335,57 @@ def test_register_github_callback_endpoint_and_dedup(
         assert data["status"] == "registered"
         if run_id == "run-cb-2":
             assert data["superseded_runs"] == ["run-cb-1"]
+
+
+def test_rerun_run_endpoint_failed_only(hermetic_api_client: TestClient) -> None:
+    """Verify POST /v1/runs/{run_id}/rerun?failed_only=true re-enqueues failed/cancelled jobs."""
+    client = hermetic_api_client
+    payload = {
+        "run_spec": {
+            "id": "run-rerun-api",
+            "name": "rerun-api",
+            "tags": ["owner:alice"],
+        },
+        "jobs": [
+            {
+                "id": "j-rr-1",
+                "run_id": "run-rerun-api",
+                "name": "j1",
+                "command": "echo 1",
+                "tags": ["owner:alice"],
+            },
+            {
+                "id": "j-rr-2",
+                "run_id": "run-rerun-api",
+                "name": "j2",
+                "command": "echo 2",
+                "tags": ["owner:alice"],
+            },
+        ],
+    }
+    sub_resp = client.post(
+        "/v1/runs", json=payload, headers={"X-Hexaqueue-User": "alice"}
+    )
+    sub_code = sub_resp.status_code
+    assert sub_code == 201
+
+    cancel_resp = client.post(
+        "/v1/jobs/j-rr-2/cancel", headers={"X-Hexaqueue-User": "alice"}
+    )
+    cancel_code = cancel_resp.status_code
+    assert cancel_code == 200
+
+    rerun_resp = client.post(
+        "/v1/runs/run-rerun-api/rerun?failed_only=true",
+        headers={"X-Hexaqueue-User": "alice"},
+    )
+    rerun_code = rerun_resp.status_code
+    assert rerun_code == 200
+    body = rerun_resp.json()
+    assert body["run_id"] == "run-rerun-api"
+    assert body["pending_jobs"] == 2
+
+    j2_resp = client.get("/v1/jobs/j-rr-2", headers={"X-Hexaqueue-User": "alice"})
+    j2_body = j2_resp.json()
+    assert j2_body["retry_count"] == 1
+    assert j2_body["status"]["state"] == "PENDING"

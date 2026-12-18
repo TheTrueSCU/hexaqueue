@@ -358,6 +358,9 @@ def _resolve_github_callbacks(di: ContainerPort) -> GitHubCallbackDispatcher:
             controller.set_run_terminal_hook(
                 lambda run_id, outcome: dispatcher.on_run_completed(run_id, outcome)
             )
+            controller.set_run_retried_hook(
+                lambda run_id: dispatcher.on_run_retried(run_id)
+            )
     return dispatcher
 
 

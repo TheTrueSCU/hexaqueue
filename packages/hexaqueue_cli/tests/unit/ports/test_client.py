@@ -90,6 +90,30 @@ class DummyClient(ClientPort):
             created_at=datetime.now(UTC),
         )
 
+    async def rerun_job(
+        self, job_id: str, user_id: str = "default", elevate: bool = False
+    ) -> JobSpec:
+        return JobSpec(id=job_id, run_id="r1", name="j1", command="echo 1")
+
+    async def rerun_run(
+        self,
+        run_id: str,
+        *,
+        failed_only: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> RunStatusReport:
+        return RunStatusReport(
+            run_id=run_id,
+            state=RunState.RUNNING,
+            total_jobs=1,
+            completed_jobs=0,
+            failed_jobs=0,
+            running_jobs=0,
+            pending_jobs=1,
+            created_at=datetime.now(UTC),
+        )
+
     async def cancel_group(
         self,
         run_id: str,
@@ -469,6 +493,8 @@ def test_client_port_abstract_methods() -> None:
         "purge_unused_collateral",
         "register_collateral",
         "release_job",
+        "rerun_job",
+        "rerun_run",
         "stream_logs",
         "submit_run",
         "submit_suite",

@@ -190,6 +190,26 @@ async def test_scheduler_controller_port_concrete_implementation() -> None:
                 unaffected_job_ids=[],
             )
 
+        async def rerun_job(self, job_id: str) -> JobSpec:
+            return JobSpec(id=job_id, run_id="r1", name="j1", command="echo 1")
+
+        async def rerun_run(
+            self,
+            run_id: str,
+            *,
+            failed_only: bool = False,
+        ) -> RunStatusReport:
+            return RunStatusReport(
+                run_id=run_id,
+                state=RunState.RUNNING,
+                total_jobs=1,
+                completed_jobs=0,
+                failed_jobs=0,
+                running_jobs=0,
+                pending_jobs=1,
+                created_at=datetime.now(UTC),
+            )
+
     controller = DummyController()
     nodes = await controller.list_nodes()
     node_count = len(nodes)

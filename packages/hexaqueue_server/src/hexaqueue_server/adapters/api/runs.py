@@ -25,6 +25,7 @@ from hexaqueue_core.domain.cqrs import (
     CancelRunCommand,
     GetRunStatusQuery,
     ListRunsQuery,
+    RerunRunCommand,
     RewindRunCommand,
     SubmitRunCommand,
     SubmitSuiteCommand,
@@ -250,6 +251,28 @@ def create_runs_router() -> APIRouter:
             run_id=run_id,
             target_job_ids=effective_req.target_job_ids,
             user_id=user_id,
+        )
+        return _dispatch(pipeline, cmd)
+
+    # 4d-2. Rerun Run
+    @router.post(
+        "/runs/{run_id}/rerun",
+        response_model=RunStatusReport,
+        summary="Rerun all or failed jobs in a pipeline run",
+    )
+    def rerun_run(
+        run_id: str,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        failed_only: Annotated[bool, Query()] = False,
+    ) -> RunStatusReport:
+        """Re-enqueue failed/cancelled/blocked jobs or all jobs in an existing run."""
+        user_id, is_elevated = auth
+        cmd = RerunRunCommand(
+            run_id=run_id,
+            failed_only=failed_only,
+            user_id=user_id,
+            elevate=is_elevated,
         )
         return _dispatch(pipeline, cmd)
 

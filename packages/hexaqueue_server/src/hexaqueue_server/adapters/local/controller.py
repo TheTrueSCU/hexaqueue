@@ -113,6 +113,7 @@ class LocalSchedulerControllerAdapter(
         self._cluster_monitor = cluster_monitor
         self._lease_coordinator = lease_coordinator
         self._on_run_terminal: Callable[[str, str], Awaitable[Any]] | None = None
+        self._on_run_retried: Callable[[str], Awaitable[Any]] | None = None
         self._storage = storage
         self._hydrated = storage is None
         self._persisted_runs: dict[str, RunStatusReport] = {}
@@ -131,6 +132,10 @@ class LocalSchedulerControllerAdapter(
     def set_run_terminal_hook(self, hook: Callable[[str, str], Awaitable[Any]]) -> None:
         """Attach an async callback invoked when a run reaches a terminal state."""
         self._on_run_terminal = hook
+
+    def set_run_retried_hook(self, hook: Callable[[str], Awaitable[Any]]) -> None:
+        """Attach an async callback invoked when jobs in a run are retried."""
+        self._on_run_retried = hook
 
     @property
     def is_active_leader(self) -> bool:

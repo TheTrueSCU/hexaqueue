@@ -25,7 +25,9 @@ from hexaqueue_server.ports.callbacks import GitHubCallbackPort
 
 _CONCLUSION_MAP: dict[str, str] = {
     "COMPLETED": "success",
+    "SUCCEEDED": "success",
     "FAILED": "failure",
+    "PARTIALLY_FAILED": "failure",
     "CANCELLED": "cancelled",
 }
 
@@ -212,6 +214,41 @@ class GitHubRestCallbackAdapter(GitHubCallbackPort):
         return await self._post_or_patch(
             "POST",
             f"/repos/{owner}/{repo}/dispatches",
+            payload,
+        )
+
+    async def set_commit_status(
+        self,
+        run_id: str,
+        correlation: GitHubCorrelationContext,
+        *,
+        state: str,
+        description: str = "",
+    ) -> CallbackDeliveryResult:
+        """Create or update a GitHub Commit Status for ``head_sha``.
+
+        Args:
+            run_id: Hexaqueue run identifier.
+            correlation: GitHub correlation context.
+            state: Commit status state (``pending``, ``success``, ``failure``, ``error``).
+            description: Short human-readable status description.
+
+        Returns:
+            ``CallbackDeliveryResult`` indicating delivery status.
+        """
+        owner, repo = _safe_repo_segments(correlation.repository)
+        sha = urllib.parse.quote(correlation.head_sha, safe="")
+        context = correlation.status_context or "ci-success"
+        payload: dict[str, Any] = {
+            "state": state,
+            "context": context,
+            "description": (description or f"Hexaqueue run {run_id}: {state}")[:140],
+        }
+        if correlation.details_url:
+            payload["target_url"] = correlation.details_url
+        return await self._post_or_patch(
+            "POST",
+            f"/repos/{owner}/{repo}/statuses/{sha}",
             payload,
         )
 

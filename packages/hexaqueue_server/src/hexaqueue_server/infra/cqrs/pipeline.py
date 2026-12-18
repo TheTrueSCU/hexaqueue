@@ -60,6 +60,8 @@ from hexaqueue_core.domain.cqrs import (
     ReleaseBudgetCommand,
     ReleaseJobCommand,
     RequestLogUploadUrlCommand,
+    RerunJobCommand,
+    RerunRunCommand,
     ReserveBudgetCommand,
     RewindRunCommand,
     SendTestNotificationCommand,
@@ -155,6 +157,18 @@ def create_hexaqueue_execution_pipeline(
     handler_reg.register(
         RewindRunCommand,
         lambda cmd: run_coro_sync(service.handle_rewind_run(cmd)),
+    )
+
+    command_reg.register(RerunJobCommand)
+    handler_reg.register(
+        RerunJobCommand,
+        lambda cmd: run_coro_sync(service.handle_rerun_job(cmd)),
+    )
+
+    command_reg.register(RerunRunCommand)
+    handler_reg.register(
+        RerunRunCommand,
+        lambda cmd: run_coro_sync(service.handle_rerun_run(cmd)),
     )
 
     command_reg.register(HoldJobCommand)

@@ -296,6 +296,40 @@ class SchedulerControllerPort(ABC):
             HexaqueueError: If run is not found or controller is in standby mode.
         """
 
+    @abstractmethod
+    async def rerun_job(self, job_id: str) -> JobSpec:
+        """Re-enqueue an individual terminal or blocked job.
+
+        Args:
+            job_id: Job identifier to rerun.
+
+        Returns:
+            Updated JobSpec reset to PENDING with incremented ``retry_count``.
+
+        Raises:
+            HexaqueueError: If job is not found, is non-terminal, or controller is standby.
+        """
+
+    @abstractmethod
+    async def rerun_run(
+        self,
+        run_id: str,
+        *,
+        failed_only: bool = False,
+    ) -> RunStatusReport:
+        """Re-enqueue jobs in an existing pipeline run.
+
+        Args:
+            run_id: Pipeline run identifier.
+            failed_only: When True, rerun only failed/timed-out/cancelled/blocked jobs.
+
+        Returns:
+            Updated RunStatusReport reflecting re-enqueued jobs.
+
+        Raises:
+            HexaqueueError: If run is not found or controller is in standby mode.
+        """
+
 
 __all__ = [
     "SchedulerControllerPort",

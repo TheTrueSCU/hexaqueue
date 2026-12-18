@@ -146,6 +146,42 @@ class ClientPort(ABC):
         """Cancel a pipeline run."""
 
     @abstractmethod
+    async def rerun_job(
+        self, job_id: str, user_id: str = "default", elevate: bool = False
+    ) -> JobSpec:
+        """Re-enqueue an individual terminal or blocked job.
+
+        Args:
+            job_id: Job identifier to rerun.
+            user_id: Requesting user identity.
+            elevate: Administrative privilege elevation flag.
+
+        Returns:
+            Updated JobSpec reset to PENDING with incremented ``retry_count``.
+        """
+
+    @abstractmethod
+    async def rerun_run(
+        self,
+        run_id: str,
+        *,
+        failed_only: bool = False,
+        user_id: str = "default",
+        elevate: bool = False,
+    ) -> RunStatusReport:
+        """Re-enqueue jobs within an existing pipeline run.
+
+        Args:
+            run_id: Pipeline run identifier.
+            failed_only: When True, rerun only failed/timed-out/cancelled/blocked jobs.
+            user_id: Requesting user identity.
+            elevate: Administrative privilege elevation flag.
+
+        Returns:
+            Updated RunStatusReport reflecting re-enqueued jobs.
+        """
+
+    @abstractmethod
     async def cancel_group(
         self,
         run_id: str,

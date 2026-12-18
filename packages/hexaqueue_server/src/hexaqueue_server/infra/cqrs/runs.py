@@ -12,6 +12,7 @@ from hexaqueue_core.domain.cqrs import (
     CancelRunCommand,
     GetRunStatusQuery,
     ListRunsQuery,
+    RerunRunCommand,
     RewindRunCommand,
     SubmitRunCommand,
     SubmitSuiteCommand,
@@ -220,6 +221,26 @@ class RunsCqrsMixin(BaseCqrsService):
         return await self.controller.rewind_run(
             run_id=cmd.run_id,
             target_job_ids=cmd.target_job_ids,
+        )
+
+    async def handle_rerun_run(self, cmd: RerunRunCommand) -> RunStatusReport:
+        """Handle RerunRunCommand by re-enqueuing failed or all jobs in a run.
+
+        Args:
+            cmd: Command payload specifying run_id and failed_only filter.
+
+        Returns:
+            Updated RunStatusReport.
+
+        Raises:
+            PermissionDeniedError: If unauthorized cross-tenant rerun is attempted.
+        """
+        await self._authorize_run_mutation(
+            cmd.run_id, cmd.user_id, cmd.elevate, "rerun run"
+        )
+        return await self.controller.rerun_run(
+            cmd.run_id,
+            failed_only=cmd.failed_only,
         )
 
     async def handle_list_runs(self, qry: ListRunsQuery) -> list[RunStatusReport]:

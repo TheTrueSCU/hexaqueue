@@ -303,3 +303,54 @@ class RewindRunCommand(Command):
     run_id: str = Field(description="Pipeline run identifier to rewind")
     target_job_ids: list[str] = Field(description="Target seed jobs to rewind")
     user_id: str = Field(default="default", description="Requesting user identity")
+
+
+class RerunJobCommand(Command):
+    """Command to re-enqueue an individual terminal or blocked job.
+
+    Args:
+        job_id: Unique job identifier to rerun.
+        user_id: Natural identity of requesting user.
+        elevate: Explicit administrative privilege elevation flag.
+
+    Notes/Architectural Intent:
+        Clones the original JobSpec while resetting execution state and
+        incrementing ``retry_count`` so failed or cancelled jobs can be
+        retried without resubmitting the entire pipeline.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    job_id: str = Field(description="Job identifier to rerun")
+    user_id: str = Field(default="default", description="Requesting user identity")
+
+
+class RerunRunCommand(Command):
+    """Command to re-enqueue jobs within an existing pipeline run.
+
+    Args:
+        run_id: Pipeline run identifier to rerun.
+        failed_only: When True, rerun only failed/timed-out/cancelled/blocked jobs.
+        user_id: Natural identity of requesting user.
+        elevate: Explicit administrative privilege elevation flag.
+
+    Notes/Architectural Intent:
+        Preserves run identity and DAG dependencies while resetting targeted
+        jobs so aggregate run status and GitHub callbacks are re-evaluated
+        once retried jobs complete.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    elevate: bool = Field(
+        default=False, description="Explicit administrative elevation flag"
+    )
+    failed_only: bool = Field(
+        default=False,
+        description="Only re-enqueue failed, timed-out, cancelled, or blocked jobs",
+    )
+    run_id: str = Field(description="Pipeline run identifier to rerun")
+    user_id: str = Field(default="default", description="Requesting user identity")

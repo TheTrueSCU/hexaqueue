@@ -48,6 +48,7 @@ class _JobLifecycleMixin:
         _collateral_service: Any
         _notification_dispatcher: Any
         _run_terminal_hook: Any
+        _on_run_retried: Any
         _lease_coordinator: Any
         _dead_letters: list[Any]
         _placement_engine: Any
@@ -550,3 +551,206 @@ class _JobLifecycleMixin:
                 await self._persist_run_unlocked(released_job.run_id)
 
             return self._jobs[job_id]
+
+    async def _reset_job_for_rerun_unlocked(
+        self,
+        job: JobSpec,
+        *,
+        state: JobState,
+        reason: str,
+        increment_retry: bool = True,
+    ) -> JobSpec:
+        """Clone job spec with reset execution state and re-pinned collateral."""
+        updated = job.model_copy(
+            update={
+                "status": JobStatus(
+                    state=state,
+                    outcome=None,
+                    reason=reason,
+                ),
+                "retry_count": job.retry_count + (1 if increment_retry else 0),
+                "running_at": None,
+                "completed_at": None,
+                "assigned_worker_id": None,
+                "updated_at": datetime.now(UTC),
+            }
+        ).with_recorded_lifecycle()
+        self._jobs[job.id] = updated
+        if self._collateral_service and updated.collateral_ids:
+            for cid in updated.collateral_ids:
+                with contextlib.suppress(Exception):
+                    await self._collateral_service.pin_bundle(cid)
+        return updated
+
+    async def rerun_job(self, job_id: str) -> JobSpec:
+        """Re-enqueue an individual terminal or blocked job.
+
+        Args:
+            job_id: Identifier of the job to rerun.
+
+        Returns:
+            Updated JobSpec reset to PENDING with incremented ``retry_count``.
+
+        Raises:
+            HexaqueueError: If job is not found or is currently active/non-terminal.
+        """
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        run_id: str | None = None
+        async with self._lock:
+            if job_id not in self._jobs:
+                msg = f"Job with ID '{job_id}' not found"
+                raise HexaqueueError(msg)
+
+            current = self._jobs[job_id]
+            if current.state not in (JobState.DONE, JobState.BLOCKED):
+                msg = (
+                    f"Job '{job_id}' is in non-terminal state '{current.state}' "
+                    "and cannot be rerun"
+                )
+                raise HexaqueueError(msg)
+
+            rerun = await self._reset_job_for_rerun_unlocked(
+                current,
+                state=JobState.PENDING,
+                reason="Job rerun requested",
+            )
+            await self._queue.enqueue(rerun)
+            if self._lease_coordinator is not None:
+                await self._lease_coordinator.enqueue_job(rerun)
+
+            run_id = current.run_id
+            if run_id in self._runs:
+                dag = self._dag_engines.get(run_id)
+                if dag is not None:
+                    downstream = dag.get_downstream_dependents({job_id})
+                    for dep_id in downstream:
+                        dep = self._jobs.get(dep_id)
+                        if dep is not None and dep.state == JobState.BLOCKED:
+                            await self._reset_job_for_rerun_unlocked(
+                                dep,
+                                state=JobState.SUBMITTED,
+                                reason=f"Reset downstream of rerun job '{job_id}'",
+                                increment_retry=False,
+                            )
+                await self._persist_run_unlocked(run_id)
+                await self._persist_job(rerun)
+            else:
+                await self._persist_job(rerun)
+
+        if run_id is not None and self._on_run_retried is not None:
+            with contextlib.suppress(Exception):
+                await self._on_run_retried(run_id)
+
+        return rerun
+
+    def _select_rerun_targets_unlocked(
+        self,
+        run_id: str,
+        submission: RunSubmission,
+        *,
+        failed_only: bool,
+    ) -> set[str]:
+        """Select job IDs eligible for rerun within a run (caller holds _lock)."""
+        if failed_only:
+            return {
+                j.id
+                for j in submission.jobs
+                if self._jobs[j.id].state == JobState.BLOCKED
+                or (
+                    self._jobs[j.id].state == JobState.DONE
+                    and self._jobs[j.id].outcome
+                    in (
+                        TerminalOutcome.FAILED,
+                        TerminalOutcome.TIMED_OUT,
+                        TerminalOutcome.CANCELLED,
+                    )
+                )
+            }
+        for j in submission.jobs:
+            cur = self._jobs[j.id]
+            if cur.state not in (JobState.DONE, JobState.BLOCKED):
+                msg = (
+                    f"Run '{run_id}' has active job '{j.id}' in state "
+                    f"'{cur.state}' and cannot be fully rerun"
+                )
+                raise HexaqueueError(msg)
+        return {j.id for j in submission.jobs}
+
+    async def _re_enqueue_rerun_targets_unlocked(
+        self,
+        submission: RunSubmission,
+        dag: JobDagEngine | None,
+        target_ids: set[str],
+    ) -> None:
+        """Reset and re-enqueue targeted jobs and any blocked/terminal DAG dependents."""
+        if dag is not None:
+            affected_ids = target_ids | dag.get_downstream_dependents(target_ids)
+            for j in submission.jobs:
+                cur = self._jobs[j.id]
+                if j.id in affected_ids and cur.state in (
+                    JobState.DONE,
+                    JobState.BLOCKED,
+                ):
+                    await self._reset_job_for_rerun_unlocked(
+                        cur,
+                        state=JobState.SUBMITTED,
+                        reason="Run rerun requested",
+                        increment_retry=j.id in target_ids,
+                    )
+            await self._advance_dependents(submission, dag)
+            return
+
+        for j in submission.jobs:
+            if j.id in target_ids:
+                rerun = await self._reset_job_for_rerun_unlocked(
+                    self._jobs[j.id],
+                    state=JobState.PENDING,
+                    reason="Run rerun requested",
+                )
+                await self._queue.enqueue(rerun)
+                if self._lease_coordinator is not None:
+                    await self._lease_coordinator.enqueue_job(rerun)
+
+    async def rerun_run(
+        self,
+        run_id: str,
+        *,
+        failed_only: bool = False,
+    ) -> RunStatusReport:
+        """Re-enqueue jobs within an existing pipeline run.
+
+        Args:
+            run_id: Pipeline run identifier.
+            failed_only: When True, rerun only failed/timed-out/cancelled/blocked jobs.
+
+        Returns:
+            Updated RunStatusReport reflecting re-enqueued jobs.
+
+        Raises:
+            HexaqueueError: If run is not found or has active jobs during full rerun.
+        """
+        await self._check_leadership()
+        await self._ensure_hydrated()
+        retried = False
+        async with self._lock:
+            if run_id not in self._runs:
+                msg = f"Run with ID '{run_id}' not found"
+                raise HexaqueueError(msg)
+
+            submission = self._runs[run_id]
+            target_ids = self._select_rerun_targets_unlocked(
+                run_id, submission, failed_only=failed_only
+            )
+            if target_ids:
+                retried = True
+                await self._re_enqueue_rerun_targets_unlocked(
+                    submission, self._dag_engines.get(run_id), target_ids
+                )
+                await self._persist_run_unlocked(run_id)
+
+        if retried and self._on_run_retried is not None:
+            with contextlib.suppress(Exception):
+                await self._on_run_retried(run_id)
+
+        return await self.get_run_status(run_id)

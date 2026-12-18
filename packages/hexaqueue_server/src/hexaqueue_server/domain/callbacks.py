@@ -18,6 +18,7 @@ class CallbackKind(StrEnum):
     """Supported outbound GitHub completion callback mechanisms."""
 
     CHECK_RUN = "check_run"
+    COMMIT_STATUS = "commit_status"
     REPOSITORY_DISPATCH = "repository_dispatch"
 
 
@@ -61,6 +62,15 @@ class GitHubCorrelationContext(BaseModel):
     )
     details_url: str | None = Field(
         default=None, description="Optional dashboard details URL"
+    )
+    status_context: str | None = Field(
+        default=None,
+        description="Optional GitHub commit status context (e.g. 'ci-success')",
+    )
+    retry_epoch: int = Field(
+        default=0,
+        ge=0,
+        description="Monotonic retry generation incremented on job/run rerun",
     )
 
 
