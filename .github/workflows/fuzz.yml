@@ -62,7 +62,7 @@ jobs:
 
       - name: Install Dependencies & Atheris
         run: |
-          uv sync --all-packages --all-extras --all-groups
+          uv sync --locked --all-packages --all-extras --all-groups
           uv pip install atheris
 
       - name: Connect to Hexaqueue Cluster (Cloud Execution)

@@ -86,7 +86,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Build All Monorepo Distribution Packages
         run: uv run hexaqual release build --dist-dir dist/
@@ -127,7 +127,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Generate SBOM (SPDX JSON)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4

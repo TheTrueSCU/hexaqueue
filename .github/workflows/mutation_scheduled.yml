@@ -82,7 +82,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install Dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Connect to Hexaqueue Cluster (Cloud Execution)
         if: needs.cluster-probe.outputs.cluster_ready == 'true'
