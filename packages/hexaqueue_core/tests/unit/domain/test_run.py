@@ -55,3 +55,12 @@ def test_run_spec_outcome_when_not_done() -> None:
     run = RunSpec(id="run-1", name="pipeline-1", jobs=[j1])
     assert run.state == RunState.RUNNING
     assert run.outcome is None
+
+
+def test_run_spec_fail_fast_default_and_override() -> None:
+    """Verify RunSpec fail_fast defaults to False and accepts True."""
+    default_run = RunSpec(id="run-ff-default", name="default")
+    assert default_run.fail_fast is False
+
+    ff_run = RunSpec(id="run-ff-enabled", name="fast", fail_fast=True)
+    assert ff_run.fail_fast is True

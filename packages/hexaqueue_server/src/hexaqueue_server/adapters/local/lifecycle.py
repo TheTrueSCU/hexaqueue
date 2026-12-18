@@ -122,6 +122,7 @@ class _JobLifecycleMixin:
     ) -> None:
         """Record terminal outcome and advance eligible downstream dependents."""
         await self._check_leadership()
+        fail_fast_run_id: str | None = None
         async with self._lock:
             if job_id not in self._jobs:
                 msg = f"Job with ID '{job_id}' not found"
@@ -168,15 +169,38 @@ class _JobLifecycleMixin:
                     details={"reason": reason},
                 )
 
-            # Evaluate downstream dependents and check run completion
+            # Evaluate downstream dependents, fail-fast cancellation, and check run completion
             if run_id in self._runs:
                 submission = self._runs[run_id]
                 dag = self._dag_engines[run_id]
-                await self._advance_dependents(submission, dag)
+                if submission.run_spec.fail_fast and outcome in (
+                    TerminalOutcome.FAILED,
+                    TerminalOutcome.TIMED_OUT,
+                ):
+                    await self._fail_fast_cancel_run_unlocked(
+                        submission, trigger_job_id=job_id
+                    )
+                    fail_fast_run_id = run_id
+                else:
+                    await self._advance_dependents(submission, dag)
                 await self._check_and_notify_run_completion(submission)
                 await self._persist_run_unlocked(run_id)
             else:
                 await self._persist_job(terminal_job)
+
+        if fail_fast_run_id is not None and self._lease_coordinator is not None:
+            await self._lease_coordinator.cancel_task(fail_fast_run_id)
+
+    async def _fail_fast_cancel_run_unlocked(
+        self,
+        submission: RunSubmission,
+        *,
+        trigger_job_id: str,
+    ) -> None:
+        """Cancel all remaining non-terminal jobs in a fail-fast run (caller holds _lock)."""
+        reason = f"Cancelled due to fail-fast after job '{trigger_job_id}' failed"
+        for job in submission.jobs:
+            await self._cancel_single_job_unlocked(job.id, reason=reason)
 
     async def _advance_dependents(
         self,

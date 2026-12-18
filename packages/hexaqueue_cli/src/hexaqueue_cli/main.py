@@ -111,6 +111,12 @@ def submit_cmd(
         "--free-tier",
         help="Enable Free-Tier Safety Mode",
     ),
+    fail_fast: bool = typer.Option(
+        False,
+        "--fail-fast",
+        envvar="HEXAQUEUE_FAIL_FAST",
+        help="Cancel remaining pending/running jobs on first job failure",
+    ),
     admin: bool = typer.Option(
         False,
         "--admin",
@@ -143,6 +149,7 @@ def submit_cmd(
         spec_path=spec_path,
         watch=watch,
         free_tier=free_tier,
+        fail_fast=fail_fast,
         notify=None,
         notify_on="ERRORS",
         format_type=format_type,

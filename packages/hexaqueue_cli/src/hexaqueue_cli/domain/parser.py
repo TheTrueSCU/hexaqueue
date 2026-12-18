@@ -151,6 +151,7 @@ def parse_run_spec_from_dict(
         id=run_id,
         name=run_dict.get("name", run_id),
         tags=tags,
+        fail_fast=bool(run_dict.get("fail_fast", False)),
     )
 
     jobs_data = data.get("jobs", [])

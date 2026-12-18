@@ -100,6 +100,7 @@ class _HydrationAndRunsMixin:
                         run_spec=RunSpec(
                             id=run_id,
                             name=run.name or run_id,
+                            fail_fast=run.fail_fast,
                             created_at=run.created_at,
                         ),
                         jobs=run_jobs,
@@ -274,8 +275,17 @@ class _HydrationAndRunsMixin:
                     merged_deps[child_id] = list(
                         dict.fromkeys([*merged_deps.get(child_id, []), *parents])
                     )
+                merged_run_spec = existing_sub.run_spec
+                if (
+                    submission.run_spec.fail_fast
+                    and not existing_sub.run_spec.fail_fast
+                ):
+                    merged_run_spec = existing_sub.run_spec.model_copy(
+                        update={"fail_fast": True}
+                    )
                 merged_sub = existing_sub.model_copy(
                     update={
+                        "run_spec": merged_run_spec,
                         "jobs": [*existing_sub.jobs, *submission.jobs],
                         "dependencies": merged_deps,
                     }
@@ -518,6 +528,7 @@ class _HydrationAndRunsMixin:
             created_at=submission.run_spec.created_at,
             dependencies=dict(submission.dependencies),
             failed_jobs=failed,
+            fail_fast=submission.run_spec.fail_fast,
             free_tier_active=free_tier_active,
             name=submission.run_spec.name,
             outcome=run_outcome,

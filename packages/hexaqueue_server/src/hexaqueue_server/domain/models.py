@@ -74,6 +74,7 @@ class RunStatusReport(Generic):
         outputs: Step outputs map.
         burn_report: Optional free-tier burn report.
         free_tier_active: Flag indicating free-tier constraints.
+        fail_fast: Whether run cancels remaining jobs on first job failure.
 
     Notes/Architectural Intent:
         Exposes unified status projection satisfying both native Hexaqueue consumers
@@ -96,6 +97,10 @@ class RunStatusReport(Generic):
     failed_jobs: int = Field(ge=0, description="Failed jobs count")
     failed_steps: list[str] = Field(
         default_factory=list, description="List of failed steps or job IDs"
+    )
+    fail_fast: bool = Field(
+        default=False,
+        description="Whether run cancels remaining jobs on first job failure",
     )
     free_tier_active: bool = Field(
         default=False,

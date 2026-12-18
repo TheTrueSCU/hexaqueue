@@ -28,6 +28,7 @@ class RunSpec(BaseModel):
         name: Human-readable run name.
         jobs: List of constituent concrete leaf jobs.
         tags: Metadata tags.
+        fail_fast: Cancel remaining non-terminal jobs on first job failure.
         notifications: Optional notification policies for lifecycle events.
         created_at: Creation timestamp in UTC.
         updated_at: Last update timestamp in UTC.
@@ -40,6 +41,10 @@ class RunSpec(BaseModel):
     owner: str = Field(default="default", description="Owner identity")
     jobs: list[JobSpec] = Field(default_factory=list, description="Constituent jobs")
     tags: list[str] = Field(default_factory=list, description="Metadata tags")
+    fail_fast: bool = Field(
+        default=False,
+        description="Cancel remaining non-terminal jobs on first job failure",
+    )
     notifications: list[NotificationPolicy] = Field(
         default_factory=list, description="Notification policies"
     )
