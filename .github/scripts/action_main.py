@@ -383,6 +383,7 @@ def main() -> int:
     version_req = _get_input("version", ">=0.12.0")
     raw_mode = _get_input("mode", "auto")
     async_ci = _get_input("async-ci", "false").lower() == "true"
+    fail_fast = _get_input("fail-fast", "false").lower() == "true"
     mode, mode_source = _resolve_mode(raw_mode, async_ci)
     _log(f"Resolved CI execution mode: {mode} ({mode_source})")
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
@@ -426,6 +427,8 @@ def main() -> int:
     if not os.environ.get("HEXAQUEUE_SESSION_ID_FILE"):
         _set_env("HEXAQUEUE_SESSION_ID_FILE", session_id_file)
     _set_env("HEXAQUEUE_ACTION_MODE", mode)
+    if fail_fast:
+        _set_env("HEXAQUEUE_FAIL_FAST", "true")
     # Propagate non-secret GitHub actor identity for ownership ("mine") scoping.
     # Raw GITHUB_TOKEN is never exported or forwarded to remote workers.
     gh_actor = os.environ.get("GITHUB_ACTOR", "").strip()

@@ -182,3 +182,44 @@ def test_action_main_finalize_role_invokes_finalize_script(
     assert len(recorded) == 1
     assert recorded[0][0] == "bash"
     assert recorded[0][1].endswith("finalize_async.sh")
+
+
+def test_action_main_exports_fail_fast_env(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    load_gh_script: Callable[[str], ModuleType],
+) -> None:
+    """Verify INPUT_FAIL-FAST=true exports HEXAQUEUE_FAIL_FAST=true to GITHUB_ENV."""
+    action_main = load_gh_script("action_main")
+    gh_env = tmp_path / "github_env"
+    gh_env.write_text("", encoding="utf-8")
+    gh_output = tmp_path / "github_output"
+    gh_output.write_text("", encoding="utf-8")
+    gh_state = tmp_path / "github_state"
+    gh_state.write_text("", encoding="utf-8")
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+
+    monkeypatch.setenv("INPUT_ROLE", "setup")
+    monkeypatch.setenv("INPUT_LOCAL-ONLY", "false")
+    monkeypatch.setenv("INPUT_AUTO-TUNNEL", "false")
+    monkeypatch.setenv("INPUT_STEP-SUMMARY", "false")
+    monkeypatch.setenv("INPUT_FAIL-FAST", "true")
+    monkeypatch.setenv("GITHUB_ENV", str(gh_env))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+    monkeypatch.setenv("GITHUB_STATE", str(gh_state))
+    monkeypatch.setenv("RUNNER_TEMP", str(runner_temp))
+
+    monkeypatch.setattr(action_main, "_ensure_cli_installed", lambda _v: None)
+    monkeypatch.setattr(action_main, "_hydrate_cluster_env", lambda _p, _t: None)
+    monkeypatch.setattr(
+        action_main.subprocess,
+        "run",
+        lambda *_a, **_kw: type(
+            "_Res", (), {"returncode": 0, "stdout": "[]", "stderr": ""}
+        )(),
+    )
+
+    rc = action_main.main()
+    assert rc == 0
+    assert "HEXAQUEUE_FAIL_FAST=true" in gh_env.read_text(encoding="utf-8")

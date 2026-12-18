@@ -133,3 +133,14 @@ def test_parse_run_spec_missing_fields(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="top-level YAML mapping"):
         parse_run_spec_from_file(non_dict_file)
+
+
+def test_parse_run_spec_fail_fast() -> None:
+    """Verify parse_run_spec_from_dict preserves run.fail_fast."""
+    sub = parse_run_spec_from_dict(
+        {
+            "run": {"id": "run-ff-yaml", "fail_fast": True},
+            "jobs": [{"id": "j1", "command": "echo ok"}],
+        }
+    )
+    assert sub.run_spec.fail_fast is True

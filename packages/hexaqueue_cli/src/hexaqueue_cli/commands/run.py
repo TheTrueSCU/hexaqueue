@@ -143,6 +143,12 @@ def submit_cmd(
         "--free-tier",
         help="Enable Free-Tier Safety Mode ($0.00 spend guard and strict resource clamping)",
     ),
+    fail_fast: bool = typer.Option(
+        False,
+        "--fail-fast",
+        envvar="HEXAQUEUE_FAIL_FAST",
+        help="Cancel remaining pending/running jobs on first job failure",
+    ),
     notify: list[str] | None = typer.Option(
         None,
         "--notify",
@@ -169,6 +175,13 @@ def submit_cmd(
     except Exception as e:
         console.print(f"[bold red]Error parsing pipeline spec:[/] {e}")
         raise typer.Exit(code=1) from e
+
+    if fail_fast and not submission.run_spec.fail_fast:
+        submission = submission.model_copy(
+            update={
+                "run_spec": submission.run_spec.model_copy(update={"fail_fast": True})
+            }
+        )
 
     if notify:
         _attach_notifications(submission, notify, notify_on)

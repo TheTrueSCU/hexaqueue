@@ -2079,6 +2079,10 @@ Usage: hq run submit [OPTIONS] {spec_path}
 │ --free-tier                     <bool>       Enable Free-Tier Safety Mode    │
 │                                              ($0.00 spend guard and strict   │
 │                                              resource clamping)              │
+│ --fail-fast                     <bool>       Cancel remaining                │
+│                                              pending/running jobs on first   │
+│                                              job failure                     │
+│                                              [env var: HEXAQUEUE_FAIL_FAST]  │
 │ --notify                -n      <list[str]>  Notification targets (e.g.      │
 │                                              slack://..., pagerduty://...)   │
 │ --notify-on                     <str>        Lifecycle triggers (e.g.        │
@@ -2419,6 +2423,9 @@ Usage: hq submit [OPTIONS] {spec_path}
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
 │ --watch                 -w      <bool>  Watch execution until completion     │
 │ --free-tier                     <bool>  Enable Free-Tier Safety Mode         │
+│ --fail-fast                     <bool>  Cancel remaining pending/running     │
+│                                         jobs on first job failure            │
+│                                         [env var: HEXAQUEUE_FAIL_FAST]       │
 │ --admin                         <bool>  Assert explicit administrative       │
 │                                         elevation                            │
 │ --user                  -u      <str>   Submitting user identity             │

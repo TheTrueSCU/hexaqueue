@@ -271,6 +271,73 @@ def test_cli_run_submit_remote_does_not_start_local_worker(tmp_path: Path) -> No
     mock_cls.assert_called_once_with(controller_url="http://remote-ctrl:8000")
 
 
+def test_cli_run_submit_fail_fast_flag_and_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify --fail-fast flag and HEXAQUEUE_FAIL_FAST env var set RunSpec.fail_fast."""
+    data = {
+        "run": {"id": "run-cli-ff"},
+        "jobs": [{"id": "j-ff-1", "command": "echo hi"}],
+    }
+    yaml_file = tmp_path / "ff_sub.yaml"
+    with yaml_file.open("w") as f:
+        yaml.safe_dump(data, f)
+
+    now = datetime.now(UTC)
+    report = RunStatusReport(
+        run_id="run-cli-ff",
+        owner="alice",
+        state=RunState.SUBMITTED,
+        total_jobs=1,
+        completed_jobs=0,
+        failed_jobs=0,
+        running_jobs=0,
+        pending_jobs=1,
+        fail_fast=True,
+        created_at=now,
+        updated_at=now,
+    )
+    mock_client = MagicMock()
+    mock_client.submit_run = AsyncMock(return_value=report)
+
+    with patch(
+        "hexaqueue_cli.commands.run.LocalClientAdapter", return_value=mock_client
+    ):
+        res_flag = runner.invoke(
+            app,
+            [
+                "run",
+                "submit",
+                str(yaml_file),
+                "--url",
+                "http://remote-ctrl:8000",
+                "--fail-fast",
+            ],
+        )
+    assert res_flag.exit_code == 0
+    submitted_flag = mock_client.submit_run.call_args[0][0]
+    assert submitted_flag.run_spec.fail_fast is True
+
+    mock_client.submit_run.reset_mock()
+    monkeypatch.setenv("HEXAQUEUE_FAIL_FAST", "true")
+    with patch(
+        "hexaqueue_cli.commands.run.LocalClientAdapter", return_value=mock_client
+    ):
+        res_env = runner.invoke(
+            app,
+            [
+                "run",
+                "submit",
+                str(yaml_file),
+                "--url",
+                "http://remote-ctrl:8000",
+            ],
+        )
+    assert res_env.exit_code == 0
+    submitted_env = mock_client.submit_run.call_args[0][0]
+    assert submitted_env.run_spec.fail_fast is True
+
+
 def test_cli_run_submit_detached_does_not_start_worker_and_watch_stops_worker(
     tmp_path: Path,
 ) -> None:

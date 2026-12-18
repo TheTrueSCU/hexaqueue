@@ -43,6 +43,10 @@ inputs:
     description: "Whether repository-level async CI is enabled (e.g. vars.HEXAQUEUE_ASYNC_CI == 'true') when mode is 'auto'"
     required: false
     default: "false"
+  fail-fast:
+    description: "Cancel remaining pending/running jobs in the run as soon as the first job fails"
+    required: false
+    default: "false"
   github-token:
     description: "GitHub token with actions:read and statuses:write permissions (used when role=finalize)"
     required: false

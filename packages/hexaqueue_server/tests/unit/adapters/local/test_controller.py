@@ -1861,3 +1861,95 @@ async def test_local_controller_records_full_multi_hop_lifecycle_events() -> Non
     ]
     assert stored.lifecycle_events[-1].outcome == TerminalOutcome.COMPLETED
     assert stored.lifecycle_events[-1].worker_id == "worker-b"
+
+
+@pytest.mark.asyncio
+async def test_local_controller_fail_fast_cancels_remaining_jobs() -> None:
+    """Verify fail_fast=True cancels pending, running, and dependent jobs on first failure."""
+    storage = InMemorySchedulerStorageAdapter()
+    queue = InMemoryJobQueueAdapter()
+    lease_coord = MagicMock()
+    lease_coord.enqueue_job = AsyncMock()
+    lease_coord.cancel_task = AsyncMock()
+    terminal_events: list[tuple[str, str]] = []
+
+    async def _on_terminal(run_id: str, outcome: str) -> None:
+        terminal_events.append((run_id, outcome))
+
+    ctrl = LocalSchedulerControllerAdapter(
+        queue=queue,
+        storage=storage,
+        lease_coordinator=lease_coord,
+    )
+    ctrl.set_run_terminal_hook(_on_terminal)
+
+    run_spec = RunSpec(id="run-ff-1", name="fail-fast-run", fail_fast=True)
+    j1 = JobSpec(id="ff-j1", run_id="run-ff-1", name="j1", command="echo 1")
+    j2 = JobSpec(id="ff-j2", run_id="run-ff-1", name="j2", command="echo 2")
+    j3 = JobSpec(id="ff-j3", run_id="run-ff-1", name="j3", command="echo 3")
+    j4_dep = JobSpec(id="ff-j4", run_id="run-ff-1", name="j4", command="echo 4")
+    await ctrl.submit_run(
+        RunSubmission(
+            run_spec=run_spec,
+            jobs=[j1, j2, j3, j4_dep],
+            dependencies={"ff-j4": ["ff-j2"]},
+        )
+    )
+
+    await ctrl.mark_job_running("ff-j1", "worker-1")
+    await ctrl.mark_job_running("ff-j2", "worker-2")
+    # j1 fails -> j2 (RUNNING), j3 (PENDING), and j4 (SUBMITTED) must all be cancelled
+    await ctrl.update_job_outcome("ff-j1", TerminalOutcome.FAILED, reason="boom")
+
+    status = await ctrl.get_run_status("run-ff-1")
+    assert status.fail_fast is True
+    assert status.state == RunState.DONE
+    assert status.outcome == RunOutcome.PARTIALLY_FAILED
+
+    for jid in ("ff-j2", "ff-j3", "ff-j4"):
+        job = await ctrl.get_job(jid)
+        assert job.state == JobState.DONE
+        assert job.outcome == TerminalOutcome.CANCELLED
+        assert "fail-fast" in (job.status.reason or "")
+
+    lease_coord.cancel_task.assert_awaited_once_with("run-ff-1")
+    assert terminal_events == [("run-ff-1", RunOutcome.PARTIALLY_FAILED.value)]
+
+
+@pytest.mark.asyncio
+async def test_local_controller_fail_fast_disabled_leaves_other_jobs_active() -> None:
+    """Verify fail_fast=False does not cancel unrelated pending/running jobs on failure."""
+    storage = InMemorySchedulerStorageAdapter()
+    queue = InMemoryJobQueueAdapter()
+    ctrl = LocalSchedulerControllerAdapter(queue=queue, storage=storage)
+
+    run_spec = RunSpec(id="run-noff-1", name="normal-run", fail_fast=False)
+    j1 = JobSpec(id="noff-j1", run_id="run-noff-1", name="j1", command="echo 1")
+    j2 = JobSpec(id="noff-j2", run_id="run-noff-1", name="j2", command="echo 2")
+    await ctrl.submit_run(RunSubmission(run_spec=run_spec, jobs=[j1, j2]))
+
+    await ctrl.mark_job_running("noff-j1", "worker-1")
+    await ctrl.update_job_outcome("noff-j1", TerminalOutcome.FAILED, reason="boom")
+
+    j2_state = await ctrl.get_job("noff-j2")
+    assert j2_state.state == JobState.PENDING
+    status = await ctrl.get_run_status("run-noff-1")
+    assert status.fail_fast is False
+    assert status.state == RunState.RUNNING
+
+
+@pytest.mark.asyncio
+async def test_local_controller_fail_fast_survives_hydration() -> None:
+    """Verify fail_fast=True is persisted and restored across controller hydration."""
+    storage = InMemorySchedulerStorageAdapter()
+    queue1 = InMemoryJobQueueAdapter()
+    ctrl1 = LocalSchedulerControllerAdapter(queue=queue1, storage=storage)
+
+    run_spec = RunSpec(id="run-ff-hydrate", name="hydrate-ff", fail_fast=True)
+    j1 = JobSpec(id="ffh-j1", run_id="run-ff-hydrate", name="j1", command="echo 1")
+    await ctrl1.submit_run(RunSubmission(run_spec=run_spec, jobs=[j1]))
+
+    queue2 = InMemoryJobQueueAdapter()
+    ctrl2 = LocalSchedulerControllerAdapter(queue=queue2, storage=storage)
+    restored = await ctrl2.get_run_status("run-ff-hydrate")
+    assert restored.fail_fast is True
