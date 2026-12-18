@@ -126,6 +126,50 @@ def _render_run_drawer_contents(
                 icon="stop_circle",
                 color="negative",
             ).props('size="sm" aria-label="Cancel inspected run"')
+        elif not has_outstanding:
+            has_failed_jobs = run_report.failed_jobs > 0 or any(
+                getattr(j.status, "outcome", None) is not None
+                and str(j.status.outcome).upper()
+                in ("FAILED", "TIMED_OUT", "CANCELLED")
+                for j in run_jobs
+            )
+            if has_failed_jobs:
+
+                async def _rerun_failed_jobs() -> None:
+                    _close_drawer(drawer_state, drawer)
+                    await dispatch_lifecycle_action(
+                        pipeline,
+                        identity,
+                        "rerun_run",
+                        run_report.run_id,
+                        on_mutated,
+                        failed_only=True,
+                    )
+
+                ui.button(
+                    "Rerun Failed Jobs",
+                    on_click=_rerun_failed_jobs,
+                    icon="replay",
+                    color="warning",
+                ).props('size="sm" aria-label="Rerun failed jobs in inspected run"')
+
+            async def _rerun_all_jobs() -> None:
+                _close_drawer(drawer_state, drawer)
+                await dispatch_lifecycle_action(
+                    pipeline,
+                    identity,
+                    "rerun_run",
+                    run_report.run_id,
+                    on_mutated,
+                    failed_only=False,
+                )
+
+            ui.button(
+                "Rerun Run",
+                on_click=_rerun_all_jobs,
+                icon="refresh",
+                color="primary",
+            ).props('size="sm" aria-label="Rerun all jobs in inspected run"')
 
     render_drawer_run_timeline(run_report, run_jobs)
 

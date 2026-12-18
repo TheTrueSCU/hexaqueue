@@ -38,6 +38,8 @@ from hexaqueue_core.domain.cqrs import (
     ListRunsQuery,
     RegisterCollateralCommand,
     ReleaseJobCommand,
+    RerunJobCommand,
+    RerunRunCommand,
     SubmitRunCommand,
     SubmitSuiteCommand,
 )
@@ -534,8 +536,13 @@ def create_dashboard_router(
                 elevate=is_elevated,
             )
             return _dispatch(pip, cmd_can)
+        if action == "rerun":
+            cmd_rerun = RerunJobCommand(
+                job_id=job_id, user_id=user_id, elevate=is_elevated
+            )
+            return _dispatch(pip, cmd_rerun)
 
-        msg = f"Unknown lifecycle action '{action_req.action}'. Must be 'hold', 'release', or 'cancel'."
+        msg = f"Unknown lifecycle action '{action_req.action}'. Must be 'hold', 'release', 'cancel', or 'rerun'."
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg)
 
     # 12. PTY Terminal
@@ -631,6 +638,29 @@ def create_dashboard_router(
         return _dispatch(
             pip,
             CancelRunCommand(run_id=run_id, user_id=user_id, elevate=is_elevated),
+        )
+
+    # 15a-2. Rerun Run
+    @router.post(
+        "/runs/{run_id}/rerun",
+        response_model=RunStatusReport,
+        summary="Rerun all or failed jobs in a pipeline run via Dashboard",
+    )
+    def rerun_run(
+        run_id: str,
+        pip: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
+        failed_only: Annotated[bool, Query()] = False,
+    ) -> RunStatusReport:
+        user_id, is_elevated = auth
+        return _dispatch(
+            pip,
+            RerunRunCommand(
+                run_id=run_id,
+                failed_only=failed_only,
+                user_id=user_id,
+                elevate=is_elevated,
+            ),
         )
 
     # 15b. Cancel Group Subtree

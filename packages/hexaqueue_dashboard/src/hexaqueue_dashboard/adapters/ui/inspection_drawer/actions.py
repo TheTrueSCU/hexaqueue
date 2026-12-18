@@ -17,6 +17,8 @@ from hexaqueue_core.domain.cqrs import (
     CancelRunCommand,
     HoldJobCommand,
     ReleaseJobCommand,
+    RerunJobCommand,
+    RerunRunCommand,
 )
 from hexaqueue_core.domain.dag import DependencySpec, JobDagEngine
 from hexaqueue_core.domain.job import JobSpec
@@ -35,18 +37,20 @@ async def dispatch_lifecycle_action(
     on_mutated: Callable[[], Awaitable[None]] | None = None,
     *,
     cascade: bool = False,
+    failed_only: bool = False,
     group_path: Sequence[str] = (),
 ) -> None:
-    """Dispatch Hold, Release, Cancel Job, Cancel Group, or Cancel Run through CQRS.
+    """Dispatch Hold, Release, Cancel, or Rerun actions through CQRS.
 
     Args:
         pipeline: Shared CQRS ExecutionPipeline.
         identity: Verified caller Identity.
         action: Action name (``hold``, ``release``, ``cancel_run``, ``cancel_group``,
-            ``cancel_job``).
+            ``cancel_job``, ``rerun_job``, ``rerun_run``).
         target_id: Target job or run identifier.
         on_mutated: Optional async callback invoked after successful mutation.
         cascade: When cancelling a job, also cancel transitive downstream dependents.
+        failed_only: When rerunning a run, re-enqueue only failed/cancelled/blocked jobs.
         group_path: Hierarchical group path prefix segments for ``cancel_group``.
     """
     is_admin = "admin" in identity.roles
@@ -56,6 +60,8 @@ async def dispatch_lifecycle_action(
         | CancelJobCommand
         | CancelGroupCommand
         | CancelRunCommand
+        | RerunJobCommand
+        | RerunRunCommand
     )
     if action == "hold":
         cmd = HoldJobCommand(
@@ -73,6 +79,17 @@ async def dispatch_lifecycle_action(
         cmd = CancelGroupCommand(
             run_id=target_id,
             group_path=tuple(group_path),
+            user_id=identity.user_id,
+            elevate=is_admin,
+        )
+    elif action == "rerun_job":
+        cmd = RerunJobCommand(
+            job_id=target_id, user_id=identity.user_id, elevate=is_admin
+        )
+    elif action == "rerun_run":
+        cmd = RerunRunCommand(
+            run_id=target_id,
+            failed_only=failed_only,
             user_id=identity.user_id,
             elevate=is_admin,
         )
