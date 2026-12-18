@@ -81,7 +81,7 @@ jobs:
 
       - name: Execute Full Property-Based State Machine Fuzzing
         env:
-          HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}', github.run_id) || '' }}
+          HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
         run: |
           CLUSTER_FLAGS=()
           if [ "${{ needs.cluster-probe.outputs.cluster_ready }}" = "true" ]; then

@@ -98,7 +98,7 @@ jobs:
         env:
           HEXAQUEUE_TIMEOUT: "6900"
           HEXAQUEUE_RUN_ID_FILE: ${{ runner.temp }}/hexaqueue-active-run.id
-          HEXAQUEUE_RUN_ID: ${{ format('github-action-{0}-{1}', github.run_id, matrix.package) }}
+          HEXAQUEUE_RUN_ID: ${{ format('github-action-{0}-attempt-{1}-{2}', github.run_id, github.run_attempt, matrix.package) }}
         run: uv run hexaqual mutate run -p "${{ matrix.package }}" -e gremlins -w 16 --batch-size 10 -n auto --cluster hexaqueue
 
       - name: Execute Package Mutation Sweep (Local Fallback)
