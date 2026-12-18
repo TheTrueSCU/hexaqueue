@@ -32,7 +32,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install Dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Restore Benchmark History
         uses: actions/cache/restore@v4

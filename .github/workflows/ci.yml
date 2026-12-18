@@ -100,7 +100,10 @@ jobs:
       - name: Run Quality Gate via Hexaqual
         uses: TheTrueSCU/hexaqual@fbaf899b296b526cf14a87486be726f1da5cf744 # v0.14.1
         with:
-          sync-args: "--all-packages --all-extras --all-groups"
+          sync-args: "--locked --all-packages --all-extras --all-groups"
+
+      - name: Audit dependencies (pip-audit)
+        run: uv run pip-audit --local
 
       - name: Audit Repository Quality Gates
         run: uv run hexaqual sanity --audit-gates
@@ -131,7 +134,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Setup OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
@@ -211,7 +214,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Connect to Hexaqueue Cluster (Cloud Execution)
         if: needs.cluster-probe.outputs.cluster_ready == 'true'
@@ -285,7 +288,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Install Graphviz
         run: sudo apt-get install -y graphviz
@@ -334,7 +337,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Connect to Hexaqueue Cluster (Cloud Execution)
         if: needs.cluster-probe.outputs.cluster_ready == 'true'
@@ -414,7 +417,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Connect to Hexaqueue Cluster (Cloud Execution)
         if: needs.cluster-probe.outputs.cluster_ready == 'true'
@@ -461,7 +464,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Cache Playwright Browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -493,7 +496,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install dependencies
-        run: uv sync --all-packages --all-groups
+        run: uv sync --locked --all-packages --all-groups
       - name: Install actionlint (SHA-256 pinned)
         run: |
           curl -fsSL -o /tmp/actionlint.tar.gz \
@@ -549,7 +552,7 @@ jobs:
 
       - name: Install dependencies
         if: always()
-        run: uv sync --all-packages --all-extras --all-groups
+        run: uv sync --locked --all-packages --all-extras --all-groups
 
       - name: Generate CI Duration Breakdown & Trend Chart
         if: always()
