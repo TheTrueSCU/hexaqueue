@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      attempt: ${{ steps.probe.outputs.attempt }}
       cluster_ready: ${{ steps.probe.outputs.cluster_ready }}
       ci_mode: ${{ steps.probe.outputs.ci_mode || 'sync' }}
     steps:
@@ -74,12 +75,22 @@ jobs:
           step-summary: "false"
           mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
+      - name: Rerun Failed Jobs via Hexaqueue Cloud
+        id: rerun
+        if: needs.cluster-probe.outputs.cluster_ready == 'true' && vars.HEXAQUEUE_UNIFIED_RUN == 'true' && github.run_attempt > 1
+        uses: ./
+        with:
+          role: rerun
+          probe-attempt: ${{ needs.cluster-probe.outputs.attempt }}
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
+
       - name: Execute Coverage-Guided & OWASP Fuzzing
         run: |
           RUNS="${{ github.event.inputs.runs || '5000' }}"
           uv run hexaqual test fuzz --target all --runs "$RUNS" --engine auto || true
 
       - name: Execute Full Property-Based State Machine Fuzzing
+        if: steps.rerun.outputs.reran != 'true'
         env:
           HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
         run: |

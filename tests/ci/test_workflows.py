@@ -520,3 +520,41 @@ def test_negative_blast_radius_scenarios(request: pytest.FixtureRequest) -> None
     _, async_local_flag, async_deferred = simulate_ci_blast_radius(ci_data, async_local)
     assert async_local_flag is True
     assert async_deferred is False
+
+
+def test_cluster_probe_exposes_attempt_and_rerun_steps(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Verify cluster-probe exposes attempt and downstream jobs handle failed-only reruns."""
+    root = _repo_root(request)
+    probe_action = yaml.safe_load(
+        (root / ".github" / "actions" / "cluster-probe" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "attempt" in probe_action["outputs"]
+
+    for wf_name, job_names in (
+        ("ci.yml", ("test-suite", "hypothesis-fuzzing", "mutation-verification")),
+        ("fuzz.yml", ("fuzz",)),
+        ("mutation_scheduled.yml", ("mutation-audit",)),
+    ):
+        wf_data = yaml.safe_load(
+            (root / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
+        )
+        probe_outputs = wf_data["jobs"]["cluster-probe"]["outputs"]
+        assert "attempt" in probe_outputs, (
+            f"{wf_name} missing cluster-probe.outputs.attempt"
+        )
+
+        for job_name in job_names:
+            steps = wf_data["jobs"][job_name]["steps"]
+            rerun_steps = [s for s in steps if s.get("id") == "rerun"]
+            assert len(rerun_steps) == 1, f"{wf_name}:{job_name} missing rerun step"
+            cond = str(rerun_steps[0].get("if", ""))
+            with_cfg = rerun_steps[0].get("with", {})
+            assert "github.run_attempt > 1" in cond
+            assert with_cfg.get("role") == "rerun"
+            assert "needs.cluster-probe.outputs.attempt" in str(
+                with_cfg.get("probe-attempt", "")
+            )

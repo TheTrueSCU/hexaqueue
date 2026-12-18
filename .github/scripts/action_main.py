@@ -191,6 +191,51 @@ def _run_cancel_role() -> int:
     return 0
 
 
+def _run_rerun_role() -> int:
+    """Re-enqueue failed jobs in an existing Hexaqueue run when Re-run failed jobs is detected."""
+    scripts_dir = Path(__file__).resolve().parent
+    rerun_script = scripts_dir / "rerun_failed_jobs.py"
+    if not rerun_script.is_file():
+        _set_output("reran", "false")
+        return 0
+
+    probe_attempt = _get_input("probe-attempt")
+    run_attempt_str = os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip() or "1"
+    try:
+        run_attempt = int(run_attempt_str)
+    except ValueError:
+        run_attempt = 1
+
+    if run_attempt <= 1 or (probe_attempt and probe_attempt == str(run_attempt)):
+        _set_output("reran", "false")
+        return 0
+
+    hq_run_id = _get_input("hexaqueue-run-id")
+    if not hq_run_id:
+        gh_run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+        attempt_part = probe_attempt or str(max(1, run_attempt - 1))
+        hq_run_id = f"github-action-{gh_run_id}-attempt-{attempt_part}"
+
+    mode = _get_input("mode", "sync").lower()
+    if mode not in ("sync", "async"):
+        mode = "sync"
+
+    cmd = [
+        sys.executable,
+        str(rerun_script),
+        "--run-id",
+        hq_run_id,
+        "--mode",
+        mode,
+        "--run-attempt",
+        str(run_attempt),
+    ]
+    if probe_attempt:
+        cmd.extend(["--probe-attempt", probe_attempt])
+    res = subprocess.run(cmd, check=False)
+    return res.returncode
+
+
 def _run_finalize_role() -> int:
     """Verify upstream CI jobs, post Commit Status, and optionally update CI duration."""
     scripts_dir = Path(__file__).resolve().parent
@@ -375,6 +420,8 @@ def main() -> int:
         return _run_finalize_role()
     if role == "cancel":
         return _run_cancel_role()
+    if role == "rerun":
+        return _run_rerun_role()
 
     local_only = _get_input("local-only", "false") == "true"
     step_summary = _get_input("step-summary", "true") == "true"

@@ -33,6 +33,9 @@ inputs:
     default: "false"
 
 outputs:
+  attempt:
+    description: "GitHub Actions run attempt on which cluster-probe executed"
+    value: ${{ steps.record_attempt.outputs.attempt }}
   cluster_ready:
     description: "Whether an active cloud node was discovered and successfully probed"
     value: ${{ steps.local_override.outputs.cluster_ready || steps.probe.outputs.cluster_ready }}
@@ -46,6 +49,11 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Record Run Attempt
+      id: record_attempt
+      shell: bash
+      run: echo "attempt=${GITHUB_RUN_ATTEMPT:-1}" >> "$GITHUB_OUTPUT"
+
     - name: Check PR Local-Only Override Label
       id: local_override
       if: inputs.local-only == 'true'

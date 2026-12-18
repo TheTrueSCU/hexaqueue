@@ -8,7 +8,7 @@ branding:
 
 inputs:
   role:
-    description: "Action role: 'setup' (default), 'probe' (cluster health & mode probe), 'finalize' (async CI status finalizer), or 'cancel' (orphaned workload cleanup)"
+    description: "Action role: 'setup' (default), 'probe' (cluster health & mode probe), 'finalize' (async CI status finalizer), 'cancel' (orphaned workload cleanup), or 'rerun' (re-enqueue failed jobs in an existing run)"
     required: false
     default: "setup"
   cluster-env:
@@ -99,6 +99,10 @@ inputs:
     description: "Maximum seconds to wait for in-progress sibling jobs before evaluating final status (used when role=finalize)"
     required: false
     default: "300"
+  probe-attempt:
+    description: "Upstream cluster-probe attempt number for detecting Re-run failed jobs vs Re-run all jobs (used when role=rerun)"
+    required: false
+    default: ""
 
 outputs:
   mode:
@@ -117,6 +121,8 @@ outputs:
     description: "Resolved Commit Status state ('success', 'failure', or 'skipped'; emitted when role=finalize)"
   failed-jobs:
     description: "Number of failed/cancelled jobs in the originating workflow run (emitted when role=finalize)"
+  reran:
+    description: "Whether failed jobs in an existing Hexaqueue run were re-enqueued ('true' or 'false'; emitted when role=rerun)"
 
 runs:
   using: "node24"

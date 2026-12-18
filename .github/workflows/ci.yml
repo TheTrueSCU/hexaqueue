@@ -167,6 +167,7 @@ jobs:
     name: Cluster Reachability & Health Probe
     runs-on: ubuntu-latest
     outputs:
+      attempt: ${{ steps.probe.outputs.attempt }}
       cluster_ready: ${{ steps.probe.outputs.cluster_ready }}
       cluster_host: ${{ steps.probe.outputs.cluster_host }}
       ci_mode: ${{ steps.probe.outputs.ci_mode || 'sync' }}
@@ -225,14 +226,23 @@ jobs:
           step-summary: "false"
           mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
+      - name: Rerun Failed Jobs via Hexaqueue Cloud
+        id: rerun
+        if: needs.cluster-probe.outputs.cluster_ready == 'true' && vars.HEXAQUEUE_UNIFIED_RUN == 'true' && github.run_attempt > 1
+        uses: ./
+        with:
+          role: rerun
+          probe-attempt: ${{ needs.cluster-probe.outputs.attempt }}
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
+
       - name: Run Tests via Hexaqueue Cloud (Push to Main / Manual Dispatch)
-        if: needs.cluster-probe.outputs.cluster_ready == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: needs.cluster-probe.outputs.cluster_ready == 'true' && steps.rerun.outputs.reran != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
         run: uv run hexaqual test run -U --cov=packages --cov-fail-under=0 --profile ci --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
 
       - name: Run Affected Tests via Hexaqueue Cloud (Pull Request)
-        if: needs.cluster-probe.outputs.cluster_ready == 'true' && github.event_name == 'pull_request'
+        if: needs.cluster-probe.outputs.cluster_ready == 'true' && steps.rerun.outputs.reran != 'true' && github.event_name == 'pull_request'
         env:
           HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
         run: uv run hexaqual test run -A -U --cov=packages --cov-fail-under=0 --profile ci --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
@@ -348,7 +358,17 @@ jobs:
           step-summary: "false"
           mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
+      - name: Rerun Failed Jobs via Hexaqueue Cloud
+        id: rerun
+        if: needs.cluster-probe.outputs.cluster_ready == 'true' && vars.HEXAQUEUE_UNIFIED_RUN == 'true' && github.run_attempt > 1
+        uses: ./
+        with:
+          role: rerun
+          probe-attempt: ${{ needs.cluster-probe.outputs.attempt }}
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
+
       - name: Run Affected Property-Based Fuzzing
+        if: steps.rerun.outputs.reran != 'true'
         env:
           HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
         run: |
@@ -428,8 +448,17 @@ jobs:
           step-summary: "false"
           mode: ${{ needs.cluster-probe.outputs.ci_mode }}
 
+      - name: Rerun Failed Jobs via Hexaqueue Cloud
+        id: rerun
+        if: needs.cluster-probe.outputs.cluster_ready == 'true' && vars.HEXAQUEUE_UNIFIED_RUN == 'true' && github.run_attempt > 1
+        uses: ./
+        with:
+          role: rerun
+          probe-attempt: ${{ needs.cluster-probe.outputs.attempt }}
+          mode: ${{ needs.cluster-probe.outputs.ci_mode }}
+
       - name: Run Package Mutation Testing via Hexaqueue Cloud
-        if: needs.cluster-probe.outputs.cluster_ready == 'true'
+        if: needs.cluster-probe.outputs.cluster_ready == 'true' && steps.rerun.outputs.reran != 'true'
         env:
           HEXAQUEUE_TIMEOUT: "3300"
           HEXAQUEUE_RUN_ID: ${{ vars.HEXAQUEUE_UNIFIED_RUN == 'true' && format('github-action-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
@@ -692,5 +721,5 @@ jobs:
             done <<< "$HEXAQUEUE_ENV"
           fi
           uv run hq cluster tunnel || true
-          python3 .github/scripts/cancel_orphaned_workload.py --kind run --id "github-action-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
+          python3 .github/scripts/cancel_orphaned_workload.py --kind run --id "github-action-${{ github.run_id }}-attempt-${{ needs.cluster-probe.outputs.attempt || github.run_attempt }}"
           uv run hq cluster tunnel --stop || true
