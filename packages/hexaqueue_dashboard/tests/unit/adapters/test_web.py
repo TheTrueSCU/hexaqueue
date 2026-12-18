@@ -763,3 +763,55 @@ def test_dashboard_cancel_group_and_cascade_job_endpoints(
         "/dashboard/runs/run-web-cas/groups/pkg//cancel?elevate=true"
     )
     assert bad_resp.status_code == 422
+
+
+def test_dashboard_rerun_job_and_run_endpoints(
+    hermetic_dashboard_client: TestClient,
+) -> None:
+    """Verify POST /dashboard/jobs/{id}/action (rerun) and /dashboard/runs/{id}/rerun."""
+    client = hermetic_dashboard_client
+    sub = {
+        "run_spec": {"id": "run-web-rerun", "name": "web-rerun"},
+        "jobs": [
+            {
+                "id": "j-wr-1",
+                "run_id": "run-web-rerun",
+                "name": "j1",
+                "command": "echo 1",
+            },
+            {
+                "id": "j-wr-2",
+                "run_id": "run-web-rerun",
+                "name": "j2",
+                "command": "echo 2",
+            },
+        ],
+    }
+    sub_resp = client.post("/dashboard/runs/submit?elevate=true", json=sub)
+    assert sub_resp.status_code == 201
+
+    cancel_resp = client.post(
+        "/dashboard/jobs/j-wr-1/action?elevate=true",
+        json={"action": "cancel"},
+    )
+    assert cancel_resp.status_code == 200
+
+    rerun_job_resp = client.post(
+        "/dashboard/jobs/j-wr-1/action?elevate=true",
+        json={"action": "rerun"},
+    )
+    assert rerun_job_resp.status_code == 200
+    assert rerun_job_resp.json()["retry_count"] == 1
+    assert rerun_job_resp.json()["status"]["state"] == "PENDING"
+
+    cancel2_resp = client.post(
+        "/dashboard/jobs/j-wr-2/action?elevate=true",
+        json={"action": "cancel"},
+    )
+    assert cancel2_resp.status_code == 200
+
+    rerun_run_resp = client.post(
+        "/dashboard/runs/run-web-rerun/rerun?failed_only=true&elevate=true"
+    )
+    assert rerun_run_resp.status_code == 200
+    assert rerun_run_resp.json()["pending_jobs"] == 2

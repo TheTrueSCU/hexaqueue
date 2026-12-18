@@ -158,6 +158,14 @@ _JOB_ACTIONS_HTML = """
                 >
                     <q-tooltip>Cancel run</q-tooltip>
                 </q-btn>
+                <q-btn
+                    v-if="props.row.can_rerun"
+                    dense flat round size="sm" icon="replay" color="blue-8"
+                    :aria-label="'Rerun job ' + props.row.job_id"
+                    @click.stop="$parent.$emit('rerun_job', props.row)"
+                >
+                    <q-tooltip>Rerun job</q-tooltip>
+                </q-btn>
 """
 
 _JOB_MOBILE_CARD_SLOT = build_mobile_card_slot(
@@ -332,6 +340,7 @@ def build_job_rows(jobs: list[JobSpec]) -> list[dict[str, object]]:
                 "can_hold": display_status in ("PENDING", "SUBMITTED"),
                 "can_release": display_status == "HELD",
                 "can_cancel": not is_terminal,
+                "can_rerun": is_terminal,
             }
         )
     return rows
@@ -492,6 +501,13 @@ def _wire_jobs_table_events(
             ),
         )
 
+    async def _on_rerun_job(ev: object) -> None:
+        args = getattr(ev, "args", {}) or {}
+        job_id = str(args.get("job_id", ""))
+        await dispatch_lifecycle_action(
+            pipeline, identity, "rerun_job", job_id, on_mutated
+        )
+
     table.on(
         "update:pagination",
         lambda ev: _apply_pagination_update(table, resolved_pagination, ev),
@@ -502,6 +518,7 @@ def _wire_jobs_table_events(
     table.on("release_job", _on_release)
     table.on("cancel_job", _on_cancel_job)
     table.on("cancel_run", _on_cancel_run)
+    table.on("rerun_job", _on_rerun_job)
 
 
 async def render_jobs_section(

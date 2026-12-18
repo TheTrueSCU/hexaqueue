@@ -24,6 +24,7 @@ from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_dashboard.adapters.ui.inspection_drawer.actions import (
+    dispatch_lifecycle_action,
     request_job_cancellation,
 )
 from hexaqueue_dashboard.adapters.ui.inspection_drawer.timeline import (
@@ -208,6 +209,21 @@ def _render_job_drawer_contents(
             ui.button(
                 "Kill Job", on_click=_kill_this, icon="cancel", color="negative"
             ).props('size="sm" aria-label="Kill inspected job"')
+        else:
+
+            async def _rerun_this() -> None:
+                _close_drawer(drawer_state, drawer)
+                await dispatch_lifecycle_action(
+                    pipeline,
+                    identity,
+                    "rerun_job",
+                    job.id,
+                    on_mutated,
+                )
+
+            ui.button(
+                "Rerun Job", on_click=_rerun_this, icon="replay", color="primary"
+            ).props('size="sm" aria-label="Rerun inspected job"')
 
     render_drawer_dag_links(
         drawer,
