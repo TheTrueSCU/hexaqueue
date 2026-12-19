@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
 
@@ -95,42 +96,47 @@ async def _render_console_panel(
             f"{{detail: {{changed: {flag}}}}}))"
         )
 
+    refresh_lock = asyncio.Lock()
+
     def _refresh_views() -> None:
         _kpi_and_tabs.refresh()
         _cluster_body.refresh()
 
     async def _refresh_now(*, force: bool = False) -> None:
-        _, _, _, _, prev_fp = snapshot_box[0]
-        next_data = await _fetch_cluster_snapshot(
-            pipeline,
-            identity,
-            elevate_admin=_resolve_is_admin_view(identity, ui_state.active_role),
-            ui_state=ui_state,
-        )
-        any_changed, refresh_kpi, refresh_body = _selective_refresh_needed(
-            ui_state.tab, prev_fp, next_data[4], force=force
-        )
-        if any_changed:
-            snapshot_box[0] = next_data
-            if refresh_kpi:
-                _kpi_and_tabs.refresh()
-            if refresh_body:
-                _apply_body_refresh(ui_state, next_data, _cluster_body, force=force)
-            await refresh_active_drawer(
+        async with refresh_lock:
+            _, _, _, _, prev_fp = snapshot_box[0]
+            next_data = await _fetch_cluster_snapshot(
                 pipeline,
                 identity,
-                ui_state.drawer,
-                next_data[2],
-                next_data[3],
-                on_mutated=_handle_manual_refresh,
-                on_filter_run=_filter_to_run,
+                elevate_admin=_resolve_is_admin_view(identity, ui_state.active_role),
+                ui_state=ui_state,
             )
-        _notify_live_badge(any_changed)
+            any_changed, refresh_kpi, refresh_body = _selective_refresh_needed(
+                ui_state.tab, prev_fp, next_data[4], force=force
+            )
+            if any_changed:
+                snapshot_box[0] = next_data
+                if refresh_kpi:
+                    _kpi_and_tabs.refresh()
+                if refresh_body:
+                    _apply_body_refresh(ui_state, next_data, _cluster_body, force=force)
+                await refresh_active_drawer(
+                    pipeline,
+                    identity,
+                    ui_state.drawer,
+                    next_data[2],
+                    next_data[3],
+                    on_mutated=_handle_manual_refresh,
+                    on_filter_run=_filter_to_run,
+                )
+            _notify_live_badge(any_changed)
 
     async def _handle_manual_refresh() -> None:
         await _refresh_now(force=True)
 
     async def _handle_timer_tick() -> None:
+        if refresh_lock.locked():
+            return
         await _refresh_now(force=False)
 
     def _sync_filter_visibility() -> None:
@@ -191,7 +197,6 @@ async def _render_console_panel(
     async def _on_role_change(new_role: str) -> None:
         _apply_role_switch(identity, ui_state, new_role)
         await _refresh_now(force=True)
-        _refresh_views()
 
     def _on_csp_toggle(enabled: bool) -> None:
         ui_state.show_csp_details = enabled
