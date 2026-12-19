@@ -268,7 +268,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Setup Hexaqueue Cloud Mesh & Zero-Trust Tunnel
-        uses: TheTrueSCU/hexaqueue@1e7b3c4625c82bece17dbc9eafc72664e4bd501c # v0.12.1
+        uses: TheTrueSCU/hexaqueue@738b998d497b6bda13b0676a1f4d3812dfc907f1 # v0.15.0
         with:
           cluster-env: ${{ secrets.HEXAQUEUE_ENV }}
 

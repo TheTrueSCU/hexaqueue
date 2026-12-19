@@ -14,6 +14,10 @@
 - [ADR-006: Monorepo PEP 420 Namespace Package Traversal & Single-Pass Distributed CI Slicing](#adr-006-monorepo-pep-420-namespace-package-traversal-single-pass-distributed-ci-slicing)
 - [ADR-007: Zero-Trust OpenSSH Confinement and Ephemeral Git Worktree Isolation for Distributed Test Execution](#adr-007-zero-trust-openssh-confinement-and-ephemeral-git-worktree-isolation-for-distributed-test-execution)
 - [ADR-008: Elastic Scale-to-Zero Worker Pool Governed by an Always-On Controller](#adr-008-elastic-scale-to-zero-worker-pool-governed-by-an-always-on-controller)
+- [ADR-009: Async GitHub Actions Mode, Durable Outbound Callback Outbox & ADR-007 Trust Boundaries](#adr-009-async-github-actions-mode-durable-outbound-callback-outbox-adr-007-trust-boundaries)
+- [ADR-010: Bitmask RBAC Roles, Scoped Bot Tokens & Alembic Schema Migrations](#adr-010-bitmask-rbac-roles-scoped-bot-tokens-alembic-schema-migrations)
+- [ADR-011: Fail-Closed GitHub Actions OIDC Submission Attribution](#adr-011-fail-closed-github-actions-oidc-submission-attribution)
+- [ADR-012: Tailscale Serve & Tag-Scoped ACL Zero-Trust Control Plane](#adr-012-tailscale-serve-tag-scoped-acl-zero-trust-control-plane)
 
 ---
 
@@ -110,7 +114,7 @@ Documentation and quality gates frequently drift over time as packages evolve, r
 
 ### Decision
 1. **Pinned Composite Actions**:
-   - All CI workflows use immutable commit SHAs for composite actions (`TheTrueSCU/hexaqual@6117ce25b1d39768f22396a55d13103abee88926 # v0.12.1`).
+   - All CI workflows use immutable commit SHAs for composite actions (`TheTrueSCU/hexaqual@7cf620ad2e1f82f7d1aa115fe76b502679108530 # v0.15.0`).
 2. **Automated Quality Gate Auditing**:
    - Every CI quality gate run executes `uv run hexaqual sanity --audit-gates`, verifying that all 10 canonical gates remain active.
 3. **Anti-Drift Documentation Linter**:
@@ -236,3 +240,53 @@ In synchronous CI mode (`mode: sync`), GitHub Actions runners remain allocated a
 ### Rejected Alternatives
 - *Best-Effort Fire-and-Forget HTTP Callback*: Rejected because a controller restart or transient GitHub 5xx during a long sweep would permanently strand PR checks in `in_progress`.
 - *Storing GitHub Tokens in JobSpec/Outbox Rows*: Rejected because persisting bearer credentials in SQLite or job metadata violates ADR-007 secret-hygiene boundaries.
+
+---
+
+## ADR-010: Bitmask RBAC Roles, Scoped Bot Tokens & Alembic Schema Migrations
+
+### Context
+As Hexaqueue evolved into a multi-user control plane with an operator console, CLI workstation contexts, and automated CI bots, coarse single-role checks could not separate `Team Lead`, `FinOps`, `Auditor`, and `Viewer` permissions or enforce server-side redaction of cloud-native topology labels (`csp.inspect_native`).
+
+### Decision
+1. **Bitmask `Role(IntFlag)` & Granular Permissions**:
+   - Model roles using `Role(IntFlag)` bitmasks and 54 dot-notation permissions (`*.read.own`, `*.read.any`, `csp.inspect_native`, etc.), evaluated through `RbacPolicyPort` with optional OPA/OpenFGA and OpenFeature integration.
+2. **Server-Enforced DTO Redaction**:
+   - Strip or normalize cloud-native provider identifiers unless the active principal holds `csp.inspect_native`.
+3. **Versioned `hexastack-db` Migrations**:
+   - Manage RBAC, external identity (`hxq_principal_external_identities`), and CLI/workstation session (`hxq_cli_sessions`) schema evolution via `hexastack-db` Alembic migrations (`0001`–`0003`) across SQLite and Oracle ADB.
+
+### Rejected Alternatives
+- *Client-side tab hiding without server enforcement*: Rejected because API callers could still query unredacted DTOs directly.
+
+---
+
+## ADR-011: Fail-Closed GitHub Actions OIDC Submission Attribution
+
+### Context
+CI-submitted runs previously defaulted to `"default"` ownership because trusting unverified `GITHUB_ACTOR` / `HEXAQUEUE_GH_ACTOR_ID` headers or environment variables would allow any caller to spoof another developer's identity.
+
+### Decision
+1. **Required Cryptographic OIDC JWT**:
+   - `pytest-hexaqueue` and `hexaqueue-cli` request a short-lived GitHub Actions OIDC JWT (`id-token: write`) and pass it via `X-Hexaqueue-GitHub-OIDC` (never forwarding `GITHUB_TOKEN`).
+2. **Fail-Closed Verification & External Identity Resolution**:
+   - `hexaqueue-server` verifies the OIDC JWT (`iss`, `aud`, `exp`, `repository`, `actor_id`) against `HEXAQUEUE_GITHUB_OIDC_ALLOWED_REPOS` using `hexastack-auth`'s `GitHubActionsOidcAdapter` and maps `actor_id` via `ExternalIdentityResolverPort`, failing closed when absent, expired, forged, or outside the repository allowlist.
+
+### Rejected Alternatives
+- *Trusting `HEXAQUEUE_GH_ACTOR_ID` env vars*: Rejected due to trivial header/env spoofing.
+
+---
+
+## ADR-012: Tailscale Serve & Tag-Scoped ACL Zero-Trust Control Plane
+
+### Context
+Remote operators and workstation CLIs (`hq context`, `hq auth login`) need secure HTTPS access to the controller REST API and NiceGUI dashboard without exposing public ingress ports (`8080`/`443`) on the controller VM.
+
+### Decision
+1. **Loopback-Only Service Binding + `tailscale serve`**:
+   - Bind the dashboard to `127.0.0.1:8080` and API to `127.0.0.1:8000`, exposing `/` (`:8080`), `/v1` (`:8000/v1`), and `/health` (`:8000/health`) exclusively over Tailscale Serve with Tailscale Funnel disabled.
+2. **Direct WireGuard & Tag-Scoped ACLs**:
+   - Open UDP `41641` in OCI NSGs for direct peer-to-peer WireGuard connections and enforce `deploy/tailscale/policy.hujson` ACL tags (`tag:hq-controller`, `tag:hq-worker`).
+
+### Rejected Alternatives
+- *Public Nginx reverse proxy on port 443*: Rejected because public ingress increases scanning and credential-stuffing exposure.

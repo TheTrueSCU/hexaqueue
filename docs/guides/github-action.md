@@ -12,7 +12,7 @@ permissions:
 ## Version Pinning Guidance
 
 - **Floating major tag** (recommended for automatic patch/minor fixes): `uses: TheTrueSCU/hexaqueue@v0` (or `@v1` once `1.0.0` is tagged).
-- **Immutable commit SHA** (recommended for high-assurance supply-chain pinning): `uses: TheTrueSCU/hexaqueue@<full-40-char-sha> # v0.13.0`.
+- **Immutable commit SHA** (recommended for high-assurance supply-chain pinning): `uses: TheTrueSCU/hexaqueue@738b998d497b6bda13b0676a1f4d3812dfc907f1 # v0.15.0`.
 
 ## Inputs & Outputs
 
@@ -20,17 +20,26 @@ permissions:
 
 | Input | Default | Description |
 |---|---|---|
+| `role` | `"setup"` | Action role: `'setup'`, `'probe'`, `'finalize'`, `'cancel'`, or `'rerun'` (re-enqueue failed jobs in an existing run). |
 | `cluster-env` | `""` | Multi-line secret payload (`secrets.HEXAQUEUE_ENV`). Written to `$RUNNER_TEMP/hexaqueue-cluster.env` (`0600`)—never `$PWD/.env`—with `::add-mask::` applied to `*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PASSWORD`, and `*_B64` values. |
-| `version` | `">=0.12.0"` | `hexaqueue` version specifier installed when `hq` is not already present. |
+| `version` | `">=0.15.0"` | `hexaqueue` version specifier installed when `hq` is not already present. |
+| `mode` | `"auto"` | Execution mode: `'auto'` (from `ci:sync`/`ci:async` labels or `async-ci`), `'sync'`, or `'async'`. |
+| `async-ci` | `"false"` | Whether repository-level async CI is enabled when `mode` is `'auto'`. |
+| `fail-fast` | `"false"` | Cancel remaining pending/running jobs in the run as soon as the first job fails (also enabled by the `ci:fail-fast` PR label). |
 | `probe-only` | `"false"` | Probe cluster readiness and immediately close the tunnel before step completion. |
 | `auto-tunnel` | `"true"` | Automatically discover reachable fleet nodes and establish the SSH background tunnel. |
 | `step-summary` | `"true"` | Emit fleet topology and cluster readiness table to `$GITHUB_STEP_SUMMARY`. |
 | `local-only` | `"false"` | Bypass discovery/tunneling and force local runner fallback (`cluster_ready=false`). |
+| `probe-attempt` | `""` | Upstream `cluster-probe` attempt number used by `role=rerun` to distinguish *Re-run failed jobs* from *Re-run all jobs*. |
 
 ### Outputs & Exported Environment
 
+- `attempt`: GitHub Actions run attempt on which the action executed.
+- `mode` / `ci_mode`: Resolved execution mode (`'sync'` or `'async'`).
 - `cluster-ready` / `cluster_ready`: `"true"` if a cloud controller passed `/health/ready`, else `"false"`.
 - `cluster-host` / `cluster_host`: Selected controller hostname/IP (or empty).
+- `final-state` / `failed-jobs`: Resolved Commit Status state and failed/cancelled job count (when `role=finalize`).
+- `reran`: `"true"` or `"false"` indicating whether failed jobs in an existing Hexaqueue run were re-enqueued (when `role=rerun`).
 - `HEXAQUEUE_RUN_ID_FILE` & `HEXAQUEUE_SESSION_ID_FILE`: Automatically exported to `$GITHUB_ENV` under `$RUNNER_TEMP` if not already set.
 
 ## Automatic `post:` Lifecycle Cleanup
