@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 """
 
 import asyncio
+import contextlib
 import shutil
 import tempfile
 from datetime import UTC, datetime
@@ -134,15 +135,13 @@ class CliContainerImageAssemblerAdapter(ContainerImageAssemblerPort):
         """
         exe = self._resolve_executable(runtime)
         cmd = [exe, "rmi", "-f", image_tag]
-        try:
+        with contextlib.suppress(Exception):
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
             await proc.wait()
-        except Exception:
-            pass
 
     async def assemble_image(self, spec: ImageAssemblySpec) -> AssembledImageResult:
         """Assemble container image or serve from local cache if present.

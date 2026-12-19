@@ -8,8 +8,6 @@ from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
-_TOPOLOGY_SVG_CACHE: dict[tuple[str, ...], str] = {}
-
 NODE_TABLE_COLUMNS: list[dict[str, object]] = [
     {
         "name": "worker_id",

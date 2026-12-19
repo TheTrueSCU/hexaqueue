@@ -58,7 +58,8 @@ class _ScalingMixin:
 
     if TYPE_CHECKING:
 
-        def __getattr__(self, name: str) -> Any: ...
+        def __getattr__(self, name: str) -> Any:
+            raise NotImplementedError
 
     def _sync_worker_idle_state(
         self, worker_id: str, now: datetime | None = None

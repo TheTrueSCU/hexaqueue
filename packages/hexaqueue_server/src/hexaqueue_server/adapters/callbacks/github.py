@@ -42,6 +42,9 @@ def _default_token_provider() -> str:
 
 
 _SLUG_PART_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_SAFE_CALLBACK_PATH_RE = re.compile(
+    r"^/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:check-runs(?:/[0-9]+)?|dispatches|statuses/[A-Za-z0-9._~%-]+)$"
+)
 
 
 def _safe_repo_segments(repository: str) -> tuple[str, str]:
@@ -101,6 +104,9 @@ class GitHubRestCallbackAdapter(GitHubCallbackPort):
         path: str,
         payload: dict[str, Any],
     ) -> CallbackDeliveryResult:
+        if not _SAFE_CALLBACK_PATH_RE.fullmatch(path):
+            msg = f"Invalid GitHub callback API path: {path!r}"
+            raise ValueError(msg)
         url = f"{self._api_base_url}{path}"
         try:
             async with httpx.AsyncClient(

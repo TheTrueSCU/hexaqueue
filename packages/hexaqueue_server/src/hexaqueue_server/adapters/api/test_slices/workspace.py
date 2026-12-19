@@ -1,6 +1,7 @@
 """Session workspace staging, collateral unpacking, and slice command helpers."""
 
 import asyncio
+import contextlib
 import os
 import re
 import shutil
@@ -78,7 +79,7 @@ async def _sync_workspace_environment(workspace_dir: Path) -> None:
     sync_env.pop("VIRTUAL_ENV", None)
     sync_env.pop("PYTHONPATH", None)
     async with _UV_SYNC_LOCK:
-        try:
+        with contextlib.suppress(Exception):
             proc = await asyncio.create_subprocess_exec(
                 uv_bin,
                 "sync",
@@ -91,8 +92,6 @@ async def _sync_workspace_environment(workspace_dir: Path) -> None:
                 stderr=asyncio.subprocess.PIPE,
             )
             await proc.communicate()
-        except Exception:
-            pass
 
 
 def _build_slice_cmd(
@@ -208,7 +207,7 @@ async def _fetch_git_target(
     if not git_ref and not git_commit:
         return
     ref_spec = f"{git_ref}:ci-target" if git_ref else git_commit
-    try:
+    with contextlib.suppress(Exception):
         proc = await asyncio.create_subprocess_exec(
             "git",
             "fetch",
@@ -219,8 +218,6 @@ async def _fetch_git_target(
             stderr=asyncio.subprocess.PIPE,
         )
         await proc.communicate()
-    except Exception:
-        pass
 
 
 async def _resolve_bundle_path(
@@ -302,7 +299,7 @@ async def _extract_collateral_workspace(
         Supports both local filesystem paths and remote Pre-Authenticated Requests (PARs)
         over HTTPS (OCI Object Storage).
     """
-    try:
+    with contextlib.suppress(Exception):
         bundle_path_str = await _resolve_bundle_path(collateral_id, collateral_service)
         if not bundle_path_str:
             return False
@@ -317,8 +314,6 @@ async def _extract_collateral_workspace(
         if unpacked:
             await _sync_workspace_environment(safe_target)
             return True
-    except Exception:
-        pass
     return False
 
 
@@ -349,7 +344,7 @@ async def _prepare_session_workspace(
     if not (root / ".git").exists():
         return None
 
-    try:
+    with contextlib.suppress(Exception):
         target_dir.parent.mkdir(parents=True, exist_ok=True)
         if target_dir.exists():
             await _cleanup_session_workspace(target_dir, repo_root=root)
@@ -390,8 +385,6 @@ async def _prepare_session_workspace(
         await fallback_proc.communicate()
         if fallback_proc.returncode == 0:
             return target_dir
-    except Exception:
-        pass
     return None
 
 
@@ -409,7 +402,7 @@ async def _cleanup_session_workspace(
         return
     root = repo_root or Path.cwd()
     if (root / ".git").exists():
-        try:
+        with contextlib.suppress(Exception):
             proc = await asyncio.create_subprocess_exec(
                 "git",
                 "-c",
@@ -423,8 +416,6 @@ async def _cleanup_session_workspace(
                 stderr=asyncio.subprocess.PIPE,
             )
             await proc.communicate()
-        except Exception:
-            pass
     shutil.rmtree(safe_dir, ignore_errors=True)
 
 

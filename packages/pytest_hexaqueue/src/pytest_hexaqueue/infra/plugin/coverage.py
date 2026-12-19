@@ -159,7 +159,7 @@ def _resolve_git_context() -> tuple[str | None, str | None]:
     git_commit = os.environ.get("GITHUB_SHA")
     git_ref = os.environ.get("GITHUB_REF")
     if not git_commit:
-        try:
+        with contextlib.suppress(Exception):
             proc = subprocess.run(
                 ["git", "rev-parse", "HEAD"],
                 capture_output=True,
@@ -168,10 +168,8 @@ def _resolve_git_context() -> tuple[str | None, str | None]:
             )
             if proc.returncode == 0 and proc.stdout.strip():
                 git_commit = proc.stdout.strip()
-        except Exception:
-            pass
     if not git_ref:
-        try:
+        with contextlib.suppress(Exception):
             proc = subprocess.run(
                 ["git", "rev-parse", "--abbrev-ref", "HEAD"],
                 capture_output=True,
@@ -180,8 +178,6 @@ def _resolve_git_context() -> tuple[str | None, str | None]:
             )
             if proc.returncode == 0 and proc.stdout.strip():
                 git_ref = proc.stdout.strip()
-        except Exception:
-            pass
     return git_commit, git_ref
 
 

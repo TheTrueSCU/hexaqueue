@@ -56,7 +56,8 @@ class _JobLifecycleMixin:
         _free_tier_enforced: bool
         _active_leader: bool
 
-        def __getattr__(self, name: str) -> Any: ...
+        def __getattr__(self, name: str) -> Any:
+            raise NotImplementedError
 
     async def mark_job_running(self, job_id: str, worker_id: str) -> None:
         """Transition a leased job from PENDING to RUNNING and assign worker_id.

@@ -71,7 +71,8 @@ class _HydrationAndRunsMixin:
         _free_tier_enforced: bool
         _active_leader: bool
 
-        def __getattr__(self, name: str) -> Any: ...
+        def __getattr__(self, name: str) -> Any:
+            raise NotImplementedError
 
     async def hydrate_from_storage(self) -> None:
         """Hydrate in-memory controller state from durable storage if configured."""

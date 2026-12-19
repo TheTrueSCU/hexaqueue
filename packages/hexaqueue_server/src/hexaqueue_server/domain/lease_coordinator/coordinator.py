@@ -39,12 +39,6 @@ from hexaqueue_core.ports.storage import PresignedStoragePort
 from hexaqueue_server.domain.lease_coordinator.autoscaling import _ScalingMixin
 from hexaqueue_server.domain.lease_coordinator.leases import _LeaseExecutionMixin
 
-_CIRCUIT_RANK: dict[str, int] = {
-    "CLOSED": 0,
-    "HALF_OPEN": 1,
-    "OPEN": 2,
-}
-
 
 def _normalize_pool_ids(
     pool_id: str | None,

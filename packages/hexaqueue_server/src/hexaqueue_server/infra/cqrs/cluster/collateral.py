@@ -38,7 +38,8 @@ class _CollateralCqrsMixin:
         collateral_service: Any
         controller: Any
 
-        def _authorize(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _authorize(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
 
     """Collateral registry CQRS command/query handlers."""
 

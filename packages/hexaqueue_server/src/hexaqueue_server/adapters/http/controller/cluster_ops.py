@@ -46,7 +46,8 @@ class _HttpClusterOpsMixin:
             path: str,
             *,
             json_body: dict[str, Any] | None = None,
-        ) -> Any: ...
+        ) -> Any:
+            raise NotImplementedError
 
     async def register_node(self, profile: ComputeNodeProfile) -> None:
         """Register a compute worker node with the remote controller.

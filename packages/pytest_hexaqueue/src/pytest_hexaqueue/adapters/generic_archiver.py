@@ -6,6 +6,7 @@ Notes/Architectural Intent:
     falling back to universal safety rules for arbitrary non-VCS directories.
 """
 
+import contextlib
 import gzip
 import hashlib
 import io
@@ -87,13 +88,11 @@ class GenericWorkspaceArchiver(WorkspaceArchiverPort):
             for ignore_fname in (".gitignore", ".ignore"):
                 ignore_path = root / ignore_fname
                 if ignore_path.is_file():
-                    try:
+                    with contextlib.suppress(OSError):
                         content = ignore_path.read_text(
                             encoding="utf-8", errors="replace"
                         )
                         lines.extend(content.splitlines())
-                    except OSError:
-                        pass
         return pathspec.PathSpec.from_lines("gitignore", lines)
 
     def archive_workspace(
