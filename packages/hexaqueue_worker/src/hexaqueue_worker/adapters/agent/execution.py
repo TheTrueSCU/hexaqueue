@@ -42,9 +42,14 @@ class _WorkerExecutionMixin:
         _active_procs: dict[str, asyncio.subprocess.Process]
         _cancelled_leases: set[str]
 
-        def _headers(self) -> dict[str, str]: ...
-        def _collect_host_telemetry(self) -> dict[str, Any]: ...
-        async def heartbeat(self, client: httpx.AsyncClient) -> bool: ...
+        def _headers(self) -> dict[str, str]:
+            raise NotImplementedError
+
+        def _collect_host_telemetry(self) -> dict[str, Any]:
+            raise NotImplementedError
+
+        async def heartbeat(self, client: httpx.AsyncClient) -> bool:
+            raise NotImplementedError
 
     async def _unpack_collateral(
         self, download_url: str, target_workspace: Path

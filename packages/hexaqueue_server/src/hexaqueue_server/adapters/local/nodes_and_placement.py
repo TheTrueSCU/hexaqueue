@@ -62,7 +62,8 @@ class _NodesAndPlacementMixin:
         _free_tier_enforced: bool
         _active_leader: bool
 
-        def __getattr__(self, name: str) -> Any: ...
+        def __getattr__(self, name: str) -> Any:
+            raise NotImplementedError
 
     async def register_node(self, profile: ComputeNodeProfile) -> None:
         """Register a compute worker node with the central controller.

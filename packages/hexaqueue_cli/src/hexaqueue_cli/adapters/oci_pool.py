@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 
@@ -69,7 +70,7 @@ def inspect_pool(pool_id: str | None = None) -> int:
 
         for inst in instances:
             private_ip = "pending"
-            try:
+            with contextlib.suppress(Exception):
                 vnics = compute_client.list_vnic_attachments(
                     compartment_id=pool.compartment_id,
                     instance_id=inst.id,
@@ -77,8 +78,6 @@ def inspect_pool(pool_id: str | None = None) -> int:
                 if vnics:
                     vnic_data = net_client.get_vnic(vnics[0].vnic_id).data
                     private_ip = vnic_data.private_ip or "pending"
-            except Exception:
-                pass
 
             display_name = getattr(inst, "display_name", inst.id[-20:])
             ocid_suffix = f"...{inst.id[-12:]}"

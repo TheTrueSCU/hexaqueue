@@ -33,19 +33,14 @@ from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.ports.logging import LogChunk
 
-_CIRCUIT_RANK: dict[str, int] = {
-    "CLOSED": 0,
-    "HALF_OPEN": 1,
-    "OPEN": 2,
-}
-
 
 class _LeaseExecutionMixin:
     """Worker registration, heartbeat, slice leasing, and outcome reporting mixin."""
 
     if TYPE_CHECKING:
 
-        def __getattr__(self, name: str) -> Any: ...
+        def __getattr__(self, name: str) -> Any:
+            raise NotImplementedError
 
     async def register_worker(self, reg: WorkerRegistration) -> None:
         """Register or update an active compute worker node.
