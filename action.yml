@@ -105,6 +105,8 @@ inputs:
     default: ""
 
 outputs:
+  attempt:
+    description: "GitHub Actions run attempt on which the action executed"
   mode:
     description: "Resolved action execution mode ('sync' or 'async')"
   ci_mode:

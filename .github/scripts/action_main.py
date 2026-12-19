@@ -157,6 +157,7 @@ def _resolve_mode(raw_mode: str, async_ci: bool) -> tuple[str, str]:
 
 def _emit_outputs(cluster_ready: str, cluster_host: str, mode: str = "sync") -> None:
     """Emit both kebab-case and snake_case action outputs."""
+    _set_output("attempt", os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip() or "1")
     _set_output("cluster-ready", cluster_ready)
     _set_output("cluster_ready", cluster_ready)
     _set_output("cluster-host", cluster_host)
