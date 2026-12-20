@@ -48,20 +48,50 @@ from hexaqueue_dashboard.adapters.ui.status import (
 from hexaqueue_server.domain.models import RunStatusReport
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
+_MULTI_TENANT_READ_PERMS: tuple[str, ...] = (
+    "jobs.read.any",
+    "jobs.read.project",
+    "runs.read.project",
+)
+
+
+def _can_filter_owners(authz: AuthzContext) -> bool:
+    """Return True when the active role can inspect multiple owners' jobs or runs."""
+    return any(authz.has_permission(perm) for perm in _MULTI_TENANT_READ_PERMS)
+
+
+def _collect_owner_options(
+    jobs: list[JobSpec], runs: list[RunStatusReport]
+) -> list[str]:
+    """Return sorted distinct owner filter options prefixed with ``ALL``."""
+    owners = {
+        str(owner)
+        for owner in (
+            *(job.owner for job in jobs if job.owner),
+            *(run.owner for run in runs if run.owner),
+        )
+    }
+    return ["ALL", *sorted(owners)]
+
 
 def _apply_role_switch(
     identity: Identity,
     ui_state: ConsoleUIState,
     new_role: str,
 ) -> None:
-    """Update active view role and reset admin-only tabs when stepping down."""
+    """Update active view role and reset admin-only tabs/owner filters when stepping down."""
     ui_state.active_role = new_role
+    authz = _resolve_authz_for_ui(identity, new_role)
+    can_filter_owners = _can_filter_owners(authz)
+    if not can_filter_owners:
+        ui_state.filters.owner = "ALL"
+        ui_state.history.owner = "ALL"
     if not _resolve_is_admin_view(identity, new_role) and ui_state.tab in (
         "nodes",
         "fairshare",
     ):
         ui_state.tab = "jobs"
-    _sync_filter_controls(ui_state)
+    _sync_filter_controls(ui_state, can_filter_owners=can_filter_owners)
 
 
 _TAB_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
@@ -163,6 +193,7 @@ def _render_kpi_and_tabs(
         jobs,
         search_text=ui_state.filters.search,
         status_filter=ui_state.filters.status,
+        owner_filter=ui_state.filters.owner,
     )
     total_label = (
         f"Total Jobs: {total_cnt} / {stats.total_jobs}"
@@ -249,6 +280,15 @@ async def _render_cluster_body_content(
     _stats, nodes, jobs, runs, _fp = snapshot
     record_node_metrics_samples(ui_state.node_metrics_history, nodes)
     is_admin_view = _resolve_is_admin_view(identity, ui_state.active_role)
+    authz = _resolve_authz_for_ui(
+        identity, ui_state.active_role, is_admin_view=is_admin_view
+    )
+    can_filter_owners = _can_filter_owners(authz)
+    _sync_filter_controls(
+        ui_state,
+        can_filter_owners=can_filter_owners,
+        owner_options=_collect_owner_options(jobs, runs),
+    )
     if not is_admin_view and ui_state.tab in ("nodes", "fairshare"):
         ui_state.tab = "jobs"
     tab = ui_state.tab
@@ -297,6 +337,7 @@ async def _render_cluster_body_content(
             on_mutated=on_mutated,
             on_filter_run=on_filter_run,
             is_admin_view=is_admin_view,
+            can_filter_owners=can_filter_owners,
             on_refresh=on_refresh,
         )
         return
@@ -332,11 +373,18 @@ async def _render_cluster_body_content(
     )
 
 
-def _sync_filter_controls(ui_state: ConsoleUIState) -> None:
-    """Sync filter bar visibility and valid status options with the active tab.
+def _sync_filter_controls(
+    ui_state: ConsoleUIState,
+    *,
+    can_filter_owners: bool | None = None,
+    owner_options: list[str] | None = None,
+) -> None:
+    """Sync filter bar visibility and valid status/owner options with the active tab.
 
     Args:
         ui_state: Unified ConsoleUIState holding tab and FilterUIState.
+        can_filter_owners: Optional override controlling Owner Filter visibility.
+        owner_options: Optional updated list of owner options (prefixed with ``ALL``).
 
     Notes/Architectural Intent:
         Extracted from `_render_console_panel` to keep cognitive complexity
@@ -358,6 +406,20 @@ def _sync_filter_controls(ui_state: ConsoleUIState) -> None:
             status_select.value = "ALL"
         if hasattr(status_select, "update"):
             status_select.update()
+    owner_select = ui_state.filters.controls.get("owner_select")
+    if owner_select is not None:
+        if can_filter_owners is not None:
+            owner_select.set_visibility(can_filter_owners)
+            if not can_filter_owners:
+                ui_state.filters.owner = "ALL"
+                owner_select.value = "ALL"
+        if owner_options is not None:
+            owner_select.options = owner_options
+            if ui_state.filters.owner not in owner_options:
+                ui_state.filters.owner = "ALL"
+                owner_select.value = "ALL"
+        if hasattr(owner_select, "update"):
+            owner_select.update()
 
 
 def _render_console_header(
@@ -472,6 +534,12 @@ def _render_filter_bar(
                 ui_state.filters.status = new_val
                 on_refresh_views()
 
+        def _on_owner_change(ev: object) -> None:
+            new_val = str(getattr(ev, "value", "ALL") or "ALL")
+            if new_val != ui_state.filters.owner:
+                ui_state.filters.owner = new_val
+                on_refresh_views()
+
         ui_state.filters.controls["search_input"] = (
             ui.input(
                 label="Search Jobs / Runs / Workers",
@@ -491,6 +559,18 @@ def _render_filter_bar(
             .props('aria-label="Filter jobs by status"')
             .classes("w-full sm:w-48")
         )
+        owner_select = (
+            ui.select(
+                options=["ALL"],
+                value=ui_state.filters.owner,
+                label="Owner Filter",
+                on_change=_on_owner_change,
+            )
+            .props('aria-label="Filter jobs or runs by owner"')
+            .classes("w-full sm:w-44")
+        )
+        owner_select.set_visibility(False)
+        ui_state.filters.controls["owner_select"] = owner_select
         ui.button(
             "Clear Filters",
             on_click=on_clear_filters,
@@ -502,6 +582,8 @@ def _render_filter_bar(
 
 __all__ = [
     "_apply_role_switch",
+    "_can_filter_owners",
+    "_collect_owner_options",
     "_render_cluster_body_content",
     "_render_console_header",
     "_render_filter_bar",

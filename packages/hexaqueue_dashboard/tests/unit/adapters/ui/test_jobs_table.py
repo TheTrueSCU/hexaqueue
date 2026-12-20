@@ -364,3 +364,23 @@ async def test_jobs_table_load_more_jobs_callback(
     load_btn[0]()
     assert state.history_limit == 51
     assert refreshed == [True]
+
+
+def test_filter_jobs_and_kpis_by_owner() -> None:
+    """Verify owner_filter narrows both job list and KPI summary counts."""
+    j_alice = JobSpec(
+        id="j-a", run_id="r-1", owner="alice", name="build", command="true"
+    )
+    j_bob = JobSpec(id="j-b", run_id="r-2", owner="bob", name="test", command="true")
+
+    only_alice = jobs_mod.filter_jobs([j_alice, j_bob], owner_filter="alice")
+    assert [j.id for j in only_alice] == ["j-a"]
+
+    all_jobs = jobs_mod.filter_jobs([j_alice, j_bob], owner_filter="ALL")
+    assert len(all_jobs) == 2
+
+    total, _running, _pending, is_filtered = jobs_mod.compute_filtered_kpi_counts(
+        [j_alice, j_bob], owner_filter="bob"
+    )
+    assert total == 1
+    assert is_filtered is True

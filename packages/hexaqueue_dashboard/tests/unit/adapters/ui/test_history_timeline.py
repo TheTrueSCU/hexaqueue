@@ -263,7 +263,9 @@ async def test_render_history_timeline_tab_and_click_handlers(
     assert opened_runs == ["run-click-1"]
 
     # Also verify HistoryView switches to timeline with default 48h window
-    from hexaqueue_dashboard.adapters.ui import history_view as hv_mod
+    from hexaqueue_dashboard.adapters.ui.history_view import analytics as hv_analytics
+    from hexaqueue_dashboard.adapters.ui.history_view import section as hv_section
+    from hexaqueue_dashboard.adapters.ui.history_view import tables as hv_tables
 
     buttons: list[str] = []
     hv_ui = SimpleNamespace(
@@ -274,9 +276,11 @@ async def test_render_history_timeline_tab_and_click_handlers(
         select=lambda *_a, **_k: fake_el(),
         button=lambda text="", *_a, **_k: buttons.append(str(text)) or fake_el(),
     )
-    monkeypatch.setattr(hv_mod, "ui", hv_ui)
+    monkeypatch.setattr(hv_analytics, "ui", hv_ui)
+    monkeypatch.setattr(hv_tables, "ui", hv_ui)
+    monkeypatch.setattr(hv_section, "ui", hv_ui)
     state = HistoryUIState(kind="timeline")
-    hv_mod.render_history_section(pipeline, ident, [run], [job], state)
+    hv_section.render_history_section(pipeline, ident, [run], [job], state)
     assert "Timeline" in buttons
     assert state.date_from != ""
     assert state.date_to != ""

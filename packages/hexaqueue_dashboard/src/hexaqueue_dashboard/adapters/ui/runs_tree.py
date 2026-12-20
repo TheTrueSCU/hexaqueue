@@ -385,6 +385,7 @@ def build_run_tree_nodes(
     *,
     search_text: str = "",
     status_filter: str = "ALL",
+    owner_filter: str = "ALL",
     auto_group_prefixes: bool = True,
 ) -> list[dict[str, object]]:
     """Build hierarchical ui.tree nodes for runs, groups, and nested hexaflow DAG jobs.
@@ -394,6 +395,7 @@ def build_run_tree_nodes(
         jobs: List of JobSpec instances across runs.
         search_text: Optional search substring matched against run ID, name, owner, or group paths.
         status_filter: Display status filter or ``ALL``.
+        owner_filter: Exact owner identifier or ``ALL``.
         auto_group_prefixes: Whether to group ungrouped siblings by common ``-``/``_``
             prefixes when ``>= 2`` jobs match.
 
@@ -402,12 +404,15 @@ def build_run_tree_nodes(
     """
     needle = search_text.strip().casefold()
     target_status = status_filter.strip().upper()
+    target_owner = owner_filter.strip()
     jobs_by_run: dict[str, list[JobSpec]] = {}
     for job in jobs:
         jobs_by_run.setdefault(job.run_id, []).append(job)
 
     tree_nodes: list[dict[str, object]] = []
     for run in runs:
+        if target_owner and target_owner.upper() != "ALL" and run.owner != target_owner:
+            continue
         run_status = resolve_run_display_status(run)
         if not matches_status_filter(run_status, target_status):
             continue
@@ -600,6 +605,7 @@ def render_runs_section(
         jobs,
         search_text=active_filters.get("search", ""),
         status_filter=active_filters.get("status", "ALL"),
+        owner_filter=active_filters.get("owner", "ALL"),
         auto_group_prefixes=(
             tree_state.auto_group_prefixes if tree_state is not None else True
         ),

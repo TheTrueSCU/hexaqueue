@@ -31,15 +31,16 @@ class ActiveDrawerState:
 
 @dataclass
 class FilterUIState:
-    """Shared search/status filter state and widget references."""
+    """Shared search/status/owner filter state and widget references."""
 
     search: str = ""
     status: str = "ALL"
+    owner: str = "ALL"
     controls: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, str]:
-        """Return ``{"search": ..., "status": ...}`` mapping for filter helpers."""
-        return {"search": self.search, "status": self.status}
+        """Return ``{"search": ..., "status": ..., "owner": ...}`` mapping for filter helpers."""
+        return {"search": self.search, "status": self.status, "owner": self.owner}
 
 
 @dataclass
@@ -73,6 +74,7 @@ class HistoryUIState:
     kind: str = "jobs"
     search: str = ""
     status: str = "ALL"
+    owner: str = "ALL"
     date_from: str = ""
     date_to: str = ""
     page: int = 1

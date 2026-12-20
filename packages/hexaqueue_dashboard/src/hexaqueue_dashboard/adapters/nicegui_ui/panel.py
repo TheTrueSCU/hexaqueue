@@ -162,14 +162,7 @@ async def _render_console_panel(
         _refresh_views()
 
     def _clear_filters() -> None:
-        ui_state.filters.search = ""
-        ui_state.filters.status = "ALL"
-        search_input = ui_state.filters.controls.get("search_input")
-        if search_input is not None:
-            search_input.value = ""
-        status_select = ui_state.filters.controls.get("status_select")
-        if status_select is not None:
-            status_select.value = "ALL"
+        _reset_filter_controls(ui_state)
         _refresh_views()
 
     @ui.refreshable
@@ -220,6 +213,21 @@ async def _render_console_panel(
 
     await _cluster_body()
     ui.timer(2.0, _handle_timer_tick)
+
+
+def _reset_filter_controls(ui_state: ConsoleUIState) -> None:
+    """Reset shared filter state and corresponding NiceGUI input widgets."""
+    ui_state.filters.search = ""
+    ui_state.filters.status = "ALL"
+    ui_state.filters.owner = "ALL"
+    for key, default in (
+        ("search_input", ""),
+        ("status_select", "ALL"),
+        ("owner_select", "ALL"),
+    ):
+        ctrl = ui_state.filters.controls.get(key)
+        if ctrl is not None:
+            ctrl.value = default
 
 
 def mount_dashboard_ui(
