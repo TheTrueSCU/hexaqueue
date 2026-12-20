@@ -99,90 +99,106 @@ async def test_yara_inline_rule_match(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_yara_native_rules_mock(tmp_path: Path) -> None:
-    """Verify native YARA match evaluation logic."""
+    """Verify YARA-X Scanner match evaluation logic."""
     test_file = tmp_path / "native.bin"
     test_file.write_bytes(b"sample")
 
     adapter = YaraRuleScannerAdapter()
-    mock_rules = MagicMock()
+    mock_yara_x = MagicMock()
+    mock_scanner = MagicMock()
+    mock_results = MagicMock()
     mock_match = MagicMock()
-    mock_match.rule = "Apt29_Trojan"
-    mock_rules.match.return_value = [mock_match]
+    mock_match.identifier = "Apt29_Trojan"
+    mock_results.matching_rules = [mock_match]
+    mock_scanner.scan_file.return_value = mock_results
+    mock_yara_x.Scanner.return_value = mock_scanner
 
-    adapter._compiled_yara_rules = mock_rules
+    adapter._yara_x_module = mock_yara_x
+    adapter._compiled_yara_rules = object()
 
     res = await adapter.scan_file(test_file)
     clean = res.is_clean
     assert clean is False
     engine = res.scanner_engine
-    assert engine == "YARA-native"
+    assert engine == "YARA-X"
     threat = res.threat_name
     assert threat == "YaraRuleMatch: Apt29_Trojan"
+    mock_scanner.set_timeout.assert_called()
 
     # Clean match case
-    mock_rules.match.return_value = []
+    mock_results.matching_rules = []
     clean_res = await adapter.scan_file(test_file)
     assert clean_res.is_clean is True
-    assert clean_res.scanner_engine == "YARA-native"
+    assert clean_res.scanner_engine == "YARA-X"
     assert clean_res.threat_name is None
 
     # Error case
-    mock_rules.match.side_effect = RuntimeError("YARA match timeout")
+    mock_scanner.scan_file.side_effect = RuntimeError("YARA-X match timeout")
     err_res = await adapter.scan_file(test_file)
     assert err_res.is_clean is False
     assert "YaraEvaluationError" in (err_res.threat_name or "")
 
 
-def test_yara_initialization_with_mock_yara() -> None:
-    """Verify rules compilation when native yara library is available."""
+def test_yara_initialization_with_mock_yara(tmp_path: Path) -> None:
+    """Verify rules compilation when yara-x library is available."""
     from unittest.mock import patch
 
-    mock_yara = MagicMock()
-    mock_yara.compile = MagicMock(return_value="compiled_rules_handle")
+    rule_file = tmp_path / "rules.yar"
+    rule_file.write_text(
+        'rule f { strings: $a = "file" condition: $a }', encoding="utf-8"
+    )
+
+    mock_compiler = MagicMock()
+    mock_compiler.build.return_value = "compiled_rules_handle"
+    mock_yara_x = MagicMock()
+    mock_yara_x.Compiler.return_value = mock_compiler
 
     # 1. Both inline and path
     cfg = YaraRuleConfig(
         inline_rules=['rule r { strings: $a = "test" condition: $a }'],
-        rule_paths=["/etc/rules.yar"],
+        rule_paths=[str(rule_file)],
     )
-    with patch("importlib.import_module", return_value=mock_yara):
+    with patch("importlib.import_module", return_value=mock_yara_x):
         adapter = YaraRuleScannerAdapter(config=cfg)
     assert adapter._compiled_yara_rules == "compiled_rules_handle"
-    assert mock_yara.compile.call_count == 1
+    assert mock_compiler.add_source.call_count == 2
+    assert mock_compiler.build.call_count == 1
 
     # 2. Only inline rules
-    mock_yara.compile.reset_mock()
+    mock_compiler.reset_mock()
     cfg_inline = YaraRuleConfig(
         inline_rules=['rule r { strings: $a = "test" condition: $a }'],
         rule_paths=[],
     )
-    with patch("importlib.import_module", return_value=mock_yara):
+    with patch("importlib.import_module", return_value=mock_yara_x):
         adapter_inline = YaraRuleScannerAdapter(config=cfg_inline)
     assert adapter_inline._compiled_yara_rules == "compiled_rules_handle"
-    assert mock_yara.compile.call_count == 1
+    assert mock_compiler.add_source.call_count == 1
+    assert mock_compiler.build.call_count == 1
 
     # 3. Only rule paths
-    mock_yara.compile.reset_mock()
+    mock_compiler.reset_mock()
     cfg_paths = YaraRuleConfig(
         inline_rules=[],
-        rule_paths=["/etc/rules.yar"],
+        rule_paths=[str(rule_file)],
     )
-    with patch("importlib.import_module", return_value=mock_yara):
+    with patch("importlib.import_module", return_value=mock_yara_x):
         adapter_paths = YaraRuleScannerAdapter(config=cfg_paths)
     assert adapter_paths._compiled_yara_rules == "compiled_rules_handle"
-    assert mock_yara.compile.call_count == 1
+    assert mock_compiler.add_source.call_count == 1
+    assert mock_compiler.build.call_count == 1
 
     # 4. Neither inline nor paths
-    mock_yara.compile.reset_mock()
+    mock_compiler.reset_mock()
     cfg_empty = YaraRuleConfig(inline_rules=[], rule_paths=[])
-    with patch("importlib.import_module", return_value=mock_yara):
+    with patch("importlib.import_module", return_value=mock_yara_x):
         adapter_empty = YaraRuleScannerAdapter(config=cfg_empty)
     assert adapter_empty._compiled_yara_rules is None
-    mock_yara.compile.assert_not_called()
+    mock_compiler.build.assert_not_called()
 
 
 def test_yara_initialization_when_yara_missing() -> None:
-    """Verify rules compilation falls back cleanly when native yara library is not installed."""
+    """Verify rules compilation falls back cleanly when yara-x library is not installed."""
     from unittest.mock import patch
 
     cfg = YaraRuleConfig(
@@ -191,10 +207,11 @@ def test_yara_initialization_when_yara_missing() -> None:
     )
     with patch(
         "importlib.import_module",
-        side_effect=ModuleNotFoundError("No module named 'yara'"),
+        side_effect=ModuleNotFoundError("No module named 'yara_x'"),
     ):
         adapter = YaraRuleScannerAdapter(config=cfg)
     assert adapter._compiled_yara_rules is None
+    assert adapter._yara_x_module is None
 
 
 @pytest.mark.asyncio
