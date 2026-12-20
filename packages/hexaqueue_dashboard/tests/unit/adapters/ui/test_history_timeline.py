@@ -455,3 +455,38 @@ def test_dashboard_static_js_syntax_and_unit_tests() -> None:
         check=False,
     )
     assert res.returncode == 0, f"JS unit tests failed:\n{res.stdout}\n{res.stderr}"
+
+
+def test_build_history_timeline_option_includes_maintenance_red_band() -> None:
+    """Verify cluster maintenance windows render as translucent red vertical markArea bands."""
+    base = datetime(2026, 12, 19, 10, 0, tzinfo=UTC)
+    job = JobSpec(
+        id="job-maint-1",
+        run_id="run-maint-1",
+        name="build",
+        command="true",
+        created_at=base,
+        updated_at=base + timedelta(minutes=5),
+    )
+    option = tl_mod.build_history_timeline_option(
+        [job],
+        [],
+        now=base + timedelta(minutes=10),
+        maintenance_windows=[
+            {
+                "started_at": "2026-12-19T10:02:00+00:00",
+                "ended_at": "2026-12-19T10:03:00+00:00",
+                "mode": "drain",
+                "reason": "upgrade",
+            }
+        ],
+    )
+    mark_data = option["series"][0]["markArea"]["data"]
+    maint_bands = [
+        band
+        for band in mark_data
+        if band[0].get("meta", {}).get("kind") == "maintenance"
+    ]
+    assert len(maint_bands) == 1
+    assert maint_bands[0][0]["itemStyle"]["color"] == "rgba(239, 68, 68, 0.16)"
+    assert maint_bands[0][1]["xAxis"] > maint_bands[0][0]["xAxis"]

@@ -326,12 +326,56 @@ def _build_run_band_areas(
     return areas
 
 
+def _parse_iso_ms(raw: Any) -> int | None:
+    """Parse an ISO-8601 timestamp string or datetime into epoch milliseconds."""
+    if isinstance(raw, datetime):
+        return _to_ms(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return _to_ms(parsed)
+    return None
+
+
+def _build_maintenance_band_areas(
+    maintenance_windows: list[dict[str, Any]] | None,
+    *,
+    now: datetime | None = None,
+) -> list[list[dict[str, Any]]]:
+    """Build translucent vertical red ECharts markArea bands for cluster restarts."""
+    if not maintenance_windows:
+        return []
+    fallback_end_ms = _to_ms(now or datetime.now(UTC))
+    areas: list[list[dict[str, Any]]] = []
+    for win in maintenance_windows:
+        start_ms = _parse_iso_ms(win.get("started_at"))
+        if start_ms is None:
+            continue
+        end_ms = _parse_iso_ms(win.get("ended_at")) or max(start_ms, fallback_end_ms)
+        label = str(win.get("reason") or "Maintenance / Restart")
+        areas.append(
+            [
+                {
+                    "name": f"Maintenance: {label}",
+                    "xAxis": start_ms,
+                    "itemStyle": {"color": "rgba(239, 68, 68, 0.16)"},
+                    "meta": {"kind": "maintenance", **win},
+                },
+                {"xAxis": end_ms},
+            ]
+        )
+    return areas
+
+
 def build_history_timeline_option(
     jobs: list[JobSpec],
     runs: list[RunStatusReport],
     *,
     now: datetime | None = None,
     max_runs: int | None = 10,
+    maintenance_windows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build an ECharts Gantt activity timeline option for filtered historical jobs.
 
@@ -340,6 +384,8 @@ def build_history_timeline_option(
         runs: Available RunStatusReport records for run name/metadata lookup.
         now: Optional reference UTC datetime for active jobs.
         max_runs: Maximum number of most-recent runs to display (``None`` for all).
+        maintenance_windows: Optional cluster restart/maintenance windows rendered
+            as translucent vertical red bands.
 
     Returns:
         ECharts option dictionary suitable for ``ui.echart(...)``.
@@ -390,7 +436,10 @@ def build_history_timeline_option(
                 }
             )
 
-    mark_areas = _build_run_band_areas(run_bands, y_labels, runs_by_id)
+    mark_areas = [
+        *_build_run_band_areas(run_bands, y_labels, runs_by_id),
+        *_build_maintenance_band_areas(maintenance_windows, now=now),
+    ]
     needs_y_zoom = len(ordered_jobs) > 25
     data_zoom: list[dict[str, Any]] = [
         {"type": "inside", "xAxisIndex": 0, "filterMode": "weakFilter"},
@@ -498,6 +547,7 @@ def render_history_timeline_tab(
     on_mutated: Callable[[], Awaitable[None]] | None = None,
     on_filter_run: Callable[[str], None] | None = None,
     on_refresh: Callable[[], None] | None = None,
+    maintenance_windows: list[dict[str, Any]] | None = None,
 ) -> None:
     """Render the History Explorer Activity Timeline / Gantt tab.
 
@@ -512,6 +562,8 @@ def render_history_timeline_tab(
         on_mutated: Optional async callback invoked after lifecycle mutations.
         on_filter_run: Optional callback to filter the jobs table to a run ID.
         on_refresh: Optional callback to re-render the timeline tab after loading more runs.
+        maintenance_windows: Optional cluster restart/maintenance windows rendered
+            as translucent vertical red bands.
     """
     if not filtered_jobs:
         ui.label("No jobs match the selected timeline filters.").classes(
@@ -525,6 +577,7 @@ def render_history_timeline_tab(
         ui.label("■ Voluntary Hold").classes("text-amber-400")
         ui.label("◆ Preempted").classes("text-purple-400")
         ui.label("● Terminal Outcome").classes("text-slate-200")
+        ui.label("▮ Maintenance").classes("text-red-400")
 
     runs_by_id = {r.run_id: r for r in runs}
     jobs_by_id = {j.id: j for j in all_jobs}
@@ -577,7 +630,12 @@ def render_history_timeline_tab(
                 f'dense outline size="xs" color="info" aria-label="Inspect run {rid}"'
             )
 
-    option = build_history_timeline_option(filtered_jobs, runs, max_runs=run_limit)
+    option = build_history_timeline_option(
+        filtered_jobs,
+        runs,
+        max_runs=run_limit,
+        maintenance_windows=maintenance_windows,
+    )
     visible_rows = min(len(ordered_jobs), 25)
     height_px = max(300, min(720, 110 + visible_rows * 26))
 
