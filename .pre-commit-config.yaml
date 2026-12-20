@@ -33,6 +33,7 @@ repos:
     rev: 1adeb99cba8124e4091b3b4afcf977f33e8287b6 # v0.15.1
     hooks:
       - id: hexaqual-sanity
+      - id: hexaqual-domain-any
       - id: hexaqual-architecture
       - id: hexaqual-agents
       - id: hexaqual-extras
