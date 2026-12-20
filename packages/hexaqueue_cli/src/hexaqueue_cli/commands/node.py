@@ -391,13 +391,16 @@ def join_node_cmd(
         raise typer.Exit(code=1) from exc
 
     pid_path = _resolve_workstation_pid_path()
+    tier_path = pid_path.with_suffix(".tier")
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
+    tier_path.write_text(config.trust_tier.upper(), encoding="utf-8")
 
     agent = WorkerAgent(config=config)
     console.print(
         f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] as "
-        f"[bold]{config.worker_id}[/] (pool={pool}, max_jobs={config.max_jobs})"
+        f"[bold]{config.worker_id}[/] (pool={config.labels['pool']}, "
+        f"tier={config.trust_tier.upper()}, max_jobs={config.max_jobs})"
     )
 
     async def _run_worker() -> None:
@@ -416,17 +419,27 @@ def join_node_cmd(
             os.getpid()
         ):
             pid_path.unlink(missing_ok=True)
+            tier_path.unlink(missing_ok=True)
 
 
 @app.command("leave")
-def leave_node_cmd() -> None:
+def leave_node_cmd(
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Required to drain and leave TEAM or SHARED workstation workers",
+    ),
+) -> None:
     """Signal a running workstation pull-worker to drain and exit cleanly.
 
     Notes/Architectural Intent:
         Sends SIGTERM to the local workstation worker PID recorded by
         ``hq node join`` so active leases drain before process exit.
+        ``PERSONAL`` nodes may be left freely by their owner; ``TEAM`` and
+        ``SHARED`` nodes require ``--admin`` for symmetry with registration.
     """
     pid_path = _resolve_workstation_pid_path()
+    tier_path = pid_path.with_suffix(".tier")
     if not pid_path.is_file():
         console.print("[dim]No active workstation worker PID file found.[/dim]")
         return
@@ -434,8 +447,20 @@ def leave_node_cmd() -> None:
     raw_pid = pid_path.read_text(encoding="utf-8").strip()
     if not raw_pid.isdigit():
         pid_path.unlink(missing_ok=True)
+        tier_path.unlink(missing_ok=True)
         console.print("[yellow]Removed invalid workstation worker PID file.[/yellow]")
         return
+
+    recorded_tier = (
+        tier_path.read_text(encoding="utf-8").strip().upper()
+        if tier_path.is_file()
+        else "PERSONAL"
+    )
+    if recorded_tier in {"TEAM", "SHARED"} and not admin:
+        console.print(
+            f"[bold red]Error:[/] Leaving a {recorded_tier} node requires --admin."
+        )
+        raise typer.Exit(code=1)
 
     pid = int(raw_pid)
     try:
@@ -445,6 +470,7 @@ def leave_node_cmd() -> None:
         )
     except ProcessLookupError:
         pid_path.unlink(missing_ok=True)
+        tier_path.unlink(missing_ok=True)
         console.print(
             f"[yellow]Workstation worker PID {pid} is no longer running; cleaned stale PID file.[/yellow]"
         )

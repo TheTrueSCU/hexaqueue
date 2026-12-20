@@ -236,3 +236,32 @@ def test_node_leave_handles_missing_and_stale_pid(
         res_stale = runner.invoke(app, ["node", "leave"])
     assert res_stale.exit_code == 0
     assert not pid_file.exists()
+
+
+def test_node_leave_requires_admin_for_team_and_shared(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Verify TEAM/SHARED nodes require --admin to leave while PERSONAL does not."""
+    pid_file = tmp_path / "workstation-worker.pid"
+    tier_file = pid_file.with_suffix(".tier")
+    monkeypatch.setenv("HEXAQUEUE_WORKSTATION_PID_FILE", str(pid_file))
+
+    for tier in ("TEAM", "SHARED"):
+        pid_file.write_text("12345", encoding="utf-8")
+        tier_file.write_text(tier, encoding="utf-8")
+        with patch("os.kill") as mock_kill:
+            res_denied = runner.invoke(app, ["node", "leave"])
+            assert res_denied.exit_code != 0
+            assert f"Leaving a {tier} node requires --admin" in res_denied.output
+            mock_kill.assert_not_called()
+
+            res_admin = runner.invoke(app, ["node", "leave", "--admin"])
+            assert res_admin.exit_code == 0
+            mock_kill.assert_called_once()
+
+    pid_file.write_text("12345", encoding="utf-8")
+    tier_file.write_text("PERSONAL", encoding="utf-8")
+    with patch("os.kill") as mock_kill:
+        res_personal = runner.invoke(app, ["node", "leave"])
+        assert res_personal.exit_code == 0
+        mock_kill.assert_called_once()
