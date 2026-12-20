@@ -1,0 +1,56 @@
+name: Prowler Security Posture Audit
+
+on:
+  # Weekly scheduled posture audit against TheTrueSCU GitHub org/repo settings
+  schedule:
+    - cron: "0 5 * * 1"  # 05:00 UTC every Monday (staggered after OpenSSF Scorecard)
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Prowler provider subcommand to run
+        required: false
+        type: choice
+        default: github
+        options:
+          - github
+          - aws
+          - gcp
+          - azure
+          - kubernetes
+      severity:
+        description: Comma-separated Prowler severity filter
+        required: false
+        type: string
+        default: critical,high
+      target_arg:
+        description: Optional single target argument forwarded via --arg
+        required: false
+        type: string
+        default: ""
+      strict:
+        description: Fail if Prowler binary or credentials are unavailable
+        required: false
+        type: boolean
+        default: false
+
+permissions: read-all
+
+# Note: Hexaqueue's live deployment is currently on OCI (deploy/tofu/oci/),
+# which Prowler does not natively support yet. OCI IaC posture is covered by
+# Trivy / `hexaqual iac check`. Use workflow_dispatch to scan future GCP, AWS,
+# Azure, or Kubernetes targets as multi-cloud spillover comes online.
+jobs:
+  prowler-posture:
+    name: Prowler Posture Audit
+    uses: TheTrueSCU/hexaqual/.github/workflows/prowler_posture.yml@273416dd13cae7e43a847dbd9a39a380b3b807dc # v0.15.2
+    permissions:
+      contents: read
+    with:
+      provider: ${{ github.event_name == 'workflow_dispatch' && inputs.provider || 'github' }}
+      severity: ${{ github.event_name == 'workflow_dispatch' && inputs.severity || 'critical,high' }}
+      strict: ${{ github.event_name == 'workflow_dispatch' && inputs.strict || false }}
+      target_arg: ${{ github.event_name == 'workflow_dispatch' && inputs.target_arg || '' }}
+      hexaqual_spec: hexaqual>=0.15.2
+    secrets:
+      # Reuses SCORECARD_TOKEN until a dedicated PROWLER_GITHUB_TOKEN secret is configured.
+      PROWLER_GITHUB_TOKEN: ${{ secrets.PROWLER_GITHUB_TOKEN || secrets.SCORECARD_TOKEN }}
