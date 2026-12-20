@@ -1793,10 +1793,10 @@ Usage: hq node join [OPTIONS]
 │                                                        [env var:             │
 │                                                        HEXAQUEUE_TOKEN]      │
 │ --pool                          <str>                  Worker pool label     │
-│                                                        (e.g. workstation,    │
-│                                                        laptop)               │
-│                                                        [default:             │
-│                                                        workstation]          │
+│                                                        (requires --admin;    │
+│                                                        non-admin nodes       │
+│                                                        always use            │
+│                                                        'personal')           │
 │ --max-jobs,--concurre…          <int range>            Maximum concurrent    │
 │                                 [1<=x<=16]             leased jobs/slices on │
 │                                                        this workstation      │
@@ -1817,6 +1817,23 @@ Usage: hq node join [OPTIONS]
 │                                                        workstation CPU       │
 │                                                        utilization exceeds   │
 │                                                        50%                   │
+│ --ac-only                       <bool>                 Pause lease polling   │
+│                                                        when running on       │
+│                                                        battery power         │
+│ --min-battery-pct               <float range>          Pause lease polling   │
+│                                 [1.0<=x<=100.0]        when discharging      │
+│                                                        below this battery    │
+│                                                        percentage            │
+│ --admin                         <bool>                 Request admin-scoped  │
+│                                                        TEAM or SHARED node   │
+│                                                        registration          │
+│                                                        (validated            │
+│                                                        server-side)          │
+│ --tier                          <str>                  Node trust tier       │
+│                                                        (PERSONAL, TEAM,      │
+│                                                        SHARED). Non-admin    │
+│                                                        callers are always    │
+│                                                        PERSONAL.             │
 │ --idle-timeout                  <float range>          Seconds of inactivity │
 │                                 [x>=0.0]               before exiting (0     │
 │                                                        stays attached until  │
@@ -1839,9 +1856,14 @@ Usage: hq node leave [OPTIONS]
  Notes/Architectural Intent:
  Sends SIGTERM to the local workstation worker PID recorded by
  ``hq node join`` so active leases drain before process exit.
+ ``PERSONAL`` nodes may be left freely by their owner; ``TEAM``,
+ ``SHARED``, and legacy nodes without a ``.tier`` sidecar require
+ ``--admin`` (fail closed).
 
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --help        <bool>  Show this message and exit.                            │
+│ --admin        <bool>  Required to drain and leave TEAM or SHARED            │
+│                        workstation workers                                   │
+│ --help         <bool>  Show this message and exit.                           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
