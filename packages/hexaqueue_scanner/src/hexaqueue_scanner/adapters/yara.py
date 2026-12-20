@@ -1,9 +1,10 @@
-"""YARA rule evaluation malware and static signature adapter.
+"""YARA-X rule evaluation malware and static signature adapter.
 
 Notes/Architectural Intent:
-    Implements MalwareScannerEnginePort using compiled YARA rule matching.
-    Provides automated fallback to pure-Python heuristic pattern evaluation when
-    the native C-based yara-python engine is not installed in the execution environment.
+    Implements MalwareScannerEnginePort using compiled YARA-X rule matching
+    (VirusTotal's memory-safe Rust rewrite of YARA). Provides automated fallback
+    to pure-Python heuristic pattern evaluation when the ``yara-x`` package is
+    not installed in the execution environment.
 """
 
 import re
@@ -45,27 +46,33 @@ class YaraRuleScannerAdapter(MalwareScannerEnginePort):
 
     def __init__(self, config: YaraRuleConfig | None = None) -> None:
         self._config = config or YaraRuleConfig()
+        self._yara_x_module: Any | None = None
         self._compiled_yara_rules: Any | None = None
         self._initialize_rules()
 
     def _initialize_rules(self) -> None:
-        """Attempt to compile rules with yara-python if available."""
-        yara = optional_dependency("yara")
-        if yara is None:
+        """Attempt to compile rules with yara-x if available."""
+        yara_x = optional_dependency("yara_x")
+        if yara_x is None:
+            self._yara_x_module = None
             self._compiled_yara_rules = None
             return
 
-        sources: dict[str, str] = {}
+        if not self._config.inline_rules and not self._config.rule_paths:
+            self._yara_x_module = yara_x
+            self._compiled_yara_rules = None
+            return
+
+        compiler = yara_x.Compiler()
         for idx, inline in enumerate(self._config.inline_rules):
-            sources[f"inline_{idx}"] = inline
-        filepaths = {
-            f"file_{idx}": path for idx, path in enumerate(self._config.rule_paths)
-        }
-        if sources or filepaths:
-            self._compiled_yara_rules = yara.compile(
-                sources=sources if sources else None,
-                filepaths=filepaths if filepaths else None,
-            )
+            compiler.new_namespace(f"inline_{idx}")
+            compiler.add_source(inline)
+        for idx, path in enumerate(self._config.rule_paths):
+            compiler.new_namespace(f"file_{idx}")
+            compiler.add_source(Path(path).read_text(encoding="utf-8"))
+
+        self._yara_x_module = yara_x
+        self._compiled_yara_rules = compiler.build()
 
     async def ping(self) -> bool:
         """Check availability and readiness of the YARA evaluation engine.
@@ -76,31 +83,31 @@ class YaraRuleScannerAdapter(MalwareScannerEnginePort):
         return True
 
     def _scan_native_yara(self, file_path: Path) -> SecurityScanResult | None:
-        """Evaluate with native yara engine if compiled."""
-        if self._compiled_yara_rules is None:
+        """Evaluate with compiled yara-x engine if available."""
+        if self._compiled_yara_rules is None or self._yara_x_module is None:
             return None
 
         try:
-            matches = self._compiled_yara_rules.match(
-                filepath=str(file_path),
-                timeout=int(self._config.timeout_seconds),
-            )
+            scanner = self._yara_x_module.Scanner(self._compiled_yara_rules)
+            scanner.set_timeout(max(1, int(self._config.timeout_seconds)))
+            results = scanner.scan_file(str(file_path))
+            matches = results.matching_rules
             if matches:
-                rule_name = matches[0].rule
+                rule_name = matches[0].identifier
                 return SecurityScanResult(
                     is_clean=False,
-                    scanner_engine="YARA-native",
+                    scanner_engine="YARA-X",
                     threat_name=f"YaraRuleMatch: {rule_name}",
                 )
             return SecurityScanResult(
                 is_clean=True,
-                scanner_engine="YARA-native",
+                scanner_engine="YARA-X",
                 threat_name=None,
             )
         except Exception as e:
             return SecurityScanResult(
                 is_clean=False,
-                scanner_engine="YARA-native",
+                scanner_engine="YARA-X",
                 threat_name=f"YaraEvaluationError: {e}",
             )
 
