@@ -1500,7 +1500,7 @@ wheels = [
 
 [[package]]
 name = "hexaqual"
-version = "0.14.5"
+version = "0.15.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "complexipy" },
@@ -1518,9 +1518,9 @@ dependencies = [
     { name = "rich" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/50/31/3de7ccbb0789fcb565cb31c765e448a997d84b1a07bea71ce27a275f30be/hexaqual-0.14.5.tar.gz", hash = "sha256:22e6c3f9ef55558c2554bffbf4358cef7bc7ced9a27bc5c3359e88732ead55f5", size = 6743665, upload-time = "2026-12-17T20:11:16.539Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/37/32eb8c7c71c287c58e0b897f028fdb8e9c282182f6bd16a184da10de68a2/hexaqual-0.15.1.tar.gz", hash = "sha256:3378039a3d8bcc2fb7a8200ff9782c401fcfdddc48087a09d076d217a5b839ee", size = 6752486, upload-time = "2026-12-20T00:48:04.884Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/37/f715abafa8931a79cd77741352c3292e2ce3f00885ac5322835336db16c1/hexaqual-0.14.5-py3-none-any.whl", hash = "sha256:fbc21d53b613e42728bfeb27f0ec0e77235add2f7be88570860b5f89d4524afe", size = 385738, upload-time = "2026-12-17T20:11:15.134Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/94/3014de727e73dd3c4f3c6777b03f07a32dc2ffce54c34f5749fde4673991/hexaqual-0.15.1-py3-none-any.whl", hash = "sha256:122285b462b1b21fa64f937c3b43026b1ea0a3a9be6f58aaca7c8e5ee519064d", size = 389915, upload-time = "2026-12-20T00:48:03.793Z" },
 ]
 
 [package.optional-dependencies]
@@ -1996,7 +1996,7 @@ dev = [
     { name = "detect-secrets", specifier = ">=1.5.0" },
     { name = "diagrams", specifier = ">=0.23.0" },
     { name = "faker", specifier = ">=33.0.0" },
-    { name = "hexaqual", extras = ["all"], specifier = ">=0.14.5" },
+    { name = "hexaqual", extras = ["all"], specifier = ">=0.15.1" },
     { name = "hexastack-cli", specifier = ">=0.11.0" },
     { name = "hypothesis", specifier = ">=6.120.0" },
     { name = "import-linter", specifier = ">=2.13" },
