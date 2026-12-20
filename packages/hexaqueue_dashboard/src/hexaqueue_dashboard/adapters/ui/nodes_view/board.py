@@ -31,6 +31,7 @@ from hexaqueue_dashboard.adapters.ui.nodes_view.notifications import (
 from hexaqueue_dashboard.adapters.ui.nodes_view.rows import (
     NODE_TABLE_COLUMNS,
     build_node_rows,
+    filter_nodes_for_identity,
 )
 from hexaqueue_dashboard.adapters.ui.nodes_view.topology import (
     build_node_metrics_histogram_svg,
@@ -244,6 +245,33 @@ async def open_node_inspection_drawer(
     drawer.open()
 
 
+def _render_topology_diagram(
+    nodes: list[NodeTelemetryPulse],
+    jobs: list[JobSpec] | None,
+    scaling: ClusterScalingSnapshot | None,
+) -> None:
+    """Render the admin-only Cluster Topology SVG diagram."""
+    ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
+    svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
+    topo_html = ui.html(
+        '<div role="img" tabindex="0" aria-label="Hexaqueue cluster topology diagram" '
+        'class="w-full overflow-x-auto bg-white rounded p-3 mt-1">'
+        f"{svg_markup}"
+        "</div>",
+        sanitize=False,
+    )
+    if topo_html is not None and hasattr(topo_html, "classes"):
+        topo_html.classes("w-full max-w-full")
+
+
+def _can_view_cluster_topology(identity: Identity | None) -> bool:
+    """Return True for admin operators or legacy unauthenticated unit test calls."""
+    if identity is None:
+        return True
+    role_names = {str(r).lower() for r in (getattr(identity, "roles", ()) or ())}
+    return "admin" in role_names
+
+
 def render_nodes_section(
     nodes: list[NodeTelemetryPulse],
     jobs: list[JobSpec] | None = None,
@@ -273,23 +301,70 @@ def render_nodes_section(
     if metrics_history is not None:
         record_node_metrics_samples(metrics_history, nodes)
 
-    ui.label("Active Nodes & Cluster Topology").classes("text-lg font-semibold mt-4")
-    render_burst_pool_status_bar(
-        scaling,
-        pipeline=pipeline,
-        identity=identity,
-        on_reconciled=on_reconciled,
-        node_table_ref=node_table_ref,
+    show_topology = _can_view_cluster_topology(identity)
+    visible_nodes = filter_nodes_for_identity(nodes, identity)
+
+    section_heading = (
+        "Active Nodes & Cluster Topology" if show_topology else "Active Nodes"
     )
-    rows = build_node_rows(nodes, jobs, scaling=scaling)
+    ui.label(section_heading).classes("text-lg font-semibold mt-4")
+    if show_topology:
+        render_burst_pool_status_bar(
+            scaling,
+            pipeline=pipeline,
+            identity=identity,
+            on_reconciled=on_reconciled,
+            node_table_ref=node_table_ref,
+        )
+    rows = build_node_rows(
+        visible_nodes,
+        jobs,
+        scaling=scaling if show_topology else None,
+        include_provisioning_ghosts=show_topology,
+    )
     if not rows:
         if node_table_ref is not None:
             node_table_ref.clear()
-        ui.label("No active worker nodes reporting telemetry.").classes(
-            "text-slate-300 text-sm"
+        empty_msg = (
+            "No active worker nodes reporting telemetry."
+            if show_topology
+            else "No personal or team worker nodes active."
         )
+        ui.label(empty_msg).classes("text-slate-300 text-sm")
     else:
-        nodes_by_id = {n.worker_id: n for n in nodes}
+        _render_active_nodes_table(
+            visible_nodes,
+            rows,
+            jobs,
+            pipeline=pipeline,
+            identity=identity,
+            drawer_state=drawer_state,
+            metrics_history=metrics_history,
+            node_table_ref=node_table_ref,
+            scaling=scaling,
+        )
+
+    if show_topology:
+        _render_topology_diagram(nodes, jobs, scaling)
+    _render_live_node_metrics(visible_nodes, metrics_history)
+    _render_infra_logs_panel(pipeline=pipeline, identity=identity)
+
+
+def _render_active_nodes_table(
+    visible_nodes: list[NodeTelemetryPulse],
+    rows: list[dict[str, object]],
+    jobs: list[JobSpec] | None,
+    *,
+    pipeline: ExecutionPipeline | None,
+    identity: Identity | None,
+    drawer_state: DrawerUIState | None,
+    metrics_history: dict[str, list[dict[str, float | str]]] | None,
+    node_table_ref: dict[str, Any] | None,
+    scaling: ClusterScalingSnapshot | None,
+) -> None:
+    """Render the responsive Active Nodes table with row/action handlers."""
+    if True:
+        nodes_by_id = {n.worker_id: n for n in visible_nodes}
         node_actions_html = """
                 <div v-if="!props.row.is_ghost" class="row justify-end q-gutter-xs no-wrap">
                     <q-btn
@@ -387,20 +462,6 @@ def render_nodes_section(
         table.on("inspect_node", _on_inspect_node)
         table.on("rowClick", _on_row_click)
         table.on("launch_bastion", _on_launch_bastion)
-
-    ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
-    svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
-    topo_html = ui.html(
-        '<div role="img" tabindex="0" aria-label="Hexaqueue cluster topology diagram" '
-        'class="w-full overflow-x-auto bg-white rounded p-3 mt-1">'
-        f"{svg_markup}"
-        "</div>",
-        sanitize=False,
-    )
-    if topo_html is not None and hasattr(topo_html, "classes"):
-        topo_html.classes("w-full max-w-full")
-    _render_live_node_metrics(nodes, metrics_history)
-    _render_infra_logs_panel(pipeline=pipeline, identity=identity)
 
 
 def _format_infra_logs_plain_text(result: InfraLogQueryResult) -> str:

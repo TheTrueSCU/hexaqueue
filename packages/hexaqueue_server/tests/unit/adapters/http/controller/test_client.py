@@ -218,6 +218,15 @@ async def test_controller_transport_error_wrapped_in_hexaqueue_error() -> None:
     )
     with pytest.raises(HexaqueueError, match="Failed to reach controller"):
         await adapter.get_queue_stats()
+
+    def timeout_error(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    timeout_adapter = HttpSchedulerControllerAdapter(
+        transport=httpx.MockTransport(timeout_error)
+    )
+    with pytest.raises(HexaqueueError, match="ReadTimeout"):
+        await timeout_adapter.get_queue_stats()
     assert isinstance(JobSpec(id="j", run_id="r", name="n", command="true"), JobSpec)
 
 

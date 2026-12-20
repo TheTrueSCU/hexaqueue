@@ -17,6 +17,13 @@ NODE_TABLE_COLUMNS: list[dict[str, object]] = [
         "align": "left",
     },
     {
+        "name": "trust_tier",
+        "label": "Trust Tier",
+        "field": "trust_tier",
+        "sortable": True,
+        "align": "center",
+    },
+    {
         "name": "active_jobs",
         "label": "Active Jobs",
         "field": "active_jobs",
@@ -277,6 +284,70 @@ def _format_ttl_tooltip(pulse: NodeTelemetryPulse) -> str:
     return " | ".join(parts) if parts else "Worker TTL & heartbeat liveness"
 
 
+def filter_nodes_for_identity(
+    nodes: list[NodeTelemetryPulse],
+    identity: Any | None,
+) -> list[NodeTelemetryPulse]:
+    """Filter visible worker nodes based on the authenticated user's role and ownership.
+
+    Args:
+        nodes: All active worker ``NodeTelemetryPulse`` records.
+        identity: Optional authenticated operator ``Identity``.
+
+    Returns:
+        All nodes for admins (or when ``identity`` is ``None`` in legacy calls);
+        for non-admin users, only their own ``PERSONAL`` nodes and matching
+        ``TEAM`` nodes.
+
+    Notes/Architectural Intent:
+        Prevents non-admin users from discovering other users' personal
+        workstations or cluster-wide shared/cloud workers in the dashboard.
+    """
+    if identity is None:
+        return list(nodes)
+    role_names = {str(r).lower() for r in (getattr(identity, "roles", ()) or ())}
+    if "admin" in role_names:
+        return list(nodes)
+
+    user_id = str(getattr(identity, "user_id", "") or "").strip()
+    raw_teams = getattr(identity, "teams", None)
+    if raw_teams is None:
+        attrs = getattr(identity, "attributes", None) or {}
+        raw_teams = attrs.get("teams") if isinstance(attrs, dict) else None
+    user_teams = {str(t).strip() for t in (raw_teams or ()) if str(t).strip()}
+
+    visible: list[NodeTelemetryPulse] = []
+    for pulse in nodes:
+        labels = getattr(pulse, "labels", None) or {}
+        if not isinstance(labels, dict):
+            labels = {}
+        tier = str(
+            getattr(pulse, "trust_tier", None) or labels.get("trust_tier") or ""
+        ).upper()
+        owner_id = str(
+            getattr(pulse, "owner_id", None) or labels.get("owner_id") or ""
+        ).strip()
+        team_id = str(
+            getattr(pulse, "team_id", None) or labels.get("team_id") or ""
+        ).strip()
+
+        if owner_id and user_id and owner_id == user_id:
+            visible.append(pulse)
+            continue
+        if tier == "TEAM" and team_id and team_id in user_teams:
+            visible.append(pulse)
+            continue
+        # Fallback for legacy personal nodes whose worker_id is "<owner>-##"
+        if (
+            not owner_id
+            and user_id
+            and pulse.worker_id.startswith(f"{user_id}-")
+            and tier in ("", "PERSONAL")
+        ):
+            visible.append(pulse)
+    return visible
+
+
 def build_node_rows(
     nodes: list[NodeTelemetryPulse],
     jobs: list[JobSpec] | None = None,
@@ -315,6 +386,9 @@ def build_node_rows(
         rows.append(
             {
                 "worker_id": pulse.worker_id,
+                "trust_tier": str(
+                    getattr(pulse, "trust_tier", None) or "SHARED"
+                ).upper(),
                 "active_jobs": active_label,
                 "cpu_pct": f"{pulse.cpu_utilization_pct:.1f}%",
                 "ram_usage": f"{pulse.memory_used_mb} / {pulse.memory_total_mb} MB",
@@ -356,5 +430,6 @@ __all__ = [
     "build_burst_pool_rows",
     "build_node_rows",
     "BURST_POOL_COLUMNS",
+    "filter_nodes_for_identity",
     "NODE_TABLE_COLUMNS",
 ]

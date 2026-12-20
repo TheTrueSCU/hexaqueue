@@ -191,7 +191,14 @@ async def _stage_workspace_collateral(
 
         archiver = create_workspace_archiver(Path.cwd())
         archive_bytes, sha256 = archiver.archive_workspace(Path.cwd())
-        return await client.upload_collateral_bundle(archive_bytes, sha256)
+        repo_name = (
+            os.environ.get("GITHUB_REPOSITORY", "").strip().rsplit("/", 1)[-1]
+            or Path.cwd().name
+            or "workspace"
+        )
+        return await client.upload_collateral_bundle(
+            archive_bytes, sha256, filename=f"{repo_name}.tar.gz"
+        )
     except Exception:
         return None
 

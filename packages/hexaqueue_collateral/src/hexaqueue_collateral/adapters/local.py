@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 
 import hashlib
 import inspect
+import json
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -70,9 +71,99 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         self._hydrated = False
         self._bundles: dict[str, CollateralBundle] = {}
 
+    @staticmethod
+    def _sidecar_path(active_file: Path) -> Path:
+        """Return the sidecar metadata path for a CAS artifact."""
+        return active_file.with_name(f"{active_file.name}.meta.json")
+
+    def _write_cas_sidecar(self, bundle: CollateralBundle) -> None:
+        """Best-effort atomic sidecar write preserving owner, job_id, and timestamps."""
+        if bundle.state != CollateralState.APPROVED or not bundle.active_uri:
+            return
+        active_file = Path(bundle.active_uri)
+        if not active_file.parent.is_dir():
+            return
+        payload = {
+            "id": bundle.id,
+            "job_id": bundle.job_id,
+            "owner": bundle.owner,
+            "filename": bundle.filename,
+            "sha256_checksum": bundle.sha256_checksum,
+            "kind": str(bundle.kind),
+            "tier": str(bundle.tier),
+            "ttl_seconds": bundle.ttl_seconds,
+            "created_at": bundle.created_at.isoformat(),
+            "updated_at": bundle.updated_at.isoformat(),
+            "last_accessed_at": bundle.last_accessed_at.isoformat(),
+        }
+        sidecar = self._sidecar_path(active_file)
+        tmp_path = sidecar.with_suffix(".json.tmp")
+        try:
+            tmp_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            tmp_path.replace(sidecar)
+        except OSError:
+            tmp_path.unlink(missing_ok=True)
+
+    def _build_bundle_from_disk(self, active_file: Path, sha: str) -> CollateralBundle:
+        """Build a CollateralBundle from sidecar metadata or file mtime fallback."""
+        stat = active_file.stat()
+        mtime = datetime.fromtimestamp(stat.st_mtime, tz=UTC)
+        meta: dict[str, Any] = {}
+        sidecar = self._sidecar_path(active_file)
+        if sidecar.is_file():
+            try:
+                loaded = json.loads(sidecar.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    meta = loaded
+            except (OSError, ValueError):
+                meta = {}
+
+        def _parse_dt(key: str) -> datetime:
+            raw = meta.get(key)
+            if isinstance(raw, str) and raw:
+                try:
+                    parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+                except ValueError:
+                    return mtime
+            return mtime
+
+        kind_raw = meta.get("kind")
+        tier_raw = meta.get("tier")
+        try:
+            kind = CollateralKind(kind_raw) if kind_raw else CollateralKind.BUNDLE
+        except ValueError:
+            kind = CollateralKind.BUNDLE
+        try:
+            tier = CollateralTier(tier_raw) if tier_raw else CollateralTier.TEMPORARY
+        except ValueError:
+            tier = CollateralTier.TEMPORARY
+
+        ttl_raw = meta.get("ttl_seconds")
+        ttl_seconds = int(ttl_raw) if isinstance(ttl_raw, int) and ttl_raw > 0 else None
+
+        return CollateralBundle(
+            id=str(meta.get("id") or f"cas-{sha[:12]}"),
+            job_id=str(meta.get("job_id") or "cas-discovered"),
+            owner=str(meta.get("owner") or "default"),
+            filename=str(meta.get("filename") or active_file.name),
+            size_bytes=stat.st_size,
+            sha256_checksum=sha,
+            kind=kind,
+            tier=tier,
+            state=CollateralState.APPROVED,
+            staging_uri=str(active_file),
+            active_uri=str(active_file),
+            ttl_seconds=ttl_seconds,
+            created_at=_parse_dt("created_at"),
+            updated_at=_parse_dt("updated_at"),
+            last_accessed_at=_parse_dt("last_accessed_at"),
+        )
+
     async def _persist_bundle(self, bundle: CollateralBundle) -> None:
-        """Persist bundle to in-memory map and durable metadata store if configured."""
+        """Persist bundle to in-memory map, CAS sidecar, and durable metadata store."""
         self._bundles[bundle.id] = bundle
+        self._write_cas_sidecar(bundle)
         record_fn = getattr(self._metadata_store, "record_collateral", None)
         if callable(record_fn):
             res = record_fn(bundle)
@@ -101,28 +192,15 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             sha = sha_dir.name.lower().strip()
             if len(sha) != 64 or sha in known_shas:
                 continue
-            files = [f for f in sha_dir.iterdir() if f.is_file()]
+            files = [
+                f
+                for f in sha_dir.iterdir()
+                if f.is_file() and not f.name.endswith(".meta.json")
+            ]
             if not files:
                 continue
             active_file = files[0]
-            stat = active_file.stat()
-            mtime = datetime.fromtimestamp(stat.st_mtime, tz=UTC)
-            cid = f"cas-{sha[:12]}"
-            bundle = CollateralBundle(
-                id=cid,
-                job_id="cas-discovered",
-                filename=active_file.name,
-                size_bytes=stat.st_size,
-                sha256_checksum=sha,
-                kind=CollateralKind.BUNDLE,
-                tier=CollateralTier.TEMPORARY,
-                state=CollateralState.APPROVED,
-                staging_uri=str(active_file),
-                active_uri=str(active_file),
-                created_at=mtime,
-                updated_at=mtime,
-                last_accessed_at=mtime,
-            )
+            bundle = self._build_bundle_from_disk(active_file, sha)
             discovered.append(bundle)
             known_shas.add(sha)
         return discovered
@@ -465,22 +543,14 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         # Disk discovery in active CAS directory
         target_dir = self._active_dir / clean_sha
         if target_dir.is_dir():
-            files = list(target_dir.iterdir())
+            files = [
+                f
+                for f in target_dir.iterdir()
+                if f.is_file() and not f.name.endswith(".meta.json")
+            ]
             if files:
                 active_file = files[0]
-                collateral_id = f"cas-{clean_sha[:12]}"
-                discovered = CollateralBundle(
-                    id=collateral_id,
-                    job_id="cas-discovered",
-                    filename=active_file.name,
-                    size_bytes=active_file.stat().st_size,
-                    sha256_checksum=clean_sha,
-                    kind=CollateralKind.BUNDLE,
-                    tier=CollateralTier.TEMPORARY,
-                    state=CollateralState.APPROVED,
-                    staging_uri=str(active_file),
-                    active_uri=str(active_file),
-                )
+                discovered = self._build_bundle_from_disk(active_file, clean_sha)
                 await self._persist_bundle(discovered)
                 return discovered
         return in_flight

@@ -5,6 +5,9 @@ Notes/Architectural Intent:
     dead-letter queue inspection for unrecoverable failures, and cost/budget settlement.
 """
 
+import os
+import threading
+import time
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -81,6 +84,50 @@ from hexaqueue_server.adapters.api.common import _dispatch
 from hexaqueue_server.adapters.cloud.oci_logs import OciInfraLogQueryAdapter
 
 
+class _StatsSwrCache:
+    """Short-TTL single-flight cache with stale-while-revalidate and 503 shedding."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cached: tuple[float, ClusterStatsReport] | None = None
+        self._in_flight = False
+        try:
+            self._ttl = max(
+                0.0, float(os.environ.get("HEXAQUEUE_STATS_CACHE_TTL_SECONDS", "2.0"))
+            )
+        except ValueError:
+            self._ttl = 2.0
+
+    def get_or_fetch(
+        self,
+        pipeline: ExecutionPipeline,
+        user_id: str,
+        is_elevated: bool,
+    ) -> ClusterStatsReport:
+        now = time.monotonic()
+        with self._lock:
+            if self._cached is not None and (now - self._cached[0]) < self._ttl:
+                return self._cached[1]
+            if self._in_flight:
+                if self._cached is not None:
+                    return self._cached[1]
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Cluster statistics refresh already in progress.",
+                    headers={"Retry-After": "2"},
+                )
+            self._in_flight = True
+        try:
+            qry = GetQueueStatsQuery(user_id=user_id, elevate=is_elevated)
+            result = _dispatch(pipeline, qry)
+            with self._lock:
+                self._cached = (time.monotonic(), result)
+            return result
+        finally:
+            with self._lock:
+                self._in_flight = False
+
+
 def create_cluster_router() -> APIRouter:
     """Construct APIRouter for cluster statistics, fair-share, collateral, budget, and DLQ.
 
@@ -103,7 +150,9 @@ def create_cluster_router() -> APIRouter:
         qry = GetFairShareTreeQuery(requesting_user=user_id, is_admin=is_elevated)
         return _dispatch(pipeline, qry)
 
-    # 2. Cluster Queue Statistics
+    # 2. Cluster Queue Statistics (short-TTL cache + single-flight SWR + 503 shedding)
+    stats_cache = _StatsSwrCache()
+
     @router.get(
         "/stats",
         response_model=ClusterStatsReport,
@@ -114,8 +163,7 @@ def create_cluster_router() -> APIRouter:
         auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
     ) -> ClusterStatsReport:
         user_id, is_elevated = auth
-        qry = GetQueueStatsQuery(user_id=user_id, elevate=is_elevated)
-        return _dispatch(pipeline, qry)
+        return stats_cache.get_or_fetch(pipeline, user_id, is_elevated)
 
     register_collateral_routes(router)
 

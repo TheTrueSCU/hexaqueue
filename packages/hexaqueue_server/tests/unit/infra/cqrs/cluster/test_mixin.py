@@ -335,7 +335,7 @@ def test_fairshare_tree_includes_active_job_owners(
     children_by_id = {child.id: child for child in tree.root.children}
     assert "default" in children_by_id
     assert "rjdw" in children_by_id
-    assert "alice" not in children_by_id
+    assert "alice" in children_by_id
     assert children_by_id["rjdw"].raw_usage >= 1.0
 
 

@@ -58,12 +58,12 @@ Use the `TheTrueSCU/hexaqueue` composite action in `probe` mode so PRs gracefull
 
 ## 4. Dispatch Distributed Pytest & Mutation Slices
 
-Pass `--hexaqueue` with a repo-scoped `HEXAQUEUE_RUN_ID` (`github-action-${{ github.run_id }}`) so multiple repositories sharing a controller never collide:
+Pass `--hexaqueue` with a repo-scoped `HEXAQUEUE_RUN_ID` (`github-action-${{ github.event.repository.name }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}`) so multiple repositories sharing a controller never collide:
 
 ```bash
 uv run pytest packages/hexaqueue_server/tests/unit \
   --hexaqueue \
-  --hexaqueue-run-id "github-action-${GITHUB_RUN_ID}" \
+  --hexaqueue-run-id "github-action-${GITHUB_REPOSITORY##*/}-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}" \
   --hexaqueue-wait
 ```
 

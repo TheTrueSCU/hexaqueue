@@ -169,8 +169,12 @@ class HttpSchedulerControllerAdapter(_HttpClusterOpsMixin, SchedulerControllerPo
             ) as client:
                 response = await client.request(method, path, json=json_body)
         except httpx.HTTPError as exc:
+            detail = str(exc).strip()
+            exc_info = (
+                f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+            )
             raise HexaqueueError(
-                f"Failed to reach controller at {self._base_url}{path}: {exc}",
+                f"Failed to reach controller at {self._base_url}{path}: {exc_info}",
             ) from exc
 
         if response.is_error:

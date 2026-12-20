@@ -167,6 +167,7 @@ def test_node_join_resolves_context_and_runs_worker(
                 "join",
                 "--context",
                 "prod",
+                "--admin",
                 "--pool",
                 "laptop",
                 "--max-jobs",
@@ -194,6 +195,29 @@ def test_node_join_resolves_context_and_runs_worker(
     assert cfg.labels["workstation"] == "true"
     assert cfg.labels["container_isolation"] == "true"
     assert not pid_file.exists()
+
+
+def test_node_join_rejects_pool_without_admin(tmp_path: Any, monkeypatch: Any) -> None:
+    """Verify hq node join rejects --pool when --admin is not supplied."""
+    from hexaqueue_cli.domain.contexts import ClusterContext
+
+    monkeypatch.setenv(
+        "HEXAQUEUE_WORKSTATION_PID_FILE", str(tmp_path / "workstation-worker.pid")
+    )
+    ctx = ClusterContext(
+        name="prod",
+        controller_url="https://ctrl.tail.ts.net",
+        user_id="rjdw",
+        token="secret-worker-tok",
+    )
+    with patch("hexaqueue_cli.commands.node.resolve_active_context", return_value=ctx):
+        res = runner.invoke(
+            app,
+            ["node", "join", "--context", "prod", "--pool", "laptop"],
+        )
+
+    assert res.exit_code != 0
+    assert "--pool is only permitted with --admin" in res.output
 
 
 def test_node_leave_handles_missing_and_stale_pid(

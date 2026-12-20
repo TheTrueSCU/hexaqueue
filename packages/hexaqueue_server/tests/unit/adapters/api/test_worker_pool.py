@@ -348,3 +348,69 @@ async def test_heartbeat_returns_cancelled_lease_ids() -> None:
         payload = resp.json()
     assert code == 200
     assert payload["cancelled_lease_ids"] == [lease.lease_id]
+
+
+@pytest.mark.asyncio
+async def test_worker_trust_tier_enforced_and_isolated() -> None:
+    """Verify non-admin callers are forced to PERSONAL/personal/<owner>-01 and isolated."""
+    coord = SliceLeaseCoordinator()
+    app = _create_test_app(coord)
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Forged requested_admin without credentials must fail closed with 403
+        resp_forged = await client.post(
+            "/worker/register",
+            headers={"X-Hexaqueue-User": "alice"},
+            json={
+                "worker_id": "alice-laptop",
+                "trust_tier": "SHARED",
+                "requested_admin": True,
+                "labels": {"pool": "shared"},
+            },
+        )
+        assert resp_forged.status_code == 403
+
+        # 2. Non-admin attempting --tier SHARED / --pool shared is forced to PERSONAL
+        resp_personal = await client.post(
+            "/worker/register",
+            headers={"X-Hexaqueue-User": "alice"},
+            json={
+                "worker_id": "alice-macbook",
+                "trust_tier": "SHARED",
+                "labels": {"pool": "shared"},
+            },
+        )
+        assert resp_personal.status_code == 201
+        data = resp_personal.json()
+        assert data["worker_id"] == "alice-01"
+        assert data["trust_tier"] == "PERSONAL"
+        assert data["pool"] == "personal"
+
+    # 3. PERSONAL node only leases its own owner's tasks, never another user's
+    from hexaqueue_core.domain.lease import SliceTaskDescriptor
+
+    coord._pending_tasks.append(
+        SliceTaskDescriptor(
+            session_id="sess-bob",
+            slice_id="job-bob",
+            task_type="job",
+            command="echo bob",
+            owner_id="bob",
+        )
+    )
+    bob_lease = await coord.lease_slice("alice-01", timeout_seconds=0.0)
+    assert bob_lease is None
+
+    coord._pending_tasks.append(
+        SliceTaskDescriptor(
+            session_id="sess-alice",
+            slice_id="job-alice",
+            task_type="job",
+            command="echo alice",
+            owner_id="alice",
+        )
+    )
+    alice_lease = await coord.lease_slice("alice-01", timeout_seconds=0.0)
+    assert alice_lease is not None
+    assert alice_lease.task.slice_id == "job-alice"

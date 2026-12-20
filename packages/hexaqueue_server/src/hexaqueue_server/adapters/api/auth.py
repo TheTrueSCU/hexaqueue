@@ -21,6 +21,7 @@ from hexastack_auth.adapters.jwt import JwtSecurityAdapter
 from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 from hexastack_auth.domain.exceptions import AuthError
 from hexastack_auth.domain.models import Identity
+from hexastack_core.adapters.logging import get_logger
 
 from hexaqueue_core.domain.rbac import (
     AuditLogEntry,
@@ -222,6 +223,12 @@ def get_auth_context(
             "github", claims.actor_id
         )
         user_id = _extract_principal_id(matched)
+        if user_id == "default":
+            get_logger(__name__).warning(
+                f"Verified GitHub OIDC token for actor_id={claims.actor_id} "
+                f"repo={getattr(claims, 'repository', '')} did not match any "
+                "active local principal; defaulting owner to 'default'."
+            )
     elif (
         os.environ.get("HEXAQUEUE_REQUIRE_GITHUB_OIDC", "0") == "1" and not is_elevated
     ):

@@ -347,11 +347,27 @@ class WorkerAgentConfig:
     max_cpu_pct: float | None = None
     max_memory_mb: int | None = None
     idle_only: bool = False
+    ac_only: bool = False
+    min_battery_pct: float | None = None
+    critical_battery_pct: float = 15.0
+    trust_tier: str = "PERSONAL"
+    owner_id: str | None = None
+    team_id: str | None = None
+    requested_admin: bool = False
+    lease_ttl_seconds: float | None = None
     heartbeat_interval_seconds: float = 15.0
     poll_timeout_seconds: float = 10.0
     idle_timeout_seconds: float = 180.0
     slice_timeout_seconds: float = 2400.0
     scratch_dir: Path | None = None
+
+    def __post_init__(self) -> None:
+        """Apply shorter default lease/heartbeat cadences for laptop pool workers."""
+        if self.labels.get("pool") == "laptop":
+            if self.lease_ttl_seconds is None:
+                self.lease_ttl_seconds = 45.0
+            if self.heartbeat_interval_seconds > 10.0:
+                self.heartbeat_interval_seconds = 10.0
 
     @classmethod
     def from_env(cls) -> WorkerAgentConfig:

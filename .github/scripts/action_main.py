@@ -214,8 +214,12 @@ def _run_rerun_role() -> int:
     hq_run_id = _get_input("hexaqueue-run-id")
     if not hq_run_id:
         gh_run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+        gh_repo = os.environ.get("GITHUB_REPOSITORY", "").strip().rsplit("/", 1)[-1]
         attempt_part = probe_attempt or str(max(1, run_attempt - 1))
-        hq_run_id = f"github-action-{gh_run_id}-attempt-{attempt_part}"
+        if gh_repo:
+            hq_run_id = f"github-action-{gh_repo}-{gh_run_id}-attempt-{attempt_part}"
+        else:
+            hq_run_id = f"github-action-{gh_run_id}-attempt-{attempt_part}"
 
     mode = _get_input("mode", "sync").lower()
     if mode not in ("sync", "async"):

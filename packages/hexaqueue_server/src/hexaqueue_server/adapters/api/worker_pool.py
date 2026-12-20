@@ -19,6 +19,7 @@ from fastapi import (
     Response,
     status,
 )
+from hexastack_core.adapters.logging import get_logger
 from hexastack_core.domain.exceptions import DependencyResolutionError
 from hexastack_core.ports.container import ContainerPort
 from pydantic import BaseModel, Field
@@ -26,6 +27,7 @@ from pydantic import BaseModel, Field
 from hexaqueue_core.domain.lease import (
     SliceLease,
     SliceReportPayload,
+    TrustTier,
     WorkerRegistration,
 )
 from hexaqueue_core.ports.logging import LogChunk
@@ -106,6 +108,116 @@ def verify_join_token(
         )
 
 
+def _assign_personal_worker_id(
+    owner: str, requested_id: str, coord: SliceLeaseCoordinator
+) -> str:
+    """Return ``requested_id`` if it already matches ``<owner>-##``, else next slot."""
+    import re
+
+    owner_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", owner).strip("-") or "user"
+    pattern = re.compile(rf"^{re.escape(owner_slug)}-(\d+)$")
+    if pattern.match(requested_id):
+        return requested_id
+    existing_workers = getattr(coord, "_registered_workers", {})
+    used_nums = {
+        int(m.group(1))
+        for wid in existing_workers
+        if (m := pattern.match(wid)) is not None
+    }
+    next_num = 1
+    while next_num in used_nums:
+        next_num += 1
+    return f"{owner_slug}-{next_num:02d}"
+
+
+def _verify_worker_admin(
+    request: Request,
+    *,
+    requested_admin: bool,
+    x_hexaqueue_elevate: bool,
+    x_hexaqueue_admin_token: str | None,
+    bearer: str | None,
+) -> bool:
+    """Return True when the caller holds verified admin credentials."""
+    configured_admin = os.environ.get("HEXAQUEUE_ADMIN_TOKEN")
+    provided_token = x_hexaqueue_admin_token or bearer
+    if configured_admin and provided_token == configured_admin:
+        return True
+    if (
+        not configured_admin
+        and os.environ.get("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "0") == "1"
+        and (requested_admin or x_hexaqueue_elevate)
+    ):
+        return True
+    if bearer:
+        from hexaqueue_server.adapters.api.auth import (
+            _is_jwt_admin,
+            _verify_jwt_identity,
+        )
+
+        return _is_jwt_admin(_verify_jwt_identity(bearer, request), request)
+    return False
+
+
+def _enforce_worker_registration(
+    reg: WorkerRegistration,
+    coord: SliceLeaseCoordinator,
+    request: Request,
+    *,
+    x_hexaqueue_user: str | None,
+    x_hexaqueue_elevate: bool,
+    x_hexaqueue_admin_token: str | None,
+    authorization: str | None,
+) -> tuple[WorkerRegistration, bool]:
+    """Apply backend trust-tier, pool, and ``<owner>-##`` naming rules."""
+    bearer = (
+        authorization[7:].strip()
+        if isinstance(authorization, str) and authorization.startswith("Bearer ")
+        else None
+    )
+    is_verified_admin = _verify_worker_admin(
+        request,
+        requested_admin=reg.requested_admin,
+        x_hexaqueue_elevate=x_hexaqueue_elevate,
+        x_hexaqueue_admin_token=x_hexaqueue_admin_token,
+        bearer=bearer,
+    )
+    if (reg.requested_admin or x_hexaqueue_elevate) and not is_verified_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin authorization required to register TEAM or SHARED nodes.",
+        )
+
+    effective_labels = dict(reg.labels)
+    effective_worker_id = reg.worker_id
+    if is_verified_admin:
+        effective_tier = reg.trust_tier
+        effective_owner = reg.owner_id or x_hexaqueue_user or "admin"
+        effective_labels.setdefault("pool", effective_tier.value.lower())
+    elif x_hexaqueue_user or bearer:
+        effective_tier = TrustTier.PERSONAL
+        effective_owner = (x_hexaqueue_user or reg.owner_id or "default").strip()
+        effective_labels["pool"] = "personal"
+        effective_labels["trust_tier"] = TrustTier.PERSONAL.value
+        effective_worker_id = _assign_personal_worker_id(
+            effective_owner, effective_worker_id, coord
+        )
+    else:
+        effective_tier = reg.trust_tier
+        effective_owner = reg.owner_id
+
+    effective_reg = reg.model_copy(
+        update={
+            "worker_id": effective_worker_id,
+            "labels": effective_labels,
+            "trust_tier": effective_tier,
+            "owner_id": effective_owner,
+            "requested_admin": False,
+        }
+    )
+    return effective_reg, is_verified_admin
+
+
 def create_worker_pool_router(
     coordinator: SliceLeaseCoordinator | None = None,
 ) -> APIRouter:
@@ -133,9 +245,34 @@ def create_worker_pool_router(
     async def register_worker(
         reg: WorkerRegistration,
         coord: Annotated[SliceLeaseCoordinator, Depends(_get_coord)],
+        request: Request,
+        x_hexaqueue_user: Annotated[str | None, Header()] = None,
+        x_hexaqueue_elevate: Annotated[bool, Header()] = False,
+        x_hexaqueue_admin_token: Annotated[str | None, Header()] = None,
+        authorization: Annotated[str | None, Header()] = None,
     ) -> dict[str, str]:
-        await coord.register_worker(reg)
-        return {"status": "registered", "worker_id": reg.worker_id}
+        effective_reg, is_verified_admin = _enforce_worker_registration(
+            reg,
+            coord,
+            request,
+            x_hexaqueue_user=x_hexaqueue_user,
+            x_hexaqueue_elevate=x_hexaqueue_elevate,
+            x_hexaqueue_admin_token=x_hexaqueue_admin_token,
+            authorization=authorization,
+        )
+        await coord.register_worker(effective_reg)
+        if effective_reg.trust_tier in (TrustTier.TEAM, TrustTier.SHARED):
+            get_logger(__name__).info(
+                f"audit.worker.register worker_id={effective_reg.worker_id} "
+                f"trust_tier={effective_reg.trust_tier} "
+                f"owner_id={effective_reg.owner_id} admin={is_verified_admin}"
+            )
+        return {
+            "status": "registered",
+            "worker_id": effective_reg.worker_id,
+            "trust_tier": str(effective_reg.trust_tier),
+            "pool": effective_reg.labels.get("pool", ""),
+        }
 
     # 2. Worker Heartbeat
     @router.post(
