@@ -363,9 +363,8 @@ def _render_active_nodes_table(
     scaling: ClusterScalingSnapshot | None,
 ) -> None:
     """Render the responsive Active Nodes table with row/action handlers."""
-    if True:
-        nodes_by_id = {n.worker_id: n for n in visible_nodes}
-        node_actions_html = """
+    nodes_by_id = {n.worker_id: n for n in visible_nodes}
+    node_actions_html = """
                 <div v-if="!props.row.is_ghost" class="row justify-end q-gutter-xs no-wrap">
                     <q-btn
                         dense flat round size="sm" icon="visibility" color="primary"
@@ -384,84 +383,84 @@ def _render_active_nodes_table(
                 </div>
                 <span v-else class="text-xs text-amber-200 font-mono">PROVISIONING</span>
         """
-        node_card_slot = build_mobile_card_slot(
-            title_expr="props.row.worker_id",
-            actions_html=node_actions_html,
-            exclude_fields=("worker_id", "actions"),
-        )
-        table = create_responsive_table(
-            columns=NODE_TABLE_COLUMNS,
-            rows=rows,
-            row_key="worker_id",
-            secondary_columns=("load_1m", "last_seen", "ttl"),
-            pagination={"rowsPerPage": 10, "sortBy": "worker_id", "descending": False},
-            mobile_card_slot=node_card_slot,
-            ui_mod=ui,
-        )
-        if node_table_ref is not None:
-            node_table_ref["table"] = table
-            node_table_ref["workers"] = tuple(sorted(nodes_by_id))
-            node_table_ref["nodes_by_id"] = nodes_by_id
-            node_table_ref["jobs"] = jobs
-            node_table_ref["scaling"] = scaling
-            node_table_ref["scaling_key"] = scaling_render_key(scaling)
-        table.add_slot(
-            "body-cell-ttl",
-            """
+    node_card_slot = build_mobile_card_slot(
+        title_expr="props.row.worker_id",
+        actions_html=node_actions_html,
+        exclude_fields=("worker_id", "actions"),
+    )
+    table = create_responsive_table(
+        columns=NODE_TABLE_COLUMNS,
+        rows=rows,
+        row_key="worker_id",
+        secondary_columns=("load_1m", "last_seen", "ttl"),
+        pagination={"rowsPerPage": 10, "sortBy": "worker_id", "descending": False},
+        mobile_card_slot=node_card_slot,
+        ui_mod=ui,
+    )
+    if node_table_ref is not None:
+        node_table_ref["table"] = table
+        node_table_ref["workers"] = tuple(sorted(nodes_by_id))
+        node_table_ref["nodes_by_id"] = nodes_by_id
+        node_table_ref["jobs"] = jobs
+        node_table_ref["scaling"] = scaling
+        node_table_ref["scaling_key"] = scaling_render_key(scaling)
+    table.add_slot(
+        "body-cell-ttl",
+        """
             <q-td :props="props">
                 <span>{{ props.row.ttl }}</span>
                 <q-tooltip v-if="props.row.ttl_tooltip">{{ props.row.ttl_tooltip }}</q-tooltip>
             </q-td>
             """,
-        )
-        table.add_slot(
-            "body-cell-actions",
-            f"""
+    )
+    table.add_slot(
+        "body-cell-actions",
+        f"""
             <q-td :props="props">
                 {node_actions_html}
             </q-td>
             """,
+    )
+
+    async def _open_node_from_row(
+        worker_id: str, *, auto_bastion: bool = False
+    ) -> None:
+        current_nodes = (
+            node_table_ref.get("nodes_by_id", nodes_by_id)
+            if node_table_ref is not None
+            else nodes_by_id
         )
-
-        async def _open_node_from_row(
-            worker_id: str, *, auto_bastion: bool = False
-        ) -> None:
-            current_nodes = (
-                node_table_ref.get("nodes_by_id", nodes_by_id)
-                if node_table_ref is not None
-                else nodes_by_id
+        current_jobs = (
+            node_table_ref.get("jobs", jobs) if node_table_ref is not None else jobs
+        )
+        pulse = current_nodes.get(worker_id)
+        if pulse is not None:
+            await open_node_inspection_drawer(
+                pulse,
+                current_jobs,
+                pipeline=pipeline,
+                identity=identity,
+                drawer_state=drawer_state,
+                metrics_history=metrics_history,
+                auto_launch_bastion=auto_bastion,
             )
-            current_jobs = (
-                node_table_ref.get("jobs", jobs) if node_table_ref is not None else jobs
-            )
-            pulse = current_nodes.get(worker_id)
-            if pulse is not None:
-                await open_node_inspection_drawer(
-                    pulse,
-                    current_jobs,
-                    pipeline=pipeline,
-                    identity=identity,
-                    drawer_state=drawer_state,
-                    metrics_history=metrics_history,
-                    auto_launch_bastion=auto_bastion,
-                )
 
-        async def _on_inspect_node(ev: object) -> None:
-            args = getattr(ev, "args", {}) or {}
-            await _open_node_from_row(str(args.get("worker_id", "")))
+    async def _on_inspect_node(ev: object) -> None:
+        args = getattr(ev, "args", {}) or {}
+        await _open_node_from_row(str(args.get("worker_id", "")))
 
-        async def _on_row_click(ev: object) -> None:
-            args = getattr(ev, "args", None)
-            if isinstance(args, list) and len(args) >= 2 and isinstance(args[1], dict):
-                await _open_node_from_row(str(args[1].get("worker_id", "")))
+    async def _on_row_click(ev: object) -> None:
+        args = getattr(ev, "args", None)
+        if isinstance(args, list) and len(args) >= 2 and isinstance(args[1], dict):
+            await _open_node_from_row(str(args[1].get("worker_id", "")))
 
-        async def _on_launch_bastion(ev: object) -> None:
-            args = getattr(ev, "args", {}) or {}
-            await _open_node_from_row(str(args.get("worker_id", "")), auto_bastion=True)
+    async def _on_launch_bastion(ev: object) -> None:
+        args = getattr(ev, "args", {}) or {}
+        await _open_node_from_row(str(args.get("worker_id", "")), auto_bastion=True)
 
-        table.on("inspect_node", _on_inspect_node)
-        table.on("rowClick", _on_row_click)
-        table.on("launch_bastion", _on_launch_bastion)
+    table.on("inspect_node", _on_inspect_node)
+    table.on("rowClick", _on_row_click)
+    table.on("launch_bastion", _on_launch_bastion)
 
 
 def _format_infra_logs_plain_text(result: InfraLogQueryResult) -> str:
