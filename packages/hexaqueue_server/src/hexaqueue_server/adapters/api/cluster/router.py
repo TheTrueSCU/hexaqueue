@@ -5,7 +5,7 @@ Notes/Architectural Intent:
     dead-letter queue inspection for unrecoverable failures, and cost/budget settlement.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import (
@@ -216,6 +216,58 @@ def create_cluster_router() -> APIRouter:
         return await _sync_and_persist_cluster_intake(
             request, body, snapshot, authz.principal_id
         )
+
+    @router.get(
+        "/cluster/maintenance",
+        summary="List recent cluster restart and maintenance windows",
+    )
+    def list_maintenance_windows(
+        request: Request,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> dict[str, Any]:
+        windows: list[dict[str, Any]] = list(
+            getattr(request.app.state, "maintenance_windows", [])
+        )
+        return {"windows": windows[-limit:]}
+
+    @router.post(
+        "/cluster/maintenance",
+        summary="Record or close a cluster restart/maintenance window",
+    )
+    def record_maintenance_window(
+        request: Request,
+        body: Annotated[dict[str, Any], Body(...)],
+        authz: Annotated[
+            AuthzContext,
+            Depends(
+                require_permission(
+                    Permission.CLUSTER_INTAKE_WRITE, resource_type="cluster"
+                )
+            ),
+        ],
+    ) -> dict[str, Any]:
+        windows: list[dict[str, Any]] = list(
+            getattr(request.app.state, "maintenance_windows", [])
+        )
+        started_at = str(body.get("started_at") or datetime.now(UTC).isoformat())
+        ended_at = body.get("ended_at")
+        entry: dict[str, Any] = {
+            "started_at": started_at,
+            "ended_at": str(ended_at) if ended_at is not None else None,
+            "mode": str(body.get("mode") or "drain"),
+            "reason": str(body.get("reason") or "cluster restart"),
+            "initiated_by": authz.principal_id,
+        }
+        updated = False
+        for idx in range(len(windows) - 1, -1, -1):
+            if windows[idx].get("started_at") == started_at:
+                windows[idx] = entry
+                updated = True
+                break
+        if not updated:
+            windows.append(entry)
+        request.app.state.maintenance_windows = windows[-100:]
+        return entry
 
     @router.get(
         "/cluster/notifications/settings",

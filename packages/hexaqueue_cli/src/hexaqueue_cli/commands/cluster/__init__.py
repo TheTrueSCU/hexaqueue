@@ -38,6 +38,7 @@ from hexaqueue_cli.commands.cluster.ops import (
     service_app,
     service_restart_cmd,
 )
+from hexaqueue_cli.commands.cluster.restart import restart_cluster_cmd
 from hexaqueue_cli.commands.cluster.ssh import (
     _auto_select_online_host,
     _build_ssh_remote_sync_cmd,
@@ -114,6 +115,7 @@ __all__ = [
     "ping_cmd",
     "pool_cmd",
     "resolve_runner_config",
+    "restart_cluster_cmd",
     "service_app",
     "service_restart_cmd",
     "status_cmd",

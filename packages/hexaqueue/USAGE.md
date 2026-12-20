@@ -369,6 +369,8 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 │           `/v1/metrics/flow`.                                                │
 │ logs      Query read-only infrastructure logs (worker journald & subnet flow │
 │           logs).                                                             │
+│ restart   Safely drain, restart all cluster services, and restore intake     │
+│           (admin required).                                                  │
 │ intake    Pause, resume, or inspect cluster job intake state                 │
 │ notify    Inspect, configure, and test Apprise cluster notification routing  │
 │ budget    Inspect or update burst-pool credit pacing budget strategy         │
@@ -648,6 +650,59 @@ Usage: hq cluster [OPTIONS] COMMAND [ARGS]...
 Try 'hq cluster --help' for help.
 ╭─ Error ──────────────────────────────────────────────────────────────────────╮
 │ No such command 'resolution'.                                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq cluster restart`
+
+```text
+Usage: hq cluster restart [OPTIONS]
+
+ Safely drain, restart all cluster services, and restore intake (admin
+ required).
+
+ Args:
+     admin: Required safety flag asserting administrative elevation.
+     now: Skip graceful drain and restart immediately.
+     confirm: Non-interactive confirmation required when ``--now`` is set.
+     timeout: Maximum seconds to wait for ``RUNNING`` jobs to drain.
+     poll_interval: Polling interval in seconds during drain.
+     reason: Reason recorded on the intake pause and timeline maintenance
+ marker.
+     profile: Optional runner/cluster profile name.
+     host: Optional remote host override.
+     user: Optional administrative SSH user override.
+     key: Optional SSH private key path override.
+     url: Optional controller URL override.
+     token: Optional bearer auth token.
+
+ Raises:
+     typer.Exit: With code 1 on failed safety checks, drain timeout, SSH error,
+         or readiness recovery failure.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --admin                  <bool>   Explicitly assert administrative elevation │
+│                                   (required)                                 │
+│ --now                    <bool>   Restart immediately without waiting for    │
+│                                   RUNNING jobs to drain                      │
+│ --confirm                <bool>   Skip interactive confirmation prompt       │
+│                                   required for --now mode                    │
+│ --timeout                <float>  Maximum seconds to wait for RUNNING jobs   │
+│                                   to drain in default mode                   │
+│                                   [default: 300.0]                           │
+│ --poll-interval          <float>  Seconds between drain polling checks       │
+│                                   [default: 5.0]                             │
+│ --reason                 <str>    Audit/maintenance window reason recorded   │
+│                                   for timeline markers                       │
+│                                   [default: operator cluster restart]        │
+│ --profile        -p      <str>    Cluster profile                            │
+│ --host                   <str>    Remote cluster host IP                     │
+│ --user                   <str>    Administrative SSH user                    │
+│ --key                    <str>    Operator SSH private key path              │
+│ --url                    <str>    Controller URL                             │
+│ --token                  <str>    Bearer auth token                          │
+│                                   [env var: HEXAQUEUE_CI_TOKEN]              │
+│ --help                   <bool>   Show this message and exit.                │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
