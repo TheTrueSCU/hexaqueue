@@ -233,7 +233,7 @@ def test_node_leave_handles_missing_and_stale_pid(
 
     pid_file.write_text("999999", encoding="utf-8")
     with patch("os.kill", side_effect=ProcessLookupError):
-        res_stale = runner.invoke(app, ["node", "leave"])
+        res_stale = runner.invoke(app, ["node", "leave", "--admin"])
     assert res_stale.exit_code == 0
     assert not pid_file.exists()
 
@@ -264,4 +264,15 @@ def test_node_leave_requires_admin_for_team_and_shared(
     with patch("os.kill") as mock_kill:
         res_personal = runner.invoke(app, ["node", "leave"])
         assert res_personal.exit_code == 0
+        mock_kill.assert_called_once()
+
+    tier_file.unlink(missing_ok=True)
+    with patch("os.kill") as mock_kill:
+        res_missing_tier = runner.invoke(app, ["node", "leave"])
+        assert res_missing_tier.exit_code != 0
+        assert "requires --admin" in res_missing_tier.output
+        mock_kill.assert_not_called()
+
+        res_missing_tier_admin = runner.invoke(app, ["node", "leave", "--admin"])
+        assert res_missing_tier_admin.exit_code == 0
         mock_kill.assert_called_once()

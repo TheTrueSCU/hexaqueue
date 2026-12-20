@@ -435,8 +435,9 @@ def leave_node_cmd(
     Notes/Architectural Intent:
         Sends SIGTERM to the local workstation worker PID recorded by
         ``hq node join`` so active leases drain before process exit.
-        ``PERSONAL`` nodes may be left freely by their owner; ``TEAM`` and
-        ``SHARED`` nodes require ``--admin`` for symmetry with registration.
+        ``PERSONAL`` nodes may be left freely by their owner; ``TEAM``,
+        ``SHARED``, and legacy nodes without a ``.tier`` sidecar require
+        ``--admin`` (fail closed).
     """
     pid_path = _resolve_workstation_pid_path()
     tier_path = pid_path.with_suffix(".tier")
@@ -454,12 +455,15 @@ def leave_node_cmd(
     recorded_tier = (
         tier_path.read_text(encoding="utf-8").strip().upper()
         if tier_path.is_file()
-        else "PERSONAL"
+        else "UNKNOWN"
     )
-    if recorded_tier in {"TEAM", "SHARED"} and not admin:
-        console.print(
-            f"[bold red]Error:[/] Leaving a {recorded_tier} node requires --admin."
+    if recorded_tier != "PERSONAL" and not admin:
+        label = (
+            f"a {recorded_tier} node"
+            if recorded_tier in {"TEAM", "SHARED"}
+            else "a node with missing .tier metadata"
         )
+        console.print(f"[bold red]Error:[/] Leaving {label} requires --admin.")
         raise typer.Exit(code=1)
 
     pid = int(raw_pid)
