@@ -7,7 +7,6 @@ Notes/Architectural Intent:
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 from hexaqueue_workflow.domain.models import ArtifactReference
 
@@ -22,8 +21,8 @@ class ArtifactStagingPort(ABC):
 
     @abstractmethod
     def stage_artifact(
-        self, run_id: str, step_name: str, payload: Any
-    ) -> ArtifactReference | Any:
+        self, run_id: str, step_name: str, payload: object
+    ) -> ArtifactReference | object:
         """Stage an intermediate step output payload if it exceeds the staging threshold.
 
         Args:
@@ -39,7 +38,7 @@ class ArtifactStagingPort(ABC):
         """
 
     @abstractmethod
-    def retrieve_artifact(self, payload: Any) -> Any:
+    def retrieve_artifact(self, payload: object) -> object:
         """Resolve a potentially staged artifact reference back into its original payload.
 
         Args:
@@ -53,7 +52,7 @@ class ArtifactStagingPort(ABC):
         """
 
     @abstractmethod
-    def should_stage(self, payload: Any) -> bool:
+    def should_stage(self, payload: object) -> bool:
         """Determine whether a payload exceeds the size threshold for external staging.
 
         Args:

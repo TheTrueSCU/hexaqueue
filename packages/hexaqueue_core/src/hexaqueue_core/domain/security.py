@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Self
+from typing import Self
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -246,7 +246,7 @@ class BoundaryAuditRecord(BaseModel):
         description="Event UTC timestamp",
     )
 
-    def to_siem_dict(self) -> dict[str, Any]:
+    def to_siem_dict(self) -> dict[str, object]:
         """Convert to SIEM-compatible structured dictionary."""
         return {
             "action": self.action,

@@ -9,7 +9,6 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -51,7 +50,7 @@ class BarrierPartition(BaseModel):
     status: str = Field(
         default="PENDING", description="Current execution state of the partition."
     )
-    payload: Any = Field(
+    payload: object = Field(
         default=None, description="Partition input arguments or output payload."
     )
     error: str | None = Field(
@@ -84,7 +83,7 @@ class BarrierResolutionSummary(BaseModel):
     state: BarrierState = Field(
         description="Terminal or active synchronization state of the barrier."
     )
-    outputs: list[Any] = Field(
+    outputs: list[object] = Field(
         default_factory=list,
         description="Ordered collection of partition output payloads.",
     )

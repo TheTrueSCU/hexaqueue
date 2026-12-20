@@ -14,7 +14,7 @@ import os
 import tomllib
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -23,7 +23,7 @@ from hexaqueue_core.domain.exceptions import HexaqueueConfigError
 logger = logging.getLogger(__name__)
 
 
-def _parse_flag_bool(val: Any) -> bool | None:
+def _parse_flag_bool(val: object) -> bool | None:
     """Normalize raw flag value or environment string into boolean or None.
 
     Args:
@@ -47,7 +47,7 @@ def _parse_flag_bool(val: Any) -> bool | None:
 
 def _lookup_flag(
     name: str,
-    flags: dict[str, Any] | None,
+    flags: dict[str, object] | None,
     use_env: bool,
 ) -> bool | None:
     """Resolve a boolean feature flag from a dictionary or environment variable.
@@ -86,7 +86,7 @@ def _lookup_flag(
 def _lookup_mcp_flag(
     flag_keys: tuple[str, ...],
     env_keys: tuple[str, ...],
-    flags: dict[str, Any] | None,
+    flags: dict[str, object] | None,
     use_env: bool,
 ) -> bool | None:
     """Resolve an MCP-specific boolean flag from dictionary or environment.
@@ -250,7 +250,7 @@ class ServerInterfaceConfig(BaseModel):
 
     def apply_feature_flags(
         self,
-        flags: dict[str, Any] | None = None,
+        flags: dict[str, object] | None = None,
         use_env: bool = True,
     ) -> Self:
         """Apply feature flags and environment variable overrides to interfaces.
@@ -384,7 +384,7 @@ class McpConfig(BaseModel):
 
     def apply_feature_flags(
         self,
-        flags: dict[str, Any] | None = None,
+        flags: dict[str, object] | None = None,
         use_env: bool = True,
     ) -> Self:
         """Apply feature flags and environment variable overrides to MCP settings.
@@ -396,7 +396,7 @@ class McpConfig(BaseModel):
         Returns:
             An updated McpConfig instance reflecting evaluated flag overrides.
         """
-        updates: dict[str, Any] = {}
+        updates: dict[str, object] = {}
 
         matched_enabled = _lookup_mcp_flag(
             ("mcp", "mcp.enabled", "feature_mcp", "interface_mcp"),

@@ -7,14 +7,13 @@ Notes/Architectural Intent:
 """
 
 from enum import StrEnum
-from typing import Any
 
 from hexastack_core.domain import Generic
 from pydantic import BaseModel, Field
 
 from hexaqueue_core.domain.fairshare import FairShareNode, FairShareTree
 from hexaqueue_core.domain.job import JobSpec, JobState
-from hexaqueue_core.domain.priority import JobPriorityCalculator
+from hexaqueue_core.domain.priority import JobPriorityCalculator, RankedJob
 from hexaqueue_core.domain.scheduling import ResourceSlotPool
 
 
@@ -35,7 +34,7 @@ class PendingReason(BaseModel):
 
     code: PendingReasonCode = Field(description="Normalized diagnostic reason code")
     message: str = Field(description="Human-readable explanation of the condition")
-    details: dict[str, Any] = Field(
+    details: dict[str, object] = Field(
         default_factory=dict, description="Diagnostic parameters and metrics"
     )
 
@@ -320,7 +319,7 @@ class SchedulerExplainabilityEngine:
         self,
         target_job: JobSpec,
         queue_position: int,
-        ranked_pending: list[Any],
+        ranked_pending: list[RankedJob],
         pool: ResourceSlotPool,
         breakdown: PriorityBreakdown,
     ) -> tuple[list[PendingReason], str | None, str]:

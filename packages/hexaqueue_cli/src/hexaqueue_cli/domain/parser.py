@@ -7,7 +7,6 @@ Notes/Architectural Intent:
 """
 
 from pathlib import Path
-from typing import Any
 
 import yaml
 
@@ -22,23 +21,25 @@ from hexaqueue_server.domain.models import RunSubmission
 
 
 def _parse_resource_override(
-    res_data: dict[str, Any] | None,
+    res_data: dict[str, object] | None,
 ) -> ResourceOverrideSpec | None:
     """Parse dictionary into ResourceOverrideSpec if present."""
     if not res_data:
         return None
-    return ResourceOverrideSpec(
-        cpus=res_data.get("cpus"),
-        ram_mb=res_data.get("ram_mb"),
-        gpus=res_data.get("gpus"),
-        gpu_model=res_data.get("gpu_model"),
-        vram_mb=res_data.get("vram_mb"),
-        scratch_mb=res_data.get("scratch_mb"),
-        walltime_seconds=res_data.get("walltime_seconds"),
+    return ResourceOverrideSpec.model_validate(
+        {
+            "cpus": res_data.get("cpus"),
+            "ram_mb": res_data.get("ram_mb"),
+            "gpus": res_data.get("gpus"),
+            "gpu_model": res_data.get("gpu_model"),
+            "vram_mb": res_data.get("vram_mb"),
+            "scratch_mb": res_data.get("scratch_mb"),
+            "walltime_seconds": res_data.get("walltime_seconds"),
+        }
     )
 
 
-def _parse_job_template(data: dict[str, Any]) -> JobTemplateSpec:
+def _parse_job_template(data: dict[str, object]) -> JobTemplateSpec:
     """Parse dictionary into JobTemplateSpec."""
     j_id = data.get("id")
     if not j_id:
@@ -62,20 +63,24 @@ def _parse_job_template(data: dict[str, Any]) -> JobTemplateSpec:
     if isinstance(collateral, str):
         collateral = [collateral]
 
-    return JobTemplateSpec(
-        id=j_id,
-        name=data.get("name"),
-        command=cmd,
-        args=data.get("args", []),
-        env=data.get("env", {}),
-        resources=_parse_resource_override(data.get("resources")),
-        tags=tags,
-        depends_on=deps,
-        collateral_ids=collateral,
+    raw_res = data.get("resources")
+    resources = _parse_resource_override(raw_res if isinstance(raw_res, dict) else None)
+    return JobTemplateSpec.model_validate(
+        {
+            "id": j_id,
+            "name": data.get("name"),
+            "command": cmd,
+            "args": data.get("args", []),
+            "env": data.get("env", {}),
+            "resources": resources,
+            "tags": tags,
+            "depends_on": deps,
+            "collateral_ids": collateral,
+        }
     )
 
 
-def _parse_group_spec(data: dict[str, Any]) -> JobGroupSpec:
+def _parse_group_spec(data: dict[str, object]) -> JobGroupSpec:
     """Recursively parse nested group dictionaries into JobGroupSpec instances."""
     g_id = data.get("id")
     if not g_id:
@@ -102,22 +107,26 @@ def _parse_group_spec(data: dict[str, Any]) -> JobGroupSpec:
         else []
     )
 
-    return JobGroupSpec(
-        id=g_id,
-        name=data.get("name"),
-        matrix=data.get("matrix", {}),
-        params=data.get("params", []),
-        env=data.get("env", {}),
-        resources=_parse_resource_override(data.get("resources")),
-        tags=tags,
-        depends_on=deps,
-        jobs=jobs,
-        groups=groups,
+    raw_res = data.get("resources")
+    resources = _parse_resource_override(raw_res if isinstance(raw_res, dict) else None)
+    return JobGroupSpec.model_validate(
+        {
+            "id": g_id,
+            "name": data.get("name"),
+            "matrix": data.get("matrix", {}),
+            "params": data.get("params", []),
+            "env": data.get("env", {}),
+            "resources": resources,
+            "tags": tags,
+            "depends_on": deps,
+            "jobs": jobs,
+            "groups": groups,
+        }
     )
 
 
 def parse_run_spec_from_dict(
-    data: dict[str, Any], base_dir: Path | None = None
+    data: dict[str, object], base_dir: Path | None = None
 ) -> RunSubmission:
     """Parse RunSubmission from a dictionary representation.
 

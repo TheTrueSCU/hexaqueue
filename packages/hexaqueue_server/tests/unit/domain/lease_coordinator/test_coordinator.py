@@ -810,10 +810,14 @@ def test_multi_pool_readiness_stays_closed_when_fallback_pool_healthy() -> None:
         pool_ids=["pool-a1", "pool-e5"],
     )
     readiness = coord.get_capacity_readiness()
-    agg_state = readiness["pool_circuit"]["state"]
+    pool_circuit = readiness["pool_circuit"]
+    assert isinstance(pool_circuit, dict)
+    agg_state = pool_circuit["state"]
     pool_ids = readiness["pool_ids"]
-    a1_state = readiness["pool_circuits"]["pool-a1"]["state"]
-    e5_state = readiness["pool_circuits"]["pool-e5"]["state"]
+    pool_circuits = readiness["pool_circuits"]
+    assert isinstance(pool_circuits, dict)
+    a1_state = pool_circuits["pool-a1"]["state"]
+    e5_state = pool_circuits["pool-e5"]["state"]
     is_ready = readiness["ready"]
     assert agg_state == "CLOSED"
     assert pool_ids == ["pool-a1", "pool-e5"]

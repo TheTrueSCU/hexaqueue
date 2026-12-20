@@ -7,6 +7,7 @@ Notes/Architectural Intent:
 """
 
 import asyncio
+from contextlib import suppress
 from pathlib import Path
 
 import typer
@@ -243,14 +244,12 @@ def status_cmd(
 
     async def _status() -> None:
         client = LocalClientAdapter(controller_url=url)
-        try:
+        with suppress(Exception):
             report = await client.get_run_status(
                 target_id, user_id=_resolve_user(client, user), elevate=admin
             )
             present_dto(report, resolved_fmt, console=console)
             return
-        except Exception:
-            pass
 
         try:
             job = await client.get_job(
@@ -430,12 +429,10 @@ def cancel_cmd(
                 console.print(f"[bold red]Error cancelling '{target_id}':[/] {e}")
                 raise typer.Exit(code=1) from e
 
-        try:
+        with suppress(Exception):
             report = await client.cancel_run(target_id, user_id=user, elevate=admin)
             console.print(f"[bold yellow]✓[/] Run '{report.run_id}' cancelled.")
             return
-        except Exception:
-            pass
 
         try:
             job = await client.cancel_job(target_id, user_id=user, elevate=admin)

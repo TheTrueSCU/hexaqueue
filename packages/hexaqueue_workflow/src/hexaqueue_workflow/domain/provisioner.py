@@ -6,9 +6,9 @@ Notes/Architectural Intent:
     guaranteed backward teardown compensations in distributed saga workflows.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,7 +29,7 @@ class InfraPlanSpec(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     plan_path: str = Field(min_length=1, description="Path to plan directory")
-    variables: dict[str, Any] = Field(
+    variables: dict[str, object] = Field(
         default_factory=dict, description="Input variables"
     )
     env: dict[str, str] = Field(
@@ -56,7 +56,7 @@ class InfraProvisionResult(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    outputs: dict[str, Any] = Field(
+    outputs: dict[str, object] = Field(
         default_factory=dict, description="Applied plan outputs"
     )
     success: bool = Field(description="Operation success status")
@@ -69,11 +69,21 @@ class InfraProvisionResult(BaseModel):
     )
 
 
+class _ProvisionerLike(Protocol):
+    async def provision(
+        self, spec: InfraPlanSpec, workdir: Path
+    ) -> InfraProvisionResult: ...
+    async def destroy(self, spec: InfraPlanSpec, workdir: Path) -> None: ...
+
+
 def create_ephemeral_infra_saga(
     spec: InfraPlanSpec,
-    provisioner: Any,
+    provisioner: _ProvisionerLike,
     workdir: Path | str,
-) -> tuple[Callable[..., Any], Callable[..., Any]]:
+) -> tuple[
+    Callable[[object], Awaitable[dict[str, object]]],
+    Callable[[object], Awaitable[None]],
+]:
     """Construct forward action and compensation callbacks for ephemeral infrastructure.
 
     Args:
@@ -86,7 +96,7 @@ def create_ephemeral_infra_saga(
     """
     target_dir = Path(workdir)
 
-    async def forward_action(ctx: Any) -> dict[str, Any]:
+    async def forward_action(ctx: object) -> dict[str, object]:
         """Apply infrastructure and publish outputs to step context."""
         result: InfraProvisionResult = await provisioner.provision(spec, target_dir)
         if not result.success:
@@ -94,7 +104,7 @@ def create_ephemeral_infra_saga(
             raise HexaqueueWorkflowError(msg)
         return result.outputs
 
-    async def backward_compensation(ctx: Any) -> None:
+    async def backward_compensation(ctx: object) -> None:
         """Destroy ephemeral infrastructure on workflow failure, abort, or teardown."""
         await provisioner.destroy(spec, target_dir)
 

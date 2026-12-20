@@ -13,7 +13,6 @@ import contextlib
 import time
 from collections import deque
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
 
 from hexastack_core.ports.notification import NotificationPriority
 
@@ -32,15 +31,11 @@ from hexaqueue_core.domain.lease import (
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.ports.logging import LogChunk
+from hexaqueue_server.domain.lease_coordinator.state import _CoordinatorBase
 
 
-class _LeaseExecutionMixin:
+class _LeaseExecutionMixin(_CoordinatorBase):
     """Worker registration, heartbeat, slice leasing, and outcome reporting mixin."""
-
-    if TYPE_CHECKING:
-
-        def __getattr__(self, name: str) -> Any:
-            raise NotImplementedError
 
     async def register_worker(self, reg: WorkerRegistration) -> None:
         """Register or update an active compute worker node.
@@ -54,7 +49,7 @@ class _LeaseExecutionMixin:
             self._worker_last_seen[reg.worker_id] = now
             self._sync_worker_idle_state(reg.worker_id, now)
 
-    def get_worker_telemetry(self, worker_id: str) -> dict[str, Any]:
+    def get_worker_telemetry(self, worker_id: str) -> dict[str, object]:
         """Return latest reported host telemetry for a registered worker.
 
         Args:
@@ -69,7 +64,7 @@ class _LeaseExecutionMixin:
         self,
         worker_id: str,
         active_lease_ids: list[str] | None = None,
-        telemetry: dict[str, Any] | None = None,
+        telemetry: dict[str, object] | None = None,
     ) -> bool:
         """Record worker pulse and automatically renew active leases.
 
@@ -443,18 +438,19 @@ class _LeaseExecutionMixin:
                     if lease.lease_id in self._active_leases:
                         self._active_leases[lease.lease_id] = lease
 
-        if (
-            task.task_type == "job"
-            and self._controller is not None
-            and hasattr(self._controller, "mark_job_running")
-        ):
-            with contextlib.suppress(Exception):
-                await self._controller.mark_job_running(
-                    job_id=task.slice_id,
-                    worker_id=worker_id,
-                )
+        if task.task_type == "job":
+            await self._mark_job_running(task.slice_id, worker_id)
 
         return lease
+
+    async def _mark_job_running(self, job_id: str, worker_id: str) -> None:
+        """Notify the scheduler controller when a job slice begins execution."""
+        if self._controller is None:
+            return
+        mark_running = getattr(self._controller, "mark_job_running", None)
+        if callable(mark_running):
+            with contextlib.suppress(Exception):
+                await mark_running(job_id=job_id, worker_id=worker_id)
 
     @staticmethod
     def _format_failure_reason(report: SliceReportPayload) -> str | None:
@@ -548,14 +544,18 @@ class _LeaseExecutionMixin:
 
             outcomes = [
                 TestOutcomeRecord(
-                    nodeid=o.get("nodeid", "unknown"),
-                    outcome=o.get("outcome", default_outcome),
+                    nodeid=str(o.get("nodeid", "unknown")),
+                    outcome=str(o.get("outcome", default_outcome)),
                     duration_seconds=float(
-                        o.get("duration_seconds", o.get("duration", 0.0))
+                        str(o.get("duration_seconds", o.get("duration", 0.0)))
                     ),
-                    stdout=o.get("stdout") or report.stdout,
-                    stderr=o.get("stderr") or report.stderr,
-                    longrepr=o.get("longrepr") or report.error_message,
+                    stdout=str(o.get("stdout") or report.stdout),
+                    stderr=str(o.get("stderr") or report.stderr),
+                    longrepr=(
+                        str(o["longrepr"])
+                        if o.get("longrepr") is not None
+                        else report.error_message
+                    ),
                 )
                 for o in report.outcomes
             ]
@@ -602,19 +602,21 @@ class _LeaseExecutionMixin:
                     asyncio.create_task(self._reconcile_autoscaler())
 
         if lease.task.task_type == "job" and self._controller is not None:
-            terminal_outcome = (
-                TerminalOutcome.COMPLETED
-                if report.exit_code == 0
-                else TerminalOutcome.FAILED
-            )
-            reason = self._format_failure_reason(report)
-            with contextlib.suppress(Exception):
-                await self._controller.update_job_outcome(
-                    job_id=lease.task.slice_id,
-                    outcome=terminal_outcome,
-                    reason=reason,
-                    walltime_seconds=report.duration_seconds,
+            update_outcome = getattr(self._controller, "update_job_outcome", None)
+            if callable(update_outcome):
+                terminal_outcome = (
+                    TerminalOutcome.COMPLETED
+                    if report.exit_code == 0
+                    else TerminalOutcome.FAILED
                 )
+                reason = self._format_failure_reason(report)
+                with contextlib.suppress(Exception):
+                    await update_outcome(
+                        job_id=lease.task.slice_id,
+                        outcome=terminal_outcome,
+                        reason=reason,
+                        walltime_seconds=report.duration_seconds,
+                    )
 
         return True
 
@@ -644,17 +646,15 @@ class _LeaseExecutionMixin:
             if reclaimed:
                 self._condition.notify_all()
 
-        if (
-            reclaimed_job_ids
-            and self._controller is not None
-            and hasattr(self._controller, "mark_job_pending")
-        ):
-            for job_id in reclaimed_job_ids:
-                with contextlib.suppress(Exception):
-                    await self._controller.mark_job_pending(
-                        job_id=job_id,
-                        reason="Lease expired; reclaimed for re-execution",
-                    )
+        if reclaimed_job_ids and self._controller is not None:
+            mark_pending = getattr(self._controller, "mark_job_pending", None)
+            if callable(mark_pending):
+                for job_id in reclaimed_job_ids:
+                    with contextlib.suppress(Exception):
+                        await mark_pending(
+                            job_id=job_id,
+                            reason="Lease expired; reclaimed for re-execution",
+                        )
 
         if reclaimed:
             self._emit_alert(

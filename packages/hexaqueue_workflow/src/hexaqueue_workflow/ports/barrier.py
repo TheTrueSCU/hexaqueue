@@ -9,7 +9,6 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 from hexaqueue_workflow.domain.barrier import (
     BarrierPartition,
@@ -30,7 +29,7 @@ class SplitJoinBarrierPort(ABC):
         run_id: str,
         step_name: str,
         partition: BarrierPartition,
-        payload: Any,
+        payload: object,
     ) -> BarrierPartition:
         """Dispatch a single partition to a target compute node.
 

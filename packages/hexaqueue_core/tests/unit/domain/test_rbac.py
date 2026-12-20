@@ -97,12 +97,17 @@ def test_redact_native_csp_fields_enforced() -> None:
         "nested": [{"private_ip": "10.0.0.5", "queue_tier": "standard"}],
     }
     redacted = redact_native_csp_fields(sample, allow_native=False)
+    assert isinstance(redacted, dict)
     for field in ("ocid", "subnet_id"):
         assert field not in redacted
-    assert "private_ip" not in redacted["nested"][0]
+    nested = redacted["nested"]
+    assert isinstance(nested, list)
+    assert isinstance(nested[0], dict)
+    assert "private_ip" not in nested[0]
     assert redacted["node_id"] == "node-1"
-    assert redacted["nested"][0]["queue_tier"] == "standard"
+    assert nested[0]["queue_tier"] == "standard"
     assert NATIVE_CSP_FIELDS
 
     unredacted = redact_native_csp_fields(sample, allow_native=True)
+    assert isinstance(unredacted, dict)
     assert unredacted["ocid"] == "ocid1.instance.oc1..secret"

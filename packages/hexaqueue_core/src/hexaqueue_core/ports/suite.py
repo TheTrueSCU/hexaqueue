@@ -7,7 +7,6 @@ Notes/Architectural Intent:
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 from hexaqueue_core.domain.group import ResourceOverrideSpec
 from hexaqueue_core.domain.resources import ResourceRequirements
@@ -25,7 +24,7 @@ class SuiteCompilerPort(ABC):
         global_env: dict[str, str] | None = None,
         global_tags: list[str] | None = None,
         global_resources: ResourceRequirements | ResourceOverrideSpec | None = None,
-        global_variables: dict[str, Any] | None = None,
+        global_variables: dict[str, object] | None = None,
     ) -> SuiteCompilationResult:
         """Compile a hierarchical SuiteSpec into a concrete SuiteCompilationResult.
 

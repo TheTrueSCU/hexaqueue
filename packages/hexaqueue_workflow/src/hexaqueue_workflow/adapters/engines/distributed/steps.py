@@ -5,7 +5,7 @@ import contextlib
 import inspect
 import traceback
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from hexaflow.domain.exceptions import WorkflowSuspended
 from hexaflow.domain.models import (
@@ -35,29 +35,15 @@ from hexaqueue_core.domain.notification import NotificationPolicy, NotificationT
 from hexaqueue_core.domain.resources import ResourceRequirements
 from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_server.domain.models import RunSubmission
+from hexaqueue_workflow.adapters.engines.distributed.state import (
+    _DistributedEngineBase,
+)
 from hexaqueue_workflow.domain.barrier import BarrierPartition
 from hexaqueue_workflow.domain.models import ArtifactReference
 
-if TYPE_CHECKING:
-    from hexaflow.ports.storage import WorkflowStateStorePort
 
-    from hexaqueue_server.ports.controller import SchedulerControllerPort
-    from hexaqueue_workflow.domain.models import DistributedWorkflowConfig
-    from hexaqueue_workflow.ports.barrier import SplitJoinBarrierPort
-    from hexaqueue_workflow.ports.staging import ArtifactStagingPort
-
-
-class _DistributedStepMixin:
+class _DistributedStepMixin(_DistributedEngineBase):
     """Mixin implementing stage/step/mapped execution and cluster dispatch."""
-
-    if TYPE_CHECKING:
-        _store: WorkflowStateStorePort
-        _controller: SchedulerControllerPort
-        _staging: ArtifactStagingPort
-        _barrier: SplitJoinBarrierPort
-        _config: DistributedWorkflowConfig
-        _submitted_runs: dict[str, set[str]]
-        _dispatcher: Any
 
     async def _execute_workflow(
         self,

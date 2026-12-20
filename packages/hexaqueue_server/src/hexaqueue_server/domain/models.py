@@ -6,7 +6,7 @@ Notes/Architectural Intent:
 """
 
 from datetime import UTC, datetime
-from typing import Any, Self
+from typing import Self
 
 from hexastack_core.domain import Generic
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -114,7 +114,7 @@ class RunStatusReport(Generic):
     outcome: RunOutcome | None = Field(
         default=None, description="Terminal outcome if DONE"
     )
-    outputs: dict[str, Any] = Field(
+    outputs: dict[str, object] = Field(
         default_factory=dict, description="Step outputs map"
     )
     owner: str = Field(default="default", description="Run owner identity")
@@ -132,7 +132,7 @@ class RunStatusReport(Generic):
 
     @model_validator(mode="before")
     @classmethod
-    def _normalize_report_fields(cls, data: Any) -> Any:
+    def _normalize_report_fields(cls, data: object) -> object:
         if isinstance(data, dict):
             d = dict(data)
             run_id = d.get("run_id") or d.get("id")
@@ -176,7 +176,7 @@ class TaskQueueJobRequest(BaseModel):
     partition_key: str | None = Field(
         default=None, description="Optional partition key for ordered worker routing"
     )
-    payload: dict[str, Any] = Field(
+    payload: dict[str, object] = Field(
         default_factory=dict, description="Task payload parameters"
     )
     priority: int = Field(default=0, description="Task execution priority")
@@ -281,7 +281,7 @@ class TaskRecordResponse(BaseModel):
     partition_key: str | None = Field(
         default=None, description="Optional partition key"
     )
-    payload: dict[str, Any] = Field(
+    payload: dict[str, object] = Field(
         default_factory=dict, description="Task payload parameters"
     )
     priority: int = Field(default=0, description="Task execution priority")

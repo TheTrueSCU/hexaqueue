@@ -6,8 +6,6 @@ Notes/Architectural Intent:
     adapters can dispatch unambiguously on ``(type(result), output_format)``.
 """
 
-from typing import Any
-
 from hexastack_core.domain import Generic
 from pydantic import ConfigDict, Field
 
@@ -107,8 +105,8 @@ class WorkflowStateReport(Generic):
     """
 
     model_config = ConfigDict(frozen=True)
-    state: Any = Field(description="Workflow execution state")
-    checkpoints: list[Any] = Field(
+    state: object = Field(description="Workflow execution state")
+    checkpoints: list[object] = Field(
         default_factory=list, description="Workflow step checkpoints"
     )
 

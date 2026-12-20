@@ -142,11 +142,12 @@ def _unpack_slice_coverage(reports: list["SliceOutcomeReport"]) -> None:
         if rep.coverage_data and "sqlite_b64" in rep.coverage_data:
             cov_path = Path(f".coverage.hq.{rep.slice_id}")
             if rep.provider != "LOCAL" or not cov_path.exists():
-                cov_bytes = base64.b64decode(rep.coverage_data["sqlite_b64"])
+                cov_bytes = base64.b64decode(str(rep.coverage_data["sqlite_b64"]))
                 cov_path.write_bytes(cov_bytes)
+            remote_root = rep.coverage_data.get("workspace_root")
             _normalize_coverage_sqlite_paths(
                 cov_path,
-                remote_root=rep.coverage_data.get("workspace_root"),
+                remote_root=str(remote_root) if remote_root is not None else None,
             )
 
 

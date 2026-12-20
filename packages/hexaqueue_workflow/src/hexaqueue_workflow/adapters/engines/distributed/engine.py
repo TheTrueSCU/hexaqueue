@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from hexaflow.adapters.storage.in_memory import InMemoryStateStore
 from hexaflow.domain.exceptions import (
     StepNotFoundError,
     WorkflowAborted,
@@ -31,20 +30,11 @@ from hexaflow.domain.state import (
 )
 from hexaflow.ports.engine import WorkflowEnginePort
 from hexaflow.ports.storage import WorkflowStateStorePort
-from hexastack_core.adapters.storage.in_memory import InMemoryStorage
 from hexastack_core.ports.storage import StoragePort
 
-from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
 from hexaqueue_core.infra.notification import NotificationDispatcher
-from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
 from hexaqueue_server.ports.controller import SchedulerControllerPort
-from hexaqueue_workflow.adapters.barrier.grpc import (
-    GrpcSplitJoinBarrierAdapter,
-)
 from hexaqueue_workflow.adapters.engines.distributed.steps import _DistributedStepMixin
-from hexaqueue_workflow.adapters.staging.storage import (
-    StoragePortArtifactStagingAdapter,
-)
 from hexaqueue_workflow.domain.models import (
     ArtifactReference,
     DistributedWorkflowConfig,
@@ -95,25 +85,15 @@ class HexaqueueDistributedEngine(_DistributedStepMixin, WorkflowEnginePort):
             barrier: Split/join barrier synchronization adapter.
             notification_dispatcher: NotificationDispatcher instance.
         """
-        self._config = config or DistributedWorkflowConfig()
-        self._dispatcher = notification_dispatcher or NotificationDispatcher(
-            notification_port=None
+        super().__init__(
+            controller=controller,
+            staging=staging,
+            state_store=state_store,
+            storage=storage,
+            config=config,
+            barrier=barrier,
+            notification_dispatcher=notification_dispatcher,
         )
-        self._controller = controller or LocalSchedulerControllerAdapter(
-            queue=InMemoryJobQueueAdapter(),
-            notification_dispatcher=self._dispatcher,
-        )
-        self._store = state_store or InMemoryStateStore()
-        self._barrier = barrier or GrpcSplitJoinBarrierAdapter()
-        self._submitted_runs: dict[str, set[str]] = {}
-
-        if staging is not None:
-            self._staging = staging
-        else:
-            storage_backend = storage or InMemoryStorage()
-            self._staging = StoragePortArtifactStagingAdapter(
-                storage=storage_backend, config=self._config
-            )
 
     def run(
         self,

@@ -7,7 +7,7 @@ Notes/Architectural Intent:
 """
 
 from datetime import UTC, datetime
-from typing import Any, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -60,7 +60,7 @@ class ArtifactReference(BaseModel):
             raise ValueError(msg)
         return self
 
-    def to_envelope(self) -> dict[str, Any]:
+    def to_envelope(self) -> dict[str, object]:
         """Convert artifact reference into a serializable envelope dictionary.
 
         Returns:
@@ -76,7 +76,7 @@ class ArtifactReference(BaseModel):
         }
 
     @classmethod
-    def from_envelope(cls, data: dict[str, Any]) -> "ArtifactReference":
+    def from_envelope(cls, data: dict[str, object]) -> "ArtifactReference":
         """Reconstruct ArtifactReference from an envelope dictionary.
 
         Args:
@@ -99,16 +99,18 @@ class ArtifactReference(BaseModel):
             else datetime.now(UTC)
         )
 
-        return cls(
-            storage_uri=data["storage_uri"],
-            size_bytes=data["size_bytes"],
-            content_hash=data.get("content_hash"),
-            mime_type=data.get("mime_type", "application/octet-stream"),
-            staged_at=staged_at,
+        return cls.model_validate(
+            {
+                "storage_uri": data["storage_uri"],
+                "size_bytes": data["size_bytes"],
+                "content_hash": data.get("content_hash"),
+                "mime_type": data.get("mime_type", "application/octet-stream"),
+                "staged_at": staged_at,
+            }
         )
 
     @staticmethod
-    def is_artifact_envelope(data: Any) -> bool:
+    def is_artifact_envelope(data: object) -> bool:
         """Check whether an arbitrary object is an artifact reference envelope.
 
         Args:

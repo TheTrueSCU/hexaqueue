@@ -1,6 +1,6 @@
 """Run, suite, and job lifecycle CQRS contracts."""
 
-from typing import Any, Self
+from typing import Self
 from uuid import uuid4
 
 from hexastack_core.domain import Command
@@ -35,7 +35,7 @@ _ALLOWED_JOB_KEYS: frozenset[str] = frozenset(
 )
 
 
-def _normalize_run_spec(d: dict[str, Any]) -> tuple[RunSpec, str]:
+def _normalize_run_spec(d: dict[str, object]) -> tuple[RunSpec, str]:
     """Extract or construct RunSpec from raw workflow or job dictionary.
 
     Args:
@@ -52,7 +52,11 @@ def _normalize_run_spec(d: dict[str, Any]) -> tuple[RunSpec, str]:
         d.pop("description", None)
         d.pop("version", None)
         d.pop("initial_inputs", None)
-        spec = RunSpec(id=run_id, name=run_name, tags=d.pop("tags", ["workflow"]))
+        raw_tags = d.pop("tags", ["workflow"])
+        tags = (
+            [str(t) for t in raw_tags] if isinstance(raw_tags, list) else ["workflow"]
+        )
+        spec = RunSpec(id=run_id, name=run_name, tags=tags)
         return spec, run_id
 
     d.pop("workflow_name", None)
@@ -63,11 +67,12 @@ def _normalize_run_spec(d: dict[str, Any]) -> tuple[RunSpec, str]:
     if isinstance(spec_obj, RunSpec):
         return spec_obj, spec_obj.id
     if isinstance(spec_obj, dict):
-        return spec_obj, str(spec_obj.get("id") or f"run-{uuid4().hex[:8]}")
-    return spec_obj, f"run-{uuid4().hex[:8]}"
+        parsed = RunSpec.model_validate(spec_obj)
+        return parsed, parsed.id
+    return RunSpec.model_validate(spec_obj), f"run-{uuid4().hex[:8]}"
 
 
-def _normalize_dependencies(raw_deps: Any) -> dict[str, list[str]]:
+def _normalize_dependencies(raw_deps: object) -> dict[str, list[str]]:
     """Convert parent/child dependency list into adjacency dictionary.
 
     Args:
@@ -77,7 +82,12 @@ def _normalize_dependencies(raw_deps: Any) -> dict[str, list[str]]:
         Child -> parents adjacency mapping dictionary.
     """
     if not isinstance(raw_deps, list):
-        return raw_deps or {}
+        if isinstance(raw_deps, dict):
+            return {
+                str(k): [str(p) for p in v] if isinstance(v, list) else []
+                for k, v in raw_deps.items()
+            }
+        return {}
     norm_deps: dict[str, list[str]] = {}
     for item in raw_deps:
         if isinstance(item, dict):
@@ -88,7 +98,7 @@ def _normalize_dependencies(raw_deps: Any) -> dict[str, list[str]]:
     return norm_deps
 
 
-def _normalize_jobs(raw_jobs: Any, run_id: str) -> list[Any]:
+def _normalize_jobs(raw_jobs: object, run_id: str) -> list[object]:
     """Ensure constituent jobs define required run_id and command fields.
 
     Args:
@@ -100,7 +110,7 @@ def _normalize_jobs(raw_jobs: Any, run_id: str) -> list[Any]:
     """
     if not isinstance(raw_jobs, list):
         return []
-    norm_jobs: list[Any] = []
+    norm_jobs: list[object] = []
     for j in raw_jobs:
         if isinstance(j, dict):
             j_copy = dict(j)
@@ -140,7 +150,7 @@ class SubmitRunCommand(Command):
 
     @model_validator(mode="before")
     @classmethod
-    def _normalize_workflow_or_spec(cls, data: Any) -> Any:
+    def _normalize_workflow_or_spec(cls, data: object) -> object:
         """Normalize workflow submissions into structured SubmitRunCommand payloads."""
         if not isinstance(data, dict):
             return data

@@ -3,7 +3,6 @@
 import contextlib
 import time
 from collections.abc import Callable, Sequence
-from typing import Any
 
 from hexastack_core.adapters.circuit_breaker.in_memory import InMemoryCircuitBreaker
 from hexastack_core.ports.circuit_breaker import CircuitBreakerPort, CircuitState
@@ -35,7 +34,7 @@ class BudgetAwareInstancePoolAutoscaler:
         circuit_cooldown_seconds: float = 300.0,
         circuit_breaker: CircuitBreakerPort | None = None,
         credit_pacing: CreditPacingPolicy | None = None,
-        alert_callback: Callable[..., Any] | None = None,
+        alert_callback: Callable[..., object] | None = None,
     ) -> None:
         """Initialize autoscaler engine.
 
@@ -78,7 +77,7 @@ class BudgetAwareInstancePoolAutoscaler:
         self._budget_alert_states: dict[str, str] = {}
         self._alert_callback = alert_callback
 
-    def set_alert_callback(self, callback: Callable[..., Any] | None) -> None:
+    def set_alert_callback(self, callback: Callable[..., object] | None) -> None:
         """Attach an operational alert callback (e.g. NotificationDispatcher.dispatch_ops_alert)."""
         self._alert_callback = callback
 
@@ -168,7 +167,7 @@ class BudgetAwareInstancePoolAutoscaler:
 
     def get_pool_circuit_status(
         self, pool_id: str, now: float | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Return current circuit-breaker state for a governed pool.
 
         Args:

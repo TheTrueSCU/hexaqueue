@@ -1,7 +1,6 @@
 """Cluster health, scheduling, node, and metrics CQRS contracts."""
 
 from datetime import UTC, datetime
-from typing import Any
 
 from hexastack_core.domain import Command, Generic, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -348,7 +347,7 @@ class ClusterMetricsReport(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    dlq_trends: list[dict[str, Any]] = Field(
+    dlq_trends: list[dict[str, object]] = Field(
         default_factory=list, description="Dead-letter queue retry failure trends"
     )
     error_rate_by_classification: dict[str, float] = Field(

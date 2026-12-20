@@ -13,7 +13,6 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
-from typing import Any
 
 from hexaqueue_core.domain.settings import (
     ClusterSettingRecord,
@@ -96,7 +95,7 @@ class ClusterSettingsPort(ABC):
     async def resolve_namespace(
         self,
         namespace: str,
-        env_defaults: Mapping[str, Any],
+        env_defaults: Mapping[str, object],
         *,
         precedence: SettingsPrecedenceMode | None = None,
         secret_keys: Collection[str] | None = None,
@@ -134,9 +133,9 @@ class ClusterSettingsPort(ABC):
     async def save_namespace(
         self,
         namespace: str,
-        values: Mapping[str, Any],
+        values: Mapping[str, object],
         *,
-        env_defaults: Mapping[str, Any] | None = None,
+        env_defaults: Mapping[str, object] | None = None,
         updated_by: str = "system",
         secret_keys: Collection[str] | None = None,
         encryption_key: str | None = None,

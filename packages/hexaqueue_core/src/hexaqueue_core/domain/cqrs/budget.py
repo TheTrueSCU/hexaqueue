@@ -1,7 +1,5 @@
 """Tenant budget settlement and reporting CQRS contracts."""
 
-from typing import Any
-
 from hexastack_core.domain import Command, Query
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -128,7 +126,7 @@ class BudgetReportResponse(BaseModel):
     burn_rate_credits_per_hour: float = Field(
         default=0.0, description="Average burn rate in credits per hour"
     )
-    by_tenant: list[dict[str, Any]] = Field(
+    by_tenant: list[dict[str, object]] = Field(
         default_factory=list,
         description="Per-tenant aggregated spend and resource breakdown",
     )

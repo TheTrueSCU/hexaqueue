@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from enum import IntFlag, StrEnum, auto
-from typing import Any, Literal
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from hexastack_core.ports.notification import NotificationPriority
@@ -71,9 +71,7 @@ class NotificationTrigger(IntFlag):
     ALL = SUBMITTED | STARTED | RESUMED | TERMINAL
 
     @classmethod
-    def parse(
-        cls, value: str | int | NotificationTrigger | list[Any]
-    ) -> NotificationTrigger:
+    def parse(cls, value: object) -> NotificationTrigger:
         """Parse arbitrary user input (string, int, list, or enum) into a NotificationTrigger flag.
 
         Args:
@@ -171,7 +169,7 @@ class NotificationPolicy(BaseModel):
 
     @field_validator("triggers", mode="before")
     @classmethod
-    def _validate_triggers(cls, value: Any) -> NotificationTrigger:
+    def _validate_triggers(cls, value: object) -> NotificationTrigger:
         """Coerce strings, ints, and lists into a validated NotificationTrigger flag."""
         return NotificationTrigger.parse(value)
 
@@ -307,7 +305,7 @@ class UserNotificationPreferences(BaseModel):
 
     @field_validator("run_triggers", "job_triggers", mode="before")
     @classmethod
-    def _validate_triggers(cls, value: Any) -> NotificationTrigger:
+    def _validate_triggers(cls, value: object) -> NotificationTrigger:
         """Coerce strings, ints, and lists into a validated NotificationTrigger flag."""
         return NotificationTrigger.parse(value)
 
@@ -419,7 +417,7 @@ class NotificationRoutingConfig(BaseModel):
 
     @field_validator("run_triggers", "job_triggers", mode="before")
     @classmethod
-    def _validate_default_triggers(cls, value: Any) -> NotificationTrigger:
+    def _validate_default_triggers(cls, value: object) -> NotificationTrigger:
         """Coerce strings, ints, and lists into a validated NotificationTrigger flag."""
         return NotificationTrigger.parse(value)
 

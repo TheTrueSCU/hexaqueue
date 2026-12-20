@@ -10,7 +10,7 @@ Notes/Architectural Intent:
 
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, Self
+from typing import Self
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -223,7 +223,7 @@ class SliceReportPayload(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    coverage_data: dict[str, Any] | None = Field(
+    coverage_data: dict[str, object] | None = Field(
         default=None, description="Inline coverage dictionary"
     )
     coverage_object_key: str | None = Field(
@@ -237,7 +237,7 @@ class SliceReportPayload(BaseModel):
     )
     exit_code: int = Field(default=0, description="Process exit code")
     lease_id: str = Field(description="Associated lease identifier")
-    outcomes: list[dict[str, Any]] = Field(
+    outcomes: list[dict[str, object]] = Field(
         default_factory=list, description="Granular test outcome records"
     )
     slice_id: str = Field(description="Slice identifier")
@@ -285,7 +285,7 @@ class SliceOutcomeResponse(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    coverage_data: dict[str, Any] | None = None
+    coverage_data: dict[str, object] | None = None
     duration_seconds: float = Field(default=0.0, ge=0.0)
     is_free_tier: bool = True
     outcomes: list[TestOutcomeRecord] = Field(default_factory=list)

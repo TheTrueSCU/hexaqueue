@@ -18,8 +18,8 @@ import logging
 import os
 import tomllib
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,7 +28,7 @@ from hexaqueue_core.utils.imports import optional_dependency
 logger = logging.getLogger(__name__)
 
 
-def parse_bool(val: Any, default: bool = False) -> bool:
+def parse_bool(val: object, default: bool = False) -> bool:
     """Parse string or boolean value to boolean.
 
     Args:
@@ -55,8 +55,8 @@ def parse_bool(val: Any, default: bool = False) -> bool:
 
 
 def resolve_cost_preference(
-    paid: Any = None,
-    free_tier: Any = None,
+    paid: object = None,
+    free_tier: object = None,
     source: str = "configuration",
 ) -> bool | None:
     """Resolve conflict between paid and free flags, defaulting to free tier.
@@ -240,7 +240,7 @@ class HexaqueueProjectConfig(BaseModel):
     ssh_user: str = Field(default="hexaqueue-ci")
 
 
-def _parse_toml_config(path: Path) -> dict[str, Any]:
+def _parse_toml_config(path: Path) -> dict[str, object]:
     """Parse [tool.hexaqueue] section from a pyproject.toml file."""
     try:
         content = path.read_text(encoding="utf-8")
@@ -251,7 +251,7 @@ def _parse_toml_config(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _parse_yaml_config(path: Path) -> dict[str, Any]:
+def _parse_yaml_config(path: Path) -> dict[str, object]:
     """Parse hexaqueue.yaml configuration file using PyYAML when available."""
     yaml_mod = optional_dependency("yaml")
     if yaml_mod is not None:
@@ -321,7 +321,7 @@ def load_project_config(
     if path is None:
         return HexaqueueProjectConfig()
 
-    raw_data: dict[str, Any] = {}
+    raw_data: dict[str, object] = {}
     if path.suffix.lower() == ".toml":
         raw_data = _parse_toml_config(path)
     elif path.suffix.lower() in (".yaml", ".yml"):
@@ -330,10 +330,13 @@ def load_project_config(
     # Normalize profile sub-dicts into HexaqueueProfileConfig if present
     profiles_raw = raw_data.get("profiles", {})
     profiles: dict[str, HexaqueueProfileConfig] = {}
-    for prof_name, prof_dict in profiles_raw.items():
-        if isinstance(prof_dict, dict):
-            with contextlib.suppress(Exception):
-                profiles[prof_name] = HexaqueueProfileConfig.model_validate(prof_dict)
+    if isinstance(profiles_raw, dict):
+        for prof_name, prof_dict in profiles_raw.items():
+            if isinstance(prof_dict, dict):
+                with contextlib.suppress(Exception):
+                    profiles[prof_name] = HexaqueueProfileConfig.model_validate(
+                        prof_dict
+                    )
 
     base_args = {k: v for k, v in raw_data.items() if k != "profiles"}
     with contextlib.suppress(Exception):
@@ -345,7 +348,7 @@ def load_project_config(
 
 
 def _apply_profile(
-    values: dict[str, Any], cfg: HexaqueueProjectConfig, target_profile: str | None
+    values: dict[str, object], cfg: HexaqueueProjectConfig, target_profile: str | None
 ) -> None:
     """Overlay active profile configuration onto values dict, falling back to base defaults."""
     if not (target_profile and target_profile in cfg.profiles):
@@ -360,7 +363,7 @@ def _apply_profile(
                 values[k] = v
 
 
-def _apply_env_overrides(values: dict[str, Any], env: dict[str, str]) -> None:
+def _apply_env_overrides(values: dict[str, object], env: dict[str, str]) -> None:
     """Overlay environment variables onto values dict."""
     if "HEXAQUEUE_SERVER_URL" in env:
         values["server_url"] = env["HEXAQUEUE_SERVER_URL"]
@@ -403,13 +406,21 @@ def _apply_env_overrides(values: dict[str, Any], env: dict[str, str]) -> None:
         values["free_tier"] = cost_override
 
     if "HEXAQUEUE_WORKER_IMAGE" in env:
+        existing_container = values["container"]
+        runtime = (
+            existing_container.runtime
+            if isinstance(existing_container, HexaqueueContainerConfig)
+            else "auto"
+        )
         values["container"] = HexaqueueContainerConfig(
             image=env["HEXAQUEUE_WORKER_IMAGE"],
-            runtime=values["container"].runtime,
+            runtime=runtime,
         )
 
 
-def _apply_cli_overrides(values: dict[str, Any], overrides: dict[str, Any]) -> None:
+def _apply_cli_overrides(
+    values: dict[str, object], overrides: dict[str, object]
+) -> None:
     """Overlay explicit CLI option overrides onto values dict."""
     for str_key in (
         "api_token",
@@ -428,7 +439,7 @@ def _apply_cli_overrides(values: dict[str, Any], overrides: dict[str, Any]) -> N
     for int_key in ("remote_port", "slices", "ssh_port"):
         if int_key in overrides:
             with contextlib.suppress(ValueError):
-                values[int_key] = int(overrides[int_key])
+                values[int_key] = int(str(overrides[int_key]))
     if "fallback" in overrides:
         values["fallback"] = parse_bool(overrides["fallback"], default=True)
 
@@ -443,9 +454,15 @@ def _apply_cli_overrides(values: dict[str, Any], overrides: dict[str, Any]) -> N
     if "container" in overrides and parse_bool(overrides["container"]):
         values["mode"] = "container"
     if "worker_image" in overrides:
+        existing_container = values["container"]
+        runtime = (
+            existing_container.runtime
+            if isinstance(existing_container, HexaqueueContainerConfig)
+            else "auto"
+        )
         values["container"] = HexaqueueContainerConfig(
-            image=overrides["worker_image"],
-            runtime=values["container"].runtime,
+            image=str(overrides["worker_image"]),
+            runtime=runtime,
         )
 
 
@@ -453,7 +470,7 @@ def resolve_runner_config(
     project_config: HexaqueueProjectConfig | None = None,
     profile: str | None = None,
     env: dict[str, str] | None = None,
-    cli_overrides: dict[str, Any] | None = None,
+    cli_overrides: Mapping[str, object] | None = None,
 ) -> HexaqueueProfileConfig:
     """Resolve layered runner configuration across defaults, file, profile, env, and CLI.
 
@@ -476,7 +493,7 @@ def resolve_runner_config(
     overrides = {k: v for k, v in (cli_overrides or {}).items() if v is not None}
 
     # 1. Start with base project config
-    values: dict[str, Any] = {
+    values: dict[str, object] = {
         "api_token": cfg.api_token,
         "container": cfg.container.model_copy(),
         "fallback": cfg.fallback,

@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -155,12 +155,10 @@ class HttpCollateralServiceAdapter(CollateralServicePort):
 
         if response.status_code >= 400:
             detail = response.text
-            try:
+            with suppress(ValueError):
                 body = response.json()
                 if isinstance(body, dict) and "detail" in body:
                     detail = str(body["detail"])
-            except Exception:  # noqa: BLE001
-                pass
             msg = f"Remote collateral error ({response.status_code}): {detail}"
             raise HexaqueueError(msg)
         if not response.content:

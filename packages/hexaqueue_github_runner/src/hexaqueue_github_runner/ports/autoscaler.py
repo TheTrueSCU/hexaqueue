@@ -6,7 +6,6 @@ Notes/Architectural Intent:
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_github_runner.domain.events import GitHubWorkflowJobPayload
@@ -57,7 +56,7 @@ class GitHubRunnerAutoscalerPort(ABC):
         """
 
     @abstractmethod
-    def get_warm_pool_status(self, pool_id: str) -> dict[str, Any]:
+    def get_warm_pool_status(self, pool_id: str) -> dict[str, object]:
         """Query real-time metrics and capacity for a specific warm pool.
 
         Args:

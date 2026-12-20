@@ -186,7 +186,6 @@ ignore = [
     "S104",   # Possible binding to all interfaces
     "S106",   # Possible hardcoded password argument
     "S108",   # Probable insecure usage of temp directory
-    "S110",   # try-except-pass detected
     "S603",   # Subprocess call with dynamic inputs
     "S607",   # Starting process with partial path
     "UP040",  # Type alias uses TypeAlias

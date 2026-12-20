@@ -41,12 +41,12 @@ def _probe_host_reachability(
     if not host or not host.strip():
         return False, 0.0
     start = time.perf_counter()
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            elapsed_ms = (time.perf_counter() - start) * 1000.0
-            return True, elapsed_ms
-    except Exception:
-        pass
+    with (
+        contextlib.suppress(Exception),
+        socket.create_connection((host, port), timeout=timeout),
+    ):
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return True, elapsed_ms
     return False, 0.0
 
 
@@ -70,28 +70,27 @@ def _probe_health(
     if not health_url.startswith(("http://", "https://")):
         return False, None, 0.0
     start = time.perf_counter()
-    try:
-        req = urllib.request.Request(  # noqa: S310
-            health_url, headers={"User-Agent": "hexaqueue-cli"}
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+    # Health endpoint unreachable or returned invalid response; report unhealthy.
+    with contextlib.suppress(Exception):
+        try:
+            req = urllib.request.Request(  # noqa: S310
+                health_url, headers={"User-Agent": "hexaqueue-cli"}
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                elapsed_ms = (time.perf_counter() - start) * 1000.0
+                if resp.status == 200:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    return True, payload, elapsed_ms
+        except urllib.error.HTTPError as exc:
             elapsed_ms = (time.perf_counter() - start) * 1000.0
-            if resp.status == 200:
-                payload = json.loads(resp.read().decode("utf-8"))
-                return True, payload, elapsed_ms
-    except urllib.error.HTTPError as exc:
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
-        if is_readiness and exc.code == 503:
-            with contextlib.suppress(Exception):
-                payload = json.loads(exc.read().decode("utf-8"))
-                return False, payload, elapsed_ms
-            return False, None, elapsed_ms
-        if is_readiness and exc.code == 404:
-            base_url = stripped.removesuffix("/health/ready")
-            return _probe_health(f"{base_url}/health", timeout=timeout)
-    except Exception:
-        # Health endpoint unreachable or returned invalid response; report unhealthy.
-        pass
+            if is_readiness and exc.code == 503:
+                with contextlib.suppress(Exception):
+                    payload = json.loads(exc.read().decode("utf-8"))
+                    return False, payload, elapsed_ms
+                return False, None, elapsed_ms
+            if is_readiness and exc.code == 404:
+                base_url = stripped.removesuffix("/health/ready")
+                return _probe_health(f"{base_url}/health", timeout=timeout)
     return False, None, 0.0
 
 
@@ -127,7 +126,8 @@ def _find_ssh_tunnel_pids(port: int = 8000) -> list[int]:
     """
     pids: list[int] = []
     needle = f"-L {port}:"
-    try:
+    # pgrep unavailable or errored; return empty PID list.
+    with contextlib.suppress(Exception):
         proc = subprocess.run(
             ["pgrep", "-f", f"ssh.*{needle}"],
             capture_output=True,
@@ -139,9 +139,6 @@ def _find_ssh_tunnel_pids(port: int = 8000) -> list[int]:
                 cleaned = line.strip()
                 if cleaned.isdigit():
                     pids.append(int(cleaned))
-    except Exception:
-        # pgrep unavailable or errored; return empty PID list.
-        pass
     return pids
 
 
@@ -452,7 +449,7 @@ def _read_ssh_config_entries(ssh_cfg: Path) -> list[dict[str, Any]]:
                     _apply_ssh_directive(key, val, current_entry)
         if "host" in current_entry:
             candidates.append(current_entry)
-    except Exception:
+    except Exception:  # noqa: S110
         # Ignore malformed or unreadable SSH config files during discovery.
         pass
     return candidates
@@ -529,7 +526,7 @@ def _discover_from_profiles(seen_hosts: set[str]) -> list[dict[str, Any]]:
                         "ssh_port": prof_val.ssh_port or 22,
                     }
                 )
-    except Exception:
+    except Exception:  # noqa: S110
         # Ignore missing or invalid project config during host discovery.
         pass
     return results

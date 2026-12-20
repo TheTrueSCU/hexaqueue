@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from enum import IntFlag, StrEnum
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -600,14 +599,14 @@ class AuditLogEntry(BaseModel):
     )
     outcome: str = Field(..., pattern="^(allow|deny)$", description="Decision outcome")
     reason: str = Field(default="", description="Human-readable decision rationale")
-    metadata: dict[str, Any] = Field(
+    metadata: dict[str, object] = Field(
         default_factory=dict, description="Non-secret contextual attributes"
     )
 
 
 def redact_native_csp_fields(
-    payload: Any, *, allow_native: bool, extra_fields: Iterable[str] = ()
-) -> Any:
+    payload: object, *, allow_native: bool, extra_fields: Iterable[str] = ()
+) -> object:
     """Recursively strip native CSP fields from serialized DTOs unless authorized.
 
     Args:

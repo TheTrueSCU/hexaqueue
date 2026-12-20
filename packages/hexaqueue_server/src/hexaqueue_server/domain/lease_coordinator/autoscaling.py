@@ -14,7 +14,6 @@ import os
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
 
 from hexaqueue_core.domain.lease import (
     WorkerRegistration,
@@ -25,6 +24,7 @@ from hexaqueue_core.domain.pool import (
     ClusterScalingSnapshot,
     InstancePoolState,
 )
+from hexaqueue_server.domain.lease_coordinator.state import _CoordinatorBase
 
 _CIRCUIT_RANK: dict[str, int] = {
     "CLOSED": 0,
@@ -34,8 +34,8 @@ _CIRCUIT_RANK: dict[str, int] = {
 
 
 def _merge_priority_circuits(
-    pool_circuits: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
+    pool_circuits: dict[str, dict[str, object]],
+) -> dict[str, object]:
     """Return the healthiest circuit breaker summary across ordered fallback pools."""
     if not pool_circuits:
         return {
@@ -48,34 +48,17 @@ def _merge_priority_circuits(
         pool_circuits.values(),
         key=lambda c: (
             _CIRCUIT_RANK.get(str(c.get("state", "CLOSED")).upper(), 0),
-            float(c.get("retry_after_seconds", 0.0)),
+            float(str(c.get("retry_after_seconds", 0.0))),
         ),
     )
 
 
-class _ScalingMixin:
+class _ScalingMixin(_CoordinatorBase):
     """Autoscaler reconciliation, pool readiness, and scaling snapshot mixin."""
-
-    if TYPE_CHECKING:
-
-        def __getattr__(self, name: str) -> Any:
-            raise NotImplementedError
-
-    def _sync_worker_idle_state(
-        self, worker_id: str, now: datetime | None = None
-    ) -> None:
-        """Update idle-start timestamp for ``worker_id`` based on active leases."""
-        has_active = any(
-            lse.worker_id == worker_id for lse in self._active_leases.values()
-        )
-        if has_active:
-            self._worker_idle_since.pop(worker_id, None)
-        else:
-            self._worker_idle_since.setdefault(worker_id, now or datetime.now(UTC))
 
     def get_worker_ttl_metadata(
         self, worker_id: str, now: datetime | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Compute worker classification, idle scale-down TTL, and heartbeat expiry.
 
         Args:
@@ -156,7 +139,7 @@ class _ScalingMixin:
         return workers
 
     @property
-    def autoscaler(self) -> Any:
+    def autoscaler(self) -> object:
         """Return the attached instance pool autoscaler, if configured."""
         return self._autoscaler
 
@@ -173,7 +156,7 @@ class _ScalingMixin:
         """Return whether an instance pool autoscaler is registered."""
         return self._autoscaler is not None and bool(self._effective_pool_ids())
 
-    def get_capacity_readiness(self) -> dict[str, Any]:
+    def get_capacity_readiness(self) -> dict[str, object]:
         """Evaluate current worker and burst-pool capacity readiness.
 
         Returns:
@@ -186,12 +169,17 @@ class _ScalingMixin:
         pending = self.pending_count
         active = self.active_lease_count
         pool_ids = self._effective_pool_ids()
-        pool_circuits: dict[str, dict[str, Any]] = {}
-        if self._autoscaler is not None and hasattr(
-            self._autoscaler, "get_pool_circuit_status"
-        ):
+        pool_circuits: dict[str, dict[str, object]] = {}
+        get_status = (
+            getattr(self._autoscaler, "get_pool_circuit_status", None)
+            if self._autoscaler is not None
+            else None
+        )
+        if callable(get_status):
             for pid in pool_ids:
-                pool_circuits[pid] = self._autoscaler.get_pool_circuit_status(pid)
+                status = get_status(pid)
+                if isinstance(status, dict):
+                    pool_circuits[pid] = status
 
         if (
             self._pool_id is not None
@@ -242,17 +230,17 @@ class _ScalingMixin:
 
     def _log_autoscaler_decision(
         self,
-        decision: Any,
+        decision: object,
         pending: int,
         active: int,
     ) -> None:
         """Emit structured info log when an autoscaler decision takes an action."""
         if (
             self._logger is not None
-            and decision is not None
-            and getattr(decision, "action", "NOOP") != "NOOP"
+            and isinstance(decision, AutoscalerDecision)
+            and decision.action != "NOOP"
         ):
-            pid = getattr(decision, "pool_id", self._pool_id)
+            pid = decision.pool_id
             self._logger.info(
                 f"Autoscaler decision for pool {pid}",
                 extra={
@@ -268,16 +256,15 @@ class _ScalingMixin:
 
     def _any_pool_half_open(self) -> bool:
         """Return True if any configured burst pool circuit is in HALF_OPEN state."""
-        if self._autoscaler is None or not hasattr(
-            self._autoscaler, "get_pool_circuit_status"
-        ):
+        if self._autoscaler is None:
+            return False
+        get_status = getattr(self._autoscaler, "get_pool_circuit_status", None)
+        if not callable(get_status):
             return False
         pool_ids = self._effective_pool_ids()
         return any(
-            str(
-                self._autoscaler.get_pool_circuit_status(pid).get("state", "CLOSED")
-            ).upper()
-            == "HALF_OPEN"
+            isinstance(status := get_status(pid), dict)
+            and str(status.get("state", "CLOSED")).upper() == "HALF_OPEN"
             for pid in pool_ids
         )
 
@@ -296,9 +283,11 @@ class _ScalingMixin:
             pid in started_map for pid in pool_ids
         ):
             return True
-        if hasattr(self._autoscaler, "get_pool_circuit_status"):
+        get_status = getattr(self._autoscaler, "get_pool_circuit_status", None)
+        if callable(get_status):
             return any(
-                self._autoscaler.get_pool_circuit_status(pid).get("state") != "CLOSED"
+                isinstance(status := get_status(pid), dict)
+                and status.get("state") != "CLOSED"
                 for pid in pool_ids
             )
         return False
@@ -429,22 +418,24 @@ class _ScalingMixin:
                     leased_event.set()
 
         if self._controller is not None:
-            for jid in pending_job_ids:
-                with contextlib.suppress(Exception):
-                    await self._controller.update_job_outcome(
-                        job_id=jid,
-                        outcome=TerminalOutcome.CANCELLED,
-                        reason=reason,
-                        walltime_seconds=0.0,
-                    )
-            for jid in active_job_ids:
-                with contextlib.suppress(Exception):
-                    await self._controller.update_job_outcome(
-                        job_id=jid,
-                        outcome=TerminalOutcome.CANCELLED,
-                        reason=reason,
-                        walltime_seconds=1.0,
-                    )
+            update_outcome = getattr(self._controller, "update_job_outcome", None)
+            if callable(update_outcome):
+                for jid in pending_job_ids:
+                    with contextlib.suppress(Exception):
+                        await update_outcome(
+                            job_id=jid,
+                            outcome=TerminalOutcome.CANCELLED,
+                            reason=reason,
+                            walltime_seconds=0.0,
+                        )
+                for jid in active_job_ids:
+                    with contextlib.suppress(Exception):
+                        await update_outcome(
+                            job_id=jid,
+                            outcome=TerminalOutcome.CANCELLED,
+                            reason=reason,
+                            walltime_seconds=1.0,
+                        )
 
         return pending_cnt + active_cnt
 
@@ -463,7 +454,7 @@ class _ScalingMixin:
         finally:
             self._reconcile_in_progress = False
 
-    def _record_last_decision(self, decision: Any) -> None:
+    def _record_last_decision(self, decision: object) -> None:
         """Cache the latest AutoscalerDecision for dashboard scaling snapshots."""
         if isinstance(decision, AutoscalerDecision):
             self._last_autoscaler_decision = decision
@@ -585,7 +576,7 @@ class _ScalingMixin:
         """
         pool_ids = self._effective_pool_ids()
         readiness = self.get_capacity_readiness()
-        pending = int(readiness["pending_slices"])
+        pending = int(str(readiness["pending_slices"]))
         primary_id = self._pool_id or (pool_ids[0] if pool_ids else None)
         pool_states = self._ordered_pool_states(pool_ids)
         cached_state = pool_states.get(primary_id) if primary_id else None
@@ -612,7 +603,8 @@ class _ScalingMixin:
             if scale_up_started is not None
             else None
         )
-        pool_circuit = dict(readiness.get("pool_circuit") or {})
+        raw_circuit = readiness.get("pool_circuit")
+        pool_circuit = dict(raw_circuit) if isinstance(raw_circuit, dict) else {}
         circuit_state = str(pool_circuit.get("state", "CLOSED")).upper()
         scaling_status, csp_state = self._resolve_scaling_labels(
             circuit_state,
@@ -622,10 +614,14 @@ class _ScalingMixin:
             cached_state,
             pool_states,
         )
+        raw_reason = readiness.get("intake_pause_reason")
+        raw_circuits = readiness.get("pool_circuits")
+        pool_circuits = dict(raw_circuits) if isinstance(raw_circuits, dict) else {}
+        raw_strategy = readiness.get("budget_strategy")
 
         return ClusterScalingSnapshot(
             accepting_jobs=bool(readiness.get("accepting_jobs", True)),
-            intake_pause_reason=readiness.get("intake_pause_reason"),
+            intake_pause_reason=str(raw_reason) if raw_reason is not None else None,
             pool_id=primary_id,
             pool_ids=pool_ids,
             pool_state=cached_state,
@@ -639,12 +635,12 @@ class _ScalingMixin:
             last_decision=self._last_autoscaler_decision,
             last_decision_at=self._last_autoscaler_decision_at,
             pool_circuit=pool_circuit,
-            pool_circuits=dict(readiness.get("pool_circuits") or {}),
-            budget_strategy=readiness.get("budget_strategy"),
+            pool_circuits=pool_circuits,
+            budget_strategy=str(raw_strategy) if raw_strategy is not None else None,
             recommended_max_nodes=recommended_max,
             pending_slices=pending,
-            active_leases=int(readiness["active_leases"]),
-            active_workers=int(readiness["active_workers"]),
+            active_leases=int(str(readiness["active_leases"])),
+            active_workers=int(str(readiness["active_workers"])),
         )
 
     async def _run_reconcile_once(self) -> None:
@@ -655,37 +651,41 @@ class _ScalingMixin:
         try:
             pending = len(self._pending_tasks)
             active = len(self._active_leases)
-            if len(pool_ids) > 1 and hasattr(
-                self._autoscaler, "reconcile_priority_pools"
-            ):
-                decisions = await self._autoscaler.reconcile_priority_pools(
+            reconcile_priority = getattr(
+                self._autoscaler, "reconcile_priority_pools", None
+            )
+            if len(pool_ids) > 1 and callable(reconcile_priority):
+                decisions = await reconcile_priority(
                     pool_ids=pool_ids,
                     pending_jobs=pending,
                     running_jobs=active,
                 )
-                for decision in decisions:
-                    self._log_autoscaler_decision(decision, pending, active)
-                    if isinstance(decision, AutoscalerDecision) and (
-                        decision.action != "NOOP"
-                        or decision.pool_id not in self._last_pool_decisions
-                    ):
-                        self._last_pool_decisions[decision.pool_id] = decision
-                    if (
-                        getattr(decision, "action", "NOOP") != "NOOP"
-                        or self._last_autoscaler_decision is None
-                    ):
-                        self._record_last_decision(decision)
+                if isinstance(decisions, list):
+                    for decision in decisions:
+                        self._log_autoscaler_decision(decision, pending, active)
+                        if isinstance(decision, AutoscalerDecision) and (
+                            decision.action != "NOOP"
+                            or decision.pool_id not in self._last_pool_decisions
+                        ):
+                            self._last_pool_decisions[decision.pool_id] = decision
+                        if (
+                            getattr(decision, "action", "NOOP") != "NOOP"
+                            or self._last_autoscaler_decision is None
+                        ):
+                            self._record_last_decision(decision)
                 await self._refresh_cached_pool_states(pool_ids)
                 return
 
             primary_id = pool_ids[0]
-            decision = await self._autoscaler.reconcile_pool(
-                pool_id=primary_id,
-                pending_jobs=pending,
-                running_jobs=active,
-            )
-            self._log_autoscaler_decision(decision, pending, active)
-            self._record_last_decision(decision)
+            reconcile_pool = getattr(self._autoscaler, "reconcile_pool", None)
+            if callable(reconcile_pool):
+                decision = await reconcile_pool(
+                    pool_id=primary_id,
+                    pending_jobs=pending,
+                    running_jobs=active,
+                )
+                self._log_autoscaler_decision(decision, pending, active)
+                self._record_last_decision(decision)
             await self._refresh_cached_pool_states(pool_ids)
         except Exception as err:
             if self._logger is not None:

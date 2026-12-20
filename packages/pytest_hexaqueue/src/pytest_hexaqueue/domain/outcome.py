@@ -5,8 +5,6 @@ Notes/Architectural Intent:
     telemetry streamed back from remote cluster workers or local fallbacks.
 """
 
-from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -53,7 +51,7 @@ class SliceOutcomeReport(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    coverage_data: dict[str, Any] | None = Field(
+    coverage_data: dict[str, object] | None = Field(
         default=None, description="Serialized coverage line mappings"
     )
     duration_seconds: float = Field(

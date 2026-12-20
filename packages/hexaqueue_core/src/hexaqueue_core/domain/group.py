@@ -10,7 +10,7 @@ Notes/Architectural Intent:
 import itertools
 import re
 from collections.abc import Sequence
-from typing import Any, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -18,7 +18,7 @@ from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.resources import ResourceRequirements
 
 
-def _interpolate_string(template_str: str, context: dict[str, Any]) -> str:
+def _interpolate_string(template_str: str, context: dict[str, object]) -> str:
     """Interpolate {{ var }} placeholders in string using context dictionary.
 
     Args:
@@ -156,11 +156,11 @@ class JobGroupSpec(BaseModel):
 
     id: str = Field(description="Unique group identifier")
     name: str | None = Field(default=None, description="Human readable group name")
-    matrix: dict[str, list[Any]] = Field(
+    matrix: dict[str, list[object]] = Field(
         default_factory=dict,
         description="Cartesian product matrix variables mapping name to sequence of values",
     )
-    params: list[dict[str, Any]] = Field(
+    params: list[dict[str, object]] = Field(
         default_factory=list,
         description="Explicit sequence of parameter dictionaries",
     )
@@ -267,7 +267,7 @@ class GroupExpansionEngine:
         )
         base_env = dict(global_env or {})
         base_tags = list(global_tags or [])
-        base_context: dict[str, Any] = {}
+        base_context: dict[str, object] = {}
 
         if top_level_jobs:
             for job_tmpl in top_level_jobs:
@@ -321,7 +321,7 @@ class GroupExpansionEngine:
         inherited_env: dict[str, str],
         inherited_tags: list[str],
         inherited_resources: ResourceRequirements,
-        context: dict[str, Any],
+        context: dict[str, object],
         inherited_group_deps: list[str],
         accumulated_jobs: list[JobSpec],
         raw_dependencies: dict[str, list[str]],
@@ -392,7 +392,7 @@ class GroupExpansionEngine:
         inherited_env: dict[str, str],
         inherited_tags: list[str],
         inherited_resources: ResourceRequirements,
-        context: dict[str, Any],
+        context: dict[str, object],
         inherited_group_deps: list[str],
         group_path: tuple[str, ...] = (),
     ) -> tuple[JobSpec, list[str]]:
@@ -439,8 +439,8 @@ class GroupExpansionEngine:
         return job, raw_deps
 
     def _build_param_contexts(
-        self, matrix: dict[str, list[Any]], params: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+        self, matrix: dict[str, list[object]], params: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
         """Generate list of variable context dictionaries from matrix or params."""
         if params:
             return params

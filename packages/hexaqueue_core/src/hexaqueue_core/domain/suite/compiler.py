@@ -3,7 +3,6 @@
 import itertools
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
 
 from hexaqueue_core.domain.dag import DependencySpec, JobDagEngine, TriggerCondition
 from hexaqueue_core.domain.exceptions import (
@@ -37,8 +36,8 @@ class MatrixExpansionEngine:
 
     @classmethod
     def expand_matrix(
-        cls, matrix: Mapping[str, Sequence[Any]] | None
-    ) -> list[dict[str, Any]]:
+        cls, matrix: Mapping[str, Sequence[object]] | None
+    ) -> list[dict[str, object]]:
         """Generate Cartesian product parameter combinations from a matrix dictionary.
 
         Args:
@@ -62,7 +61,7 @@ class MatrixExpansionEngine:
     def interpolate_string(
         cls,
         template_str: str,
-        context: dict[str, Any],
+        context: Mapping[str, object],
         allow_unresolved: bool = False,
     ) -> str:
         """Interpolate variable placeholders (${var}, ${var:-default}, {{ var }}) in a string.
@@ -108,7 +107,7 @@ class MatrixExpansionEngine:
     def interpolate_list(
         cls,
         items: Sequence[str],
-        context: dict[str, Any],
+        context: Mapping[str, object],
         allow_unresolved: bool = False,
     ) -> list[str]:
         """Interpolate a list of template strings.
@@ -130,7 +129,7 @@ class MatrixExpansionEngine:
     def interpolate_dict(
         cls,
         mapping: dict[str, str],
-        context: dict[str, Any],
+        context: Mapping[str, object],
         allow_unresolved: bool = False,
     ) -> dict[str, str]:
         """Interpolate keys and values of a string dictionary.
@@ -175,7 +174,7 @@ class ContextResolver:
         global_env: dict[str, str] | None = None,
         global_tags: list[str] | None = None,
         global_resources: ResourceRequirements | ResourceOverrideSpec | None = None,
-        global_variables: dict[str, Any] | None = None,
+        global_variables: dict[str, object] | None = None,
         global_priority: int = 100,
         global_user: str = "default",
     ) -> ResolvedContext:
@@ -337,7 +336,7 @@ class SuiteCompiler:
         global_env: dict[str, str] | None = None,
         global_tags: list[str] | None = None,
         global_resources: ResourceRequirements | ResourceOverrideSpec | None = None,
-        global_variables: dict[str, Any] | None = None,
+        global_variables: dict[str, object] | None = None,
     ) -> SuiteCompilationResult:
         """Compile a SuiteSpec tree into a concrete SuiteCompilationResult.
 
@@ -412,7 +411,7 @@ class SuiteCompiler:
         raw_dependencies: dict[str, list[str]],
         suite_task_map: dict[str, list[str]],
         task_job_map: dict[str, list[str]],
-        parent_matrix_params: dict[str, Any] | None = None,
+        parent_matrix_params: dict[str, object] | None = None,
         group_path: tuple[str, ...] = (),
     ) -> list[str]:
         """Recursively compile a suite node across its matrix combinations."""
@@ -469,7 +468,7 @@ class SuiteCompiler:
         accumulated_jobs: list[JobSpec],
         raw_dependencies: dict[str, list[str]],
         task_job_map: dict[str, list[str]],
-        suite_matrix_params: dict[str, Any] | None = None,
+        suite_matrix_params: dict[str, object] | None = None,
         group_path: tuple[str, ...] = (),
     ) -> list[str]:
         """Compile a leaf task across its matrix combinations into concrete JobSpecs."""
@@ -540,8 +539,8 @@ class SuiteCompiler:
     def _build_deterministic_job_id(
         self,
         task_id_template: str,
-        context: dict[str, Any],
-        matrix_params: dict[str, Any],
+        context: dict[str, object],
+        matrix_params: dict[str, object],
     ) -> str:
         """Construct deterministic job ID with matrix parameter suffix if needed."""
         interpolated_id = MatrixExpansionEngine.interpolate_string(

@@ -1,6 +1,6 @@
 """Suite, task, context, and compilation result domain models."""
 
-from typing import Any, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -72,11 +72,11 @@ class TaskSpec(BaseModel):
     collateral_ids: list[str] = Field(
         default_factory=list, description="Associated collateral bundle IDs"
     )
-    matrix: dict[str, list[Any]] = Field(
+    matrix: dict[str, list[object]] = Field(
         default_factory=dict,
         description="Combinatorial parameter matrix sweep for this task",
     )
-    variables: dict[str, Any] = Field(
+    variables: dict[str, object] = Field(
         default_factory=dict, description="Template variables for interpolation"
     )
     depends_on: list[str] = Field(
@@ -142,7 +142,7 @@ class SuiteContext(BaseModel):
     collateral_ids: list[str] = Field(
         default_factory=list, description="Inherited collateral bundle IDs"
     )
-    variables: dict[str, Any] = Field(
+    variables: dict[str, object] = Field(
         default_factory=dict, description="Inherited template variables"
     )
     priority: int | None = Field(
@@ -200,7 +200,7 @@ class SuiteSpec(BaseModel):
     collateral_ids: list[str] = Field(
         default_factory=list, description="Suite-scoped collateral bundle IDs"
     )
-    variables: dict[str, Any] = Field(
+    variables: dict[str, object] = Field(
         default_factory=dict, description="Suite-scoped template variables"
     )
     priority: int | None = Field(
@@ -210,7 +210,7 @@ class SuiteSpec(BaseModel):
     checkpointable: bool | None = Field(
         default=None, description="Suite-scoped checkpointable default"
     )
-    matrix: dict[str, list[Any]] = Field(
+    matrix: dict[str, list[object]] = Field(
         default_factory=dict,
         description="Combinatorial parameter matrix sweep for this suite branch",
     )
@@ -263,7 +263,7 @@ class ResolvedContext(BaseModel):
     args: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     collateral_ids: list[str] = Field(default_factory=list)
-    variables: dict[str, Any] = Field(default_factory=dict)
+    variables: dict[str, object] = Field(default_factory=dict)
     priority: int = Field(default=100)
     user: str = Field(default="default")
     checkpointable: bool = Field(default=False)

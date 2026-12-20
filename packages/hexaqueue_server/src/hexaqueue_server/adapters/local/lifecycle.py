@@ -8,7 +8,6 @@ Notes/Architectural Intent:
 import contextlib
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
 
 from hexaqueue_core.domain.dag import JobDagEngine
 from hexaqueue_core.domain.exceptions import (
@@ -27,37 +26,12 @@ from hexaqueue_core.domain.notification import (
     NotificationTrigger,
     map_lifecycle_to_trigger,
 )
+from hexaqueue_server.adapters.local.state import _LocalControllerBase
 from hexaqueue_server.domain.models import RunStatusReport, RunSubmission
 
 
-class _JobLifecycleMixin:
+class _JobLifecycleMixin(_LocalControllerBase):
     """Job state transitions, dependency advancement, cancel, hold, and release."""
-
-    if TYPE_CHECKING:
-        _storage: Any
-        _hydrated: bool
-        _lock: Any
-        _jobs: dict[str, Any]
-        _runs: dict[str, Any]
-        _dag_engines: dict[str, Any]
-        _persisted_runs: dict[str, Any]
-        _nodes: dict[str, Any]
-        _queue: Any
-        _governor: Any
-        _budget_port: Any
-        _collateral_service: Any
-        _notification_dispatcher: Any
-        _run_terminal_hook: Any
-        _on_run_retried: Any
-        _lease_coordinator: Any
-        _dead_letters: list[Any]
-        _placement_engine: Any
-        _node_timeout_seconds: float
-        _free_tier_enforced: bool
-        _active_leader: bool
-
-        def __getattr__(self, name: str) -> Any:
-            raise NotImplementedError
 
     async def mark_job_running(self, job_id: str, worker_id: str) -> None:
         """Transition a leased job from PENDING to RUNNING and assign worker_id.

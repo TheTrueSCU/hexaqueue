@@ -66,7 +66,7 @@ def scaling_render_key(
         (
             pid,
             str((scaling.pool_circuits.get(pid) or {}).get("state", "CLOSED")).upper(),
-            int((scaling.pool_circuits.get(pid) or {}).get("trip_count") or 0),
+            int(str((scaling.pool_circuits.get(pid) or {}).get("trip_count") or 0)),
             (scaling.pool_circuits.get(pid) or {}).get("reason"),
         )
         for pid in pool_ids
@@ -84,7 +84,7 @@ def scaling_render_key(
         scaling.recommended_max_nodes,
         scaling.budget_strategy,
         str(circuit.get("state", "CLOSED")).upper(),
-        int(circuit.get("trip_count") or 0),
+        int(str(circuit.get("trip_count") or 0)),
         circuit.get("reason"),
         dec.action if dec is not None else None,
         dec.reason if dec is not None else None,
@@ -514,8 +514,8 @@ def render_burst_pool_status_bar(
     csp_state = scaling.csp_lifecycle_state or "IDLE"
     circuit = scaling.pool_circuit or {}
     circuit_state = str(circuit.get("state", "CLOSED")).upper()
-    retry_after = float(circuit.get("retry_after_seconds") or 0.0)
-    trip_count = int(circuit.get("trip_count") or 0)
+    retry_after = float(str(circuit.get("retry_after_seconds") or 0.0))
+    trip_count = int(str(circuit.get("trip_count") or 0))
     trip_reason = circuit.get("reason")
     pool_heading = (
         f"Burst Pools ({len(pool_rows)} configured)"

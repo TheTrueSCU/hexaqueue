@@ -11,7 +11,7 @@ from __future__ import annotations
 import shlex
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Self
+from typing import Self
 from uuid import uuid4
 
 from hexastack_core.domain import Generic
@@ -107,7 +107,7 @@ class BastionSession(Generic):
     is_active: bool = Field(
         default=True, description="Active status of the bastion session"
     )
-    metadata: dict[str, Any] = Field(
+    metadata: dict[str, object] = Field(
         default_factory=dict, description="Provider-specific connection metadata"
     )
 

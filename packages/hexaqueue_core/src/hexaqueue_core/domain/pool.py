@@ -8,7 +8,7 @@ Notes/Architectural Intent:
 """
 
 from datetime import UTC, datetime
-from typing import Any, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -209,10 +209,10 @@ class ClusterScalingSnapshot(BaseModel):
         default=None, description="UTC timestamp of latest AutoscalerDecision"
     )
     pending_slices: int = Field(default=0, ge=0, description="Pending slice count")
-    pool_circuit: dict[str, Any] = Field(
+    pool_circuit: dict[str, object] = Field(
         default_factory=dict, description="Primary pool circuit-breaker status"
     )
-    pool_circuits: dict[str, dict[str, Any]] = Field(
+    pool_circuits: dict[str, dict[str, object]] = Field(
         default_factory=dict, description="Per-pool circuit-breaker status map"
     )
     pool_decisions: dict[str, AutoscalerDecision] = Field(

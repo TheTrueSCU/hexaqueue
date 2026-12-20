@@ -19,7 +19,7 @@ import os
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Self
+from typing import Self
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -110,7 +110,7 @@ class ClusterSettingRecord(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     namespace: str = Field(description="Settings namespace identifier")
-    values: dict[str, Any] = Field(
+    values: dict[str, object] = Field(
         default_factory=dict, description="Persisted namespace key-value payload"
     )
     source: SettingSource = Field(
@@ -158,7 +158,7 @@ class ResolvedNamespaceSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     namespace: str
-    values: dict[str, Any] = Field(default_factory=dict)
+    values: dict[str, object] = Field(default_factory=dict)
     source: SettingSource
     precedence: SettingsPrecedenceMode
     config_drift: bool = False
@@ -198,7 +198,7 @@ def resolve_precedence_mode(raw: str | None = None) -> SettingsPrecedenceMode:
         raise HexaqueueConfigError(msg) from exc
 
 
-def compute_config_hash(values: Mapping[str, Any]) -> str:
+def compute_config_hash(values: Mapping[str, object]) -> str:
     """Compute a deterministic SHA-256 hex digest for a settings mapping.
 
     Args:
@@ -213,7 +213,7 @@ def compute_config_hash(values: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def is_env_reference(value: Any) -> bool:
+def is_env_reference(value: object) -> bool:
     """Return True if value is an ``env:VAR_NAME`` indirection reference."""
     return (
         isinstance(value, str)
@@ -312,7 +312,7 @@ def decrypt_secret_value(stored: str, encryption_key: str | None = None) -> str 
         raise HexaqueueConfigError(msg) from exc
 
 
-def mask_secret_value(stored: Any) -> Any:
+def mask_secret_value(stored: object) -> object:
     """Mask sensitive literal values for read projections while preserving ``env:`` refs."""
     if stored is None or stored == "":
         return stored
@@ -323,7 +323,7 @@ def mask_secret_value(stored: Any) -> Any:
     return MASKED_SECRET_VALUE
 
 
-def _protect_value(value: Any, encryption_key: str | None) -> Any:
+def _protect_value(value: object, encryption_key: str | None) -> object:
     """Encrypt string or list-of-strings secret values recursively."""
     if value is None or value == "":
         return value
@@ -334,7 +334,9 @@ def _protect_value(value: Any, encryption_key: str | None) -> Any:
     return value
 
 
-def _unprotect_value(value: Any, encryption_key: str | None, mask_secrets: bool) -> Any:
+def _unprotect_value(
+    value: object, encryption_key: str | None, mask_secrets: bool
+) -> object:
     """Decrypt or mask stored secret values recursively."""
     if value is None or value == "":
         return value
@@ -348,10 +350,10 @@ def _unprotect_value(value: Any, encryption_key: str | None, mask_secrets: bool)
 
 
 def protect_settings_dict(
-    values: Mapping[str, Any],
+    values: Mapping[str, object],
     secret_keys: Collection[str] | None = None,
     encryption_key: str | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Protect sensitive fields in a settings dict before persistence.
 
     Args:
@@ -362,7 +364,7 @@ def protect_settings_dict(
     Returns:
         Copy of ``values`` with sensitive literal fields encrypted at rest.
     """
-    protected: dict[str, Any] = {}
+    protected: dict[str, object] = {}
     for key, val in values.items():
         if is_sensitive_key(key, secret_keys):
             protected[key] = _protect_value(val, encryption_key)
@@ -372,11 +374,11 @@ def protect_settings_dict(
 
 
 def unprotect_settings_dict(
-    values: Mapping[str, Any],
+    values: Mapping[str, object],
     secret_keys: Collection[str] | None = None,
     encryption_key: str | None = None,
     mask_secrets: bool = False,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Resolve or mask sensitive fields from a persisted settings dict.
 
     Args:
@@ -388,7 +390,7 @@ def unprotect_settings_dict(
     Returns:
         Copy of ``values`` with secrets decrypted/resolved or masked.
     """
-    resolved: dict[str, Any] = {}
+    resolved: dict[str, object] = {}
     for key, val in values.items():
         if is_sensitive_key(key, secret_keys):
             resolved[key] = _unprotect_value(val, encryption_key, mask_secrets)
@@ -399,7 +401,7 @@ def unprotect_settings_dict(
 
 def resolve_namespace_settings(
     namespace: str,
-    env_defaults: Mapping[str, Any],
+    env_defaults: Mapping[str, object],
     persisted: ClusterSettingRecord | None,
     precedence: SettingsPrecedenceMode | None = None,
     secret_keys: Collection[str] | None = None,
