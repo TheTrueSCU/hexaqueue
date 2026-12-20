@@ -12,12 +12,8 @@ from collections.abc import Callable
 
 from hexaqueue_server.domain.lease_coordinator.autoscaling import _ScalingMixin
 from hexaqueue_server.domain.lease_coordinator.leases import _LeaseExecutionMixin
-from hexaqueue_server.domain.lease_coordinator.state import (
-    normalize_pool_ids as _normalize_pool_ids,
-)
 
 __all__ = [
-    "_normalize_pool_ids",
     "SliceLeaseCoordinator",
 ]
 

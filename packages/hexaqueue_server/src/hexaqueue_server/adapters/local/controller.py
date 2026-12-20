@@ -8,16 +8,12 @@ Notes/Architectural Intent:
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from hexaqueue_server.adapters.local.hydration import (
-    _HydrationAndRunsMixin,
-    _resolve_run_owner,
-)
+from hexaqueue_server.adapters.local.hydration import _HydrationAndRunsMixin
 from hexaqueue_server.adapters.local.lifecycle import _JobLifecycleMixin
 from hexaqueue_server.adapters.local.nodes_and_placement import _NodesAndPlacementMixin
 from hexaqueue_server.ports.controller import SchedulerControllerPort
 
 __all__ = [
-    "_resolve_run_owner",
     "LocalSchedulerControllerAdapter",
 ]
 
