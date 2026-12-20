@@ -22,7 +22,7 @@ def test_console_ui_state_defaults_and_component_isolation() -> None:
     assert isinstance(state_a.jobs_table, JobsTableUIState)
     assert isinstance(state_a.runs_tree, RunsTreeUIState)
     assert isinstance(state_a.drawer, DrawerUIState)
-    assert state_a.filters.as_dict() == {"search": "", "status": "ALL"}
+    assert state_a.filters.as_dict() == {"search": "", "status": "ALL", "owner": "ALL"}
     assert state_a.jobs_table.pagination["sortBy"] == "updated_at"
     assert state_a.jobs_table.pagination["descending"] is True
     assert state_a.drawer.active is None

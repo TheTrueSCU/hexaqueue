@@ -18,11 +18,13 @@ from hexaqueue_dashboard.adapters.nicegui_ui import panel as _panel_mod
 from hexaqueue_dashboard.adapters.nicegui_ui import sections as _sections_mod
 from hexaqueue_dashboard.adapters.nicegui_ui import snapshot as _snapshot_mod
 from hexaqueue_dashboard.adapters.ui import fairshare_view as fairshare_mod
-from hexaqueue_dashboard.adapters.ui import history_view as history_mod
 from hexaqueue_dashboard.adapters.ui import jobs_table as jobs_mod
 from hexaqueue_dashboard.adapters.ui import nodes_view as nodes_mod
 from hexaqueue_dashboard.adapters.ui import runs_tree as runs_mod
 from hexaqueue_dashboard.adapters.ui import status as status_mod
+from hexaqueue_dashboard.adapters.ui.history_view import analytics as hist_analytics_mod
+from hexaqueue_dashboard.adapters.ui.history_view import section as hist_section_mod
+from hexaqueue_dashboard.adapters.ui.history_view import tables as hist_tables_mod
 from hexaqueue_dashboard.adapters.ui.nodes_view import board as _nv_board
 from hexaqueue_dashboard.adapters.ui.nodes_view import notifications as _nv_notif
 from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
@@ -114,7 +116,9 @@ async def test_console_panel_refresh_and_filters(
     monkeypatch.setattr(nodes_mod, "ui", fake_ui)
     monkeypatch.setattr(_nv_board, "ui", fake_ui)
     monkeypatch.setattr(_nv_notif, "ui", fake_ui)
-    monkeypatch.setattr(history_mod, "ui", fake_ui)
+    monkeypatch.setattr(hist_analytics_mod, "ui", fake_ui)
+    monkeypatch.setattr(hist_tables_mod, "ui", fake_ui)
+    monkeypatch.setattr(hist_section_mod, "ui", fake_ui)
     monkeypatch.setattr(fairshare_mod, "ui", fake_ui)
 
     queue = InMemoryJobQueueAdapter()

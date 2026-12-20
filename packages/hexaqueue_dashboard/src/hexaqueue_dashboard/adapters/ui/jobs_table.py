@@ -185,21 +185,26 @@ def filter_jobs(
     *,
     search_text: str = "",
     status_filter: str = "ALL",
+    owner_filter: str = "ALL",
 ) -> list[JobSpec]:
-    """Filter jobs by search query and display status.
+    """Filter jobs by search query, display status, and optional owner.
 
     Args:
         jobs: Source list of JobSpec instances.
         search_text: Optional case-insensitive substring matched against ID, run, name, worker.
         status_filter: Display status filter or ``ALL``.
+        owner_filter: Exact owner identifier or ``ALL``.
 
     Returns:
         Filtered list of JobSpec instances.
     """
     needle = search_text.strip().casefold()
     target_status = status_filter.strip().upper()
+    target_owner = owner_filter.strip()
     filtered: list[JobSpec] = []
     for job in jobs:
+        if target_owner and target_owner.upper() != "ALL" and job.owner != target_owner:
+            continue
         display_status = resolve_job_display_status(job)
         if not matches_status_filter(display_status, target_status):
             continue
@@ -224,6 +229,7 @@ def compute_filtered_kpi_counts(
     *,
     search_text: str = "",
     status_filter: str = "ALL",
+    owner_filter: str = "ALL",
 ) -> tuple[int, int, int, bool]:
     """Compute (total, running, pending, is_filtered) counts for KPI cards.
 
@@ -231,14 +237,22 @@ def compute_filtered_kpi_counts(
         jobs: Source list of JobSpec instances.
         search_text: Active search query.
         status_filter: Active status filter.
+        owner_filter: Active owner filter or ``ALL``.
 
     Returns:
         Tuple of ``(total_count, running_count, pending_count, is_filtered)``.
     """
     is_filtered = bool(
-        search_text.strip() or status_filter.strip().upper() not in ("", "ALL")
+        search_text.strip()
+        or status_filter.strip().upper() not in ("", "ALL")
+        or owner_filter.strip().upper() not in ("", "ALL")
     )
-    filtered = filter_jobs(jobs, search_text=search_text, status_filter=status_filter)
+    filtered = filter_jobs(
+        jobs,
+        search_text=search_text,
+        status_filter=status_filter,
+        owner_filter=owner_filter,
+    )
     running = sum(
         1
         for j in filtered
@@ -585,6 +599,7 @@ async def render_jobs_section(
         resolved_jobs,
         search_text=active_filters.get("search", ""),
         status_filter=active_filters.get("status", "ALL"),
+        owner_filter=active_filters.get("owner", "ALL"),
     )
     window_limit = (
         table_state.history_limit if table_state is not None else len(filtered)
