@@ -696,7 +696,8 @@ class NotificationDispatcher:
         ]
         if run.outcome:
             lines.append(f"**Outcome:** `{run.outcome.value}`")
-        lines.append(f"**Total Jobs:** {len(run.jobs)}")
+        total_jobs = context["total_jobs"] if "total_jobs" in context else len(run.jobs)
+        lines.append(f"**Total Jobs:** {total_jobs}")
 
         if "completed_jobs" in context:
             lines.append(f"**Completed Jobs:** {context['completed_jobs']}")

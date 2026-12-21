@@ -1824,6 +1824,48 @@ async def test_submit_run_appends_jobs_to_shared_github_action_run() -> None:
     assert sorted(j.id for j in run_jobs) == ["job-pkg-a-0", "job-pkg-b-0"]
 
 
+def test_latest_attempt_jobs_deduplicates_retries() -> None:
+    """Verify _latest_attempt_jobs collapses failed attempt 1 in favor of attempt 2."""
+    from datetime import UTC, datetime, timedelta
+
+    from hexaqueue_core.domain.lifecycle import JobStatus
+
+    t0 = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    failed_v1 = JobSpec(
+        id="job-alpha-attempt-1",
+        run_id="run-1",
+        name="alpha",
+        command="echo a",
+        group_path=("packages", "core"),
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.FAILED),
+        updated_at=t0,
+    )
+    ok_v2 = JobSpec(
+        id="job-alpha-attempt-2",
+        run_id="run-1",
+        name="alpha",
+        command="echo a",
+        group_path=("packages", "core"),
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+        updated_at=t0 + timedelta(seconds=30),
+    )
+    other = JobSpec(
+        id="job-beta",
+        run_id="run-1",
+        name="beta",
+        command="echo b",
+        group_path=("packages", "core"),
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+        updated_at=t0,
+    )
+
+    effective = LocalSchedulerControllerAdapter._latest_attempt_jobs(
+        [failed_v1, ok_v2, other]
+    )
+    assert sorted(j.id for j in effective) == ["job-alpha-attempt-2", "job-beta"]
+    assert all(j.outcome == TerminalOutcome.COMPLETED for j in effective)
+
+
 @pytest.mark.asyncio
 async def test_local_controller_records_full_multi_hop_lifecycle_events() -> None:
     """Verify LocalSchedulerControllerAdapter records full multi-hop lifecycle_events."""
