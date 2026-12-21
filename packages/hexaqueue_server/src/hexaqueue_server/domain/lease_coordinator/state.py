@@ -26,6 +26,7 @@ from hexaqueue_core.domain.lease import (
     SliceLease,
     SliceOutcomeResponse,
     SliceTaskDescriptor,
+    TrustTier,
     WorkerRegistration,
 )
 from hexaqueue_core.domain.notification import NotificationAlertCategory
@@ -83,6 +84,7 @@ class _CoordinatorBase:
         accepting_jobs: bool | None = None,
         intake_pause_reason: str | None = None,
         alert_callback: Callable[..., object] | None = None,
+        local_affinity_window_seconds: float | None = None,
     ) -> None:
         self._storage_port: PresignedStoragePort | None = storage_port
         self._collateral_service: object = collateral_service
@@ -132,6 +134,21 @@ class _CoordinatorBase:
         if self._accepting_jobs:
             self._intake_pause_reason = None
         self._alert_callback: Callable[..., object] | None = alert_callback
+
+        # Local trust-tier soft-affinity grace window (#381)
+        if local_affinity_window_seconds is None:
+            raw_window = os.environ.get(
+                "HEXAQUEUE_LOCAL_AFFINITY_WINDOW_SECONDS", "2.0"
+            ).strip()
+            try:
+                resolved_window = float(raw_window) if raw_window else 2.0
+            except ValueError:
+                resolved_window = 2.0
+            self._local_affinity_window_seconds: float = max(0.0, resolved_window)
+        else:
+            self._local_affinity_window_seconds = max(
+                0.0, float(local_affinity_window_seconds)
+            )
 
         # Queue tracking
         self._pending_tasks: deque[SliceTaskDescriptor] = deque()
@@ -207,6 +224,105 @@ class _CoordinatorBase:
     async def _reconcile_autoscaler(self) -> None:
         """Hook implemented by ``_ScalingMixin`` to trigger autoscaler reconciliation."""
         raise NotImplementedError
+
+    def _is_task_allowed_for_worker(
+        self,
+        task: SliceTaskDescriptor,
+        worker: WorkerRegistration | None,
+    ) -> bool:
+        """Enforce PERSONAL/TEAM/SHARED node trust-tier scheduling boundaries."""
+        if worker is None or worker.trust_tier == TrustTier.SHARED:
+            return True
+        if worker.trust_tier == TrustTier.PERSONAL:
+            return bool(
+                worker.owner_id and task.owner_id and task.owner_id == worker.owner_id
+            )
+        if worker.trust_tier == TrustTier.TEAM:
+            return bool(
+                worker.team_id and task.team_id and task.team_id == worker.team_id
+            )
+        return False
+
+    @staticmethod
+    def _worker_affinity_rank(worker: WorkerRegistration | None) -> int:
+        """Return dispatch preference rank (lower is preferred).
+
+        Preference order:
+            0: PERSONAL worker
+            1: TEAM worker
+            2: SHARED local workstation worker
+            3: SHARED cloud worker (or unregistered fallback)
+        """
+        if worker is None:
+            return 3
+        if worker.trust_tier == TrustTier.PERSONAL:
+            return 0
+        if worker.trust_tier == TrustTier.TEAM:
+            return 1
+        if str(worker.labels.get("workstation", "")).strip().lower() == "true":
+            return 2
+        return 3
+
+    def _is_worker_online(self, worker_id: str, now: datetime) -> bool:
+        """Return True if ``worker_id`` was seen within the last 60 seconds."""
+        last_seen = self._worker_last_seen.get(worker_id)
+        if last_seen is None:
+            return False
+        return (now - last_seen) <= timedelta(seconds=60)
+
+    def _worker_has_free_capacity(self, worker: WorkerRegistration) -> bool:
+        """Return True if ``worker`` has fewer active leases than its capacity."""
+        active_count = sum(
+            1
+            for lse in self._active_leases.values()
+            if lse.worker_id == worker.worker_id
+        )
+        raw_max_jobs = worker.labels.get("max_jobs")
+        max_capacity: int | None = None
+        if raw_max_jobs is not None:
+            try:
+                parsed = int(str(raw_max_jobs).strip())
+                if parsed >= 1:
+                    max_capacity = parsed
+            except ValueError:
+                max_capacity = None
+        if max_capacity is None:
+            is_workstation = (
+                str(worker.labels.get("workstation", "")).strip().lower() == "true"
+            )
+            max_capacity = 1 if is_workstation else max(1, worker.ocpus)
+        return active_count < max_capacity
+
+    def _is_task_deferred_by_affinity(
+        self,
+        task: SliceTaskDescriptor,
+        worker: WorkerRegistration | None,
+        now: datetime,
+    ) -> bool:
+        """Return True when ``task`` should be held for a higher-priority online idle worker."""
+        window = self._local_affinity_window_seconds
+        if window <= 0.0:
+            return False
+        worker_rank = self._worker_affinity_rank(worker)
+        if worker_rank <= 0:
+            return False
+        age_seconds = (now - task.created_at).total_seconds()
+        if age_seconds >= window:
+            return False
+
+        requesting_id = worker.worker_id if worker is not None else None
+        for other_id, other in self._registered_workers.items():
+            if other_id == requesting_id:
+                continue
+            if self._worker_affinity_rank(other) >= worker_rank:
+                continue
+            if not self._is_worker_online(other_id, now):
+                continue
+            if not self._is_task_allowed_for_worker(task, other):
+                continue
+            if self._worker_has_free_capacity(other):
+                return True
+        return False
 
 
 __all__ = [

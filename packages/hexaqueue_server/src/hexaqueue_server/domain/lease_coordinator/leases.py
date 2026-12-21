@@ -26,7 +26,6 @@ from hexaqueue_core.domain.lease import (
     SliceTaskDescriptor,
     TestOutcomeRecord,
     TestSliceDispatch,
-    TrustTier,
     WorkerRegistration,
 )
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
@@ -131,6 +130,9 @@ class _LeaseExecutionMixin(_CoordinatorBase):
         coverage_sources: list[str] | None = None,
         container: bool = False,
         container_image: str | None = None,
+        *,
+        owner_id: str | None = None,
+        team_id: str | None = None,
     ) -> asyncio.Event:
         """Enqueue partitioned test slices for worker pool execution.
 
@@ -141,6 +143,8 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             coverage_sources: Optional list of packages/directories for coverage analysis.
             container: Whether slices require container isolation.
             container_image: Container image name if containerized.
+            owner_id: Optional submitting principal ID for trust-tier scheduling.
+            team_id: Optional team/project scope for TEAM trust-tier scheduling.
 
         Returns:
             An asyncio.Event that triggers when all slices in this session complete.
@@ -177,6 +181,8 @@ class _LeaseExecutionMixin(_CoordinatorBase):
                 coverage_sources=coverage_sources,
                 container=container,
                 container_image=container_image,
+                owner_id=owner_id,
+                team_id=team_id,
             )
             tasks.append(descriptor)
 
@@ -368,24 +374,6 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             return True
         return getattr(bundle, "state", None) == CollateralState.APPROVED
 
-    def _is_task_allowed_for_worker(
-        self,
-        task: SliceTaskDescriptor,
-        worker: WorkerRegistration | None,
-    ) -> bool:
-        """Enforce PERSONAL/TEAM/SHARED node trust-tier scheduling boundaries."""
-        if worker is None or worker.trust_tier == TrustTier.SHARED:
-            return True
-        if worker.trust_tier == TrustTier.PERSONAL:
-            return bool(
-                worker.owner_id and task.owner_id and task.owner_id == worker.owner_id
-            )
-        if worker.trust_tier == TrustTier.TEAM:
-            return bool(
-                worker.team_id and task.team_id and task.team_id == worker.team_id
-            )
-        return False
-
     async def _pop_first_ready_task(
         self,
         worker: WorkerRegistration | None = None,
@@ -395,15 +383,21 @@ class _LeaseExecutionMixin(_CoordinatorBase):
         Returns:
             The earliest ready ``SliceTaskDescriptor`` in FIFO order, or
             ``None`` if the queue is empty or all queued tasks await collateral
-            approval or violate ``worker``'s trust tier.
+            approval, violate ``worker``'s trust tier, or are held within the
+            soft-affinity grace window for a higher-priority online idle worker.
 
         Notes/Architectural Intent:
             Scans ``_pending_tasks`` in order without head-of-line blocking
             ready tasks behind jobs whose collateral is still being staged or
-            scanned, while enforcing PERSONAL/TEAM/SHARED trust-tier isolation.
+            scanned, while enforcing PERSONAL/TEAM/SHARED trust-tier isolation
+            and local soft-affinity preference order (PERSONAL -> TEAM ->
+            SHARED local -> cloud).
         """
+        now = datetime.now(UTC)
         for idx, candidate in enumerate(self._pending_tasks):
             if not self._is_task_allowed_for_worker(candidate, worker):
+                continue
+            if self._is_task_deferred_by_affinity(candidate, worker, now):
                 continue
             if await self._is_task_collateral_ready(candidate):
                 del self._pending_tasks[idx]

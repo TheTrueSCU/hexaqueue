@@ -259,6 +259,8 @@ async def _dispatch_remote_slices(
     collateral_svc: Any,
     is_container: bool,
     request: Request | None = None,
+    *,
+    owner_id: str | None = None,
 ) -> tuple[list[SliceOutcomeResponse], bool]:
     """Dispatch slices to remote worker pool via SliceLeaseCoordinator.
 
@@ -268,6 +270,7 @@ async def _dispatch_remote_slices(
         collateral_svc: Optional collateral service instance.
         is_container: Whether container execution is requested.
         request: Optional FastAPI Request used to detect client disconnect.
+        owner_id: Optional authenticated submitting principal ID.
 
     Returns:
         Tuple of ``(reports, client_disconnected)``.
@@ -286,6 +289,7 @@ async def _dispatch_remote_slices(
         coverage_sources=req.coverage_sources,
         container=is_container,
         container_image=req.container_image,
+        owner_id=owner_id,
     )
     est_total = sum(s.total_estimated_duration for s in req.slices)
     timeout = max(300.0, est_total * 2.0)
@@ -422,12 +426,14 @@ def create_test_runs_router() -> APIRouter:
 
         # 1. Dispatch through cluster worker pool if workers are active or autoscaler configured
         if coord.active_worker_count > 0 or coord.has_autoscaler:
+            owner_id = auth[0] or None
             pool_reports, client_disconnected = await _dispatch_remote_slices(
                 req=req,
                 coord=coord,
                 collateral_svc=collateral_svc,
                 is_container=is_container,
                 request=request,
+                owner_id=owner_id,
             )
             reports.extend(pool_reports)
             if client_disconnected:

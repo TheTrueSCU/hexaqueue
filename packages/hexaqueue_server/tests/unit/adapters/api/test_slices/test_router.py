@@ -729,3 +729,60 @@ async def test_dispatch_remote_timeout_and_disconnect_cancel_without_local_fallb
     mock_local.assert_not_called()
     pending_disc = coord2.pending_count
     assert pending_disc == 0
+
+
+@pytest.mark.asyncio
+async def test_dispatch_test_run_propagates_owner_id_to_slice_task() -> None:
+    """Verify POST /v1/test/runs stamps auth owner_id onto enqueued SliceTaskDescriptor."""
+    from hexaqueue_core.domain.lease import WorkerRegistration
+    from hexaqueue_server.adapters.api.app import create_server_app
+    from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
+    from hexaqueue_server.infra.bootstrap import create_container
+
+    container = create_container()
+    coord = SliceLeaseCoordinator()
+    await coord.register_worker(WorkerRegistration(worker_id="w-owner-test", ocpus=2))
+    container.add_instance(coord, declared_class=SliceLeaseCoordinator)
+    app = create_server_app(container=container)
+    transport = ASGITransport(app=app)
+    payload = {
+        "session_id": "sess-owner-1",
+        "free_tier": True,
+        "slices": [
+            {
+                "slice_id": "s-owner-0",
+                "slice_index": 0,
+                "total_slices": 1,
+                "test_nodeids": ["t.py::owner"],
+            }
+        ],
+    }
+
+    with patch(
+        "hexaqueue_server.adapters.api.test_slices.router._wait_for_completion_or_disconnect",
+        new_callable=AsyncMock,
+        return_value=(False, True),
+    ):
+        captured_owners: list[str | None] = []
+        orig_enqueue = coord.enqueue_session_slices
+
+        from typing import Any
+
+        async def _capture_enqueue(*args: Any, **kwargs: Any) -> Any:
+            owner_val = kwargs.get("owner_id")
+            captured_owners.append(str(owner_val) if owner_val is not None else None)
+            return await orig_enqueue(*args, **kwargs)
+
+        with patch.object(
+            coord, "enqueue_session_slices", side_effect=_capture_enqueue
+        ):
+            async with AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/api/v1/test/runs",
+                    json=payload,
+                    headers={"X-Hexaqueue-User": "rjdw"},
+                )
+    assert resp.status_code == 200
+    assert captured_owners == ["rjdw"]

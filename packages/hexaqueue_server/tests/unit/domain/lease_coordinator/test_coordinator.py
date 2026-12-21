@@ -1191,3 +1191,188 @@ async def test_lease_slice_pends_until_collateral_approved_without_hol_blocking(
     }
     assert lease1.task.collateral_download_url == "https://cas.example/col-shared"
     assert lease2.task.collateral_download_url == "https://cas.example/col-shared"
+
+
+@pytest.mark.asyncio
+async def test_local_affinity_holds_for_idle_personal_then_expires() -> None:
+    """Cloud worker defers to idle PERSONAL worker during grace window, then leases."""
+    from hexaqueue_core.domain.lease import TrustTier
+
+    coord = SliceLeaseCoordinator(local_affinity_window_seconds=0.15)
+    await coord.register_worker(
+        WorkerRegistration(
+            worker_id="cloud-1",
+            ocpus=4,
+            trust_tier=TrustTier.SHARED,
+            labels={"pool": "oci-a1"},
+        )
+    )
+    await coord.register_worker(
+        WorkerRegistration(
+            worker_id="laptop-rjdw",
+            ocpus=8,
+            trust_tier=TrustTier.PERSONAL,
+            owner_id="rjdw",
+            labels={"workstation": "true", "max_jobs": "1"},
+        )
+    )
+
+    await coord.enqueue_session_slices(
+        session_id="sess-aff-1",
+        slices=[
+            TestSliceDispatch(
+                slice_id="s-1", slice_index=0, total_slices=1, test_nodeids=["t::1"]
+            )
+        ],
+        owner_id="rjdw",
+    )
+
+    # Cloud worker must not steal task during grace window
+    stolen = await coord.lease_slice(worker_id="cloud-1", timeout_seconds=0.0)
+    assert stolen is None
+
+    # Eligible PERSONAL worker leases immediately
+    local_lease = await coord.lease_slice(worker_id="laptop-rjdw", timeout_seconds=0.0)
+    assert local_lease is not None
+    assert local_lease.task.slice_id == "s-1"
+    assert local_lease.task.owner_id == "rjdw"
+
+    # Enqueue a second task; laptop is now at max_jobs=1 capacity -> cloud leases immediately (0ms)
+    await coord.enqueue_session_slices(
+        session_id="sess-aff-2",
+        slices=[
+            TestSliceDispatch(
+                slice_id="s-2", slice_index=0, total_slices=1, test_nodeids=["t::2"]
+            )
+        ],
+        owner_id="rjdw",
+    )
+    busy_fallthrough = await coord.lease_slice(worker_id="cloud-1", timeout_seconds=0.0)
+    assert busy_fallthrough is not None
+    assert busy_fallthrough.task.slice_id == "s-2"
+
+    # Free laptop capacity and enqueue a third task; if laptop ignores it past window, cloud takes it
+    await coord.report_slice_outcome(
+        SliceReportPayload(
+            lease_id=local_lease.lease_id,
+            worker_id="laptop-rjdw",
+            slice_id="s-1",
+            exit_code=0,
+            duration_seconds=0.1,
+        )
+    )
+    await coord.enqueue_session_slices(
+        session_id="sess-aff-3",
+        slices=[
+            TestSliceDispatch(
+                slice_id="s-3", slice_index=0, total_slices=1, test_nodeids=["t::3"]
+            )
+        ],
+        owner_id="rjdw",
+    )
+    assert await coord.lease_slice(worker_id="cloud-1", timeout_seconds=0.0) is None
+    await asyncio.sleep(0.2)
+    expired_lease = await coord.lease_slice(worker_id="cloud-1", timeout_seconds=0.0)
+    assert expired_lease is not None
+    assert expired_lease.task.slice_id == "s-3"
+
+
+@pytest.mark.asyncio
+async def test_local_affinity_zero_stall_when_personal_offline_or_unmatched() -> None:
+    """Cloud worker leases immediately when PERSONAL worker is stale or for another owner."""
+    from datetime import UTC, datetime, timedelta
+
+    from hexaqueue_core.domain.lease import TrustTier
+
+    coord = SliceLeaseCoordinator(local_affinity_window_seconds=5.0)
+    await coord.register_worker(
+        WorkerRegistration(
+            worker_id="cloud-1",
+            ocpus=4,
+            trust_tier=TrustTier.SHARED,
+        )
+    )
+    await coord.register_worker(
+        WorkerRegistration(
+            worker_id="laptop-stale",
+            ocpus=8,
+            trust_tier=TrustTier.PERSONAL,
+            owner_id="rjdw",
+            labels={"workstation": "true", "max_jobs": "1"},
+        )
+    )
+    coord._worker_last_seen["laptop-stale"] = datetime.now(UTC) - timedelta(seconds=120)
+
+    await coord.enqueue_session_slices(
+        session_id="sess-stale",
+        slices=[
+            TestSliceDispatch(
+                slice_id="s-stale", slice_index=0, total_slices=1, test_nodeids=["t"]
+            )
+        ],
+        owner_id="rjdw",
+    )
+    lease = await coord.lease_slice(worker_id="cloud-1", timeout_seconds=0.0)
+    assert lease is not None
+    assert lease.task.slice_id == "s-stale"
+
+
+@pytest.mark.asyncio
+async def test_local_affinity_tier_preference_order() -> None:
+    """Verify PERSONAL -> TEAM -> SHARED local -> cloud soft-affinity order."""
+    from hexaqueue_core.domain.lease import TrustTier
+
+    coord = SliceLeaseCoordinator(local_affinity_window_seconds=5.0)
+    await coord.register_worker(
+        WorkerRegistration(worker_id="cloud-1", ocpus=4, trust_tier=TrustTier.SHARED)
+    )
+    await coord.register_worker(
+        WorkerRegistration(
+            worker_id="local-shared",
+            ocpus=4,
+            trust_tier=TrustTier.SHARED,
+            labels={"workstation": "true", "max_jobs": "1"},
+        )
+    )
+    await coord.register_worker(
+        WorkerRegistration(
+            worker_id="team-1",
+            ocpus=4,
+            trust_tier=TrustTier.TEAM,
+            team_id="platform",
+            labels={"max_jobs": "1"},
+        )
+    )
+    await coord.register_worker(
+        WorkerRegistration(
+            worker_id="personal-1",
+            ocpus=4,
+            trust_tier=TrustTier.PERSONAL,
+            owner_id="rjdw",
+            labels={"workstation": "true", "max_jobs": "1"},
+        )
+    )
+
+    await coord.enqueue_session_slices(
+        session_id="sess-order",
+        slices=[
+            TestSliceDispatch(
+                slice_id="s-order", slice_index=0, total_slices=1, test_nodeids=["t"]
+            )
+        ],
+        owner_id="rjdw",
+        team_id="platform",
+    )
+
+    # Cloud, local-shared, and team workers all defer to idle matching PERSONAL worker
+    assert await coord.lease_slice(worker_id="cloud-1", timeout_seconds=0.0) is None
+    assert (
+        await coord.lease_slice(worker_id="local-shared", timeout_seconds=0.0) is None
+    )
+    assert await coord.lease_slice(worker_id="team-1", timeout_seconds=0.0) is None
+
+    personal_lease = await coord.lease_slice(
+        worker_id="personal-1", timeout_seconds=0.0
+    )
+    assert personal_lease is not None
+    assert personal_lease.task.slice_id == "s-order"

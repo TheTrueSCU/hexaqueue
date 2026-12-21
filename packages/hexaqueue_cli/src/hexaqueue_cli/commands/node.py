@@ -260,6 +260,7 @@ def _build_workstation_agent_config(
         "os": platform.system().lower(),
         "arch": platform.machine().lower(),
         "workstation": "true",
+        "max_jobs": str(max(1, max_jobs)),
         "container_isolation": "true" if container else "false",
     }
     return WorkerAgentConfig(
