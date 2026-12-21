@@ -42,9 +42,12 @@ class WorkerAgent(_WorkerExecutionMixin):
         self,
         config: WorkerAgentConfig | None = None,
         client: httpx.AsyncClient | None = None,
+        *,
+        on_registered: Any = None,
     ) -> None:
         self.config = config or WorkerAgentConfig.from_env()
         self._custom_client = client
+        self._on_registered = on_registered
         self._active_leases: set[str] = set()
         self._active_procs: dict[str, asyncio.subprocess.Process] = {}
         self._cancelled_leases: set[str] = set()
@@ -194,9 +197,37 @@ class WorkerAgent(_WorkerExecutionMixin):
 
         try:
             resp = await client.post(url, json=payload, headers=self._headers())
-            return resp.status_code == 201
+            if resp.status_code != 201:
+                return False
+            with contextlib.suppress(ValueError, TypeError):
+                data = resp.json()
+                if isinstance(data, dict):
+                    assigned_id = data.get("worker_id")
+                    if isinstance(assigned_id, str) and assigned_id.strip():
+                        self.config.worker_id = assigned_id.strip()
+                    assigned_tier = data.get("trust_tier")
+                    if isinstance(assigned_tier, str) and assigned_tier.strip():
+                        self.config.trust_tier = assigned_tier.strip().upper()
+                    assigned_pool = data.get("pool")
+                    if isinstance(assigned_pool, str) and assigned_pool.strip():
+                        self.config.labels["pool"] = assigned_pool.strip().lower()
+            if callable(self._on_registered):
+                self._on_registered(
+                    self.config.worker_id,
+                    self.config.labels.get("pool", ""),
+                    self.config.trust_tier,
+                )
+            return True
         except Exception:
             return False
+
+    async def deregister(self, client: httpx.AsyncClient) -> bool:
+        """Gracefully remove this worker from the coordinator on explicit leave/exit."""
+        url = f"{self.config.controller_url}/worker/{self.config.worker_id}/deregister"
+        with contextlib.suppress(httpx.HTTPError, OSError):
+            resp = await client.post(url, headers=self._headers())
+            return resp.status_code < 400
+        return False
 
     def _collect_host_telemetry(self) -> dict[str, Any]:
         """Collect lightweight live host CPU, load average, RAM, and scratch disk telemetry."""
@@ -442,6 +473,10 @@ class WorkerAgent(_WorkerExecutionMixin):
                 heartbeat_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await heartbeat_task
+
+            if self._stop_event.is_set():
+                await self.release_active_leases(client)
+                await self.deregister(client)
 
             self._cleanup_agent_scratch()
 

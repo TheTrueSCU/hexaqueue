@@ -196,7 +196,16 @@ def _enforce_worker_registration(
         effective_labels.setdefault("pool", effective_tier.value.lower())
     elif x_hexaqueue_user or bearer:
         effective_tier = TrustTier.PERSONAL
-        effective_owner = (x_hexaqueue_user or reg.owner_id or "default").strip()
+        bearer_owner: str | None = None
+        if bearer:
+            from hexaqueue_server.adapters.api.auth import _verify_jwt_identity
+
+            jwt_id = _verify_jwt_identity(bearer, request)
+            if jwt_id is not None and getattr(jwt_id, "user_id", None):
+                bearer_owner = str(jwt_id.user_id).strip()
+        effective_owner = (
+            bearer_owner or x_hexaqueue_user or reg.owner_id or "default"
+        ).strip()
         effective_labels["pool"] = "personal"
         effective_labels["trust_tier"] = TrustTier.PERSONAL.value
         effective_worker_id = _assign_personal_worker_id(
@@ -272,6 +281,25 @@ def create_worker_pool_router(
             "worker_id": effective_reg.worker_id,
             "trust_tier": str(effective_reg.trust_tier),
             "pool": effective_reg.labels.get("pool", ""),
+        }
+
+    # 1b. Worker Graceful Deregistration
+    @router.post(
+        "/worker/{worker_id}/deregister",
+        summary="Gracefully deregister a worker node on explicit leave or Ctrl+C",
+    )
+    async def deregister_worker(
+        worker_id: str,
+        coord: Annotated[SliceLeaseCoordinator, Depends(_get_coord)],
+    ) -> dict[str, str]:
+        async with coord._lock:
+            removed = coord._registered_workers.pop(worker_id, None) is not None
+            coord._worker_last_seen.pop(worker_id, None)
+            coord._worker_idle_since.pop(worker_id, None)
+            coord._worker_telemetry.pop(worker_id, None)
+        return {
+            "status": "deregistered" if removed else "not_found",
+            "worker_id": worker_id,
         }
 
     # 2. Worker Heartbeat

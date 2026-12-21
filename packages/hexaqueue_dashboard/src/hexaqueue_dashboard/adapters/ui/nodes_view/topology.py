@@ -77,19 +77,19 @@ def _topology_scaling_parts(
 
 def _classify_local_tier(pulse: NodeTelemetryPulse) -> str | None:
     """Return 'PERSONAL', 'TEAM', or 'SHARED' for local workstation nodes, else None."""
-    raw_tier = str(getattr(pulse, "trust_tier", "") or "").upper()
-    if raw_tier in ("PERSONAL", "TEAM", "SHARED"):
-        return raw_tier
     labels = getattr(pulse, "labels", None) or {}
-    if isinstance(labels, dict):
-        label_tier = str(labels.get("trust_tier", "")).upper()
-        if label_tier in ("PERSONAL", "TEAM", "SHARED"):
-            return label_tier
-        pool = str(labels.get("pool", "")).lower()
-        if pool in ("personal", "team", "shared"):
-            return pool.upper()
-        if str(labels.get("workstation", "")).lower() == "true":
-            return "PERSONAL"
+    if not isinstance(labels, dict):
+        labels = {}
+    is_workstation = str(labels.get("workstation", "")).lower() == "true"
+    raw_tier = str(
+        getattr(pulse, "trust_tier", "") or labels.get("trust_tier", "") or ""
+    ).upper()
+    pool = str(labels.get("pool", "")).lower()
+
+    if raw_tier in ("PERSONAL", "TEAM") or pool in ("personal", "team"):
+        return raw_tier if raw_tier in ("PERSONAL", "TEAM") else pool.upper()
+    if is_workstation:
+        return raw_tier if raw_tier in ("PERSONAL", "TEAM", "SHARED") else "PERSONAL"
     return None
 
 

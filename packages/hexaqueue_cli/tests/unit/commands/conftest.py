@@ -13,7 +13,7 @@ def FakeWorkerAgentFactory(captured_configs: list[Any], pid_file: Path) -> type[
     """Create a WorkerAgent stub capturing configs."""
 
     class _FakeWorkerAgent:
-        def __init__(self, config: Any) -> None:
+        def __init__(self, config: Any, **_kwargs: Any) -> None:
             captured_configs.append(config)
 
         def stop(self) -> None:

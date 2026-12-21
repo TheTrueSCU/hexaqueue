@@ -277,6 +277,7 @@ def _build_workstation_agent_config(
         ac_only=ac_only,
         min_battery_pct=min_battery_pct,
         trust_tier=resolved_tier,
+        owner_id=active_ctx.user_id if active_ctx is not None else None,
         requested_admin=admin,
         idle_timeout_seconds=max(0.0, idle_timeout),
     )
@@ -396,11 +397,17 @@ def join_node_cmd(
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
     tier_path.write_text(config.trust_tier.upper(), encoding="utf-8")
 
-    agent = WorkerAgent(config=config)
+    agent = WorkerAgent(
+        config=config,
+        on_registered=lambda wid, pool_name, tier_name: console.print(
+            f"[bold green]Registered[/] as [bold]{wid}[/] "
+            f"(pool={pool_name}, tier={tier_name})"
+        ),
+    )
     console.print(
-        f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] as "
-        f"[bold]{config.worker_id}[/] (pool={config.labels['pool']}, "
-        f"tier={config.trust_tier.upper()}, max_jobs={config.max_jobs})"
+        f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] "
+        f"(pool={config.labels['pool']}, tier={config.trust_tier.upper()}, "
+        f"max_jobs={config.max_jobs})"
     )
 
     async def _run_worker() -> None:
