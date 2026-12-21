@@ -1865,6 +1865,34 @@ def test_latest_attempt_jobs_deduplicates_retries() -> None:
     assert sorted(j.id for j in effective) == ["job-alpha-attempt-2", "job-beta"]
     assert all(j.outcome == TerminalOutcome.COMPLETED for j in effective)
 
+    # Verify explicit attempt_number wins even without an -attempt-<n> ID suffix
+    explicit_v1 = JobSpec(
+        id="job-gamma",
+        run_id="run-1",
+        name="gamma",
+        command="echo g",
+        group_path=("packages", "core"),
+        attempt_number=1,
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.FAILED),
+        updated_at=t0 + timedelta(seconds=60),
+    )
+    explicit_v2 = JobSpec(
+        id="job-gamma",
+        run_id="run-1",
+        name="gamma",
+        command="echo g",
+        group_path=("packages", "core"),
+        attempt_number=2,
+        status=JobStatus(state=JobState.DONE, outcome=TerminalOutcome.COMPLETED),
+        updated_at=t0,
+    )
+    effective_explicit = LocalSchedulerControllerAdapter._latest_attempt_jobs(
+        [explicit_v1, explicit_v2]
+    )
+    assert len(effective_explicit) == 1
+    assert effective_explicit[0].attempt_number == 2
+    assert effective_explicit[0].outcome == TerminalOutcome.COMPLETED
+
 
 @pytest.mark.asyncio
 async def test_local_controller_records_full_multi_hop_lifecycle_events() -> None:

@@ -238,11 +238,13 @@ class _JobLifecycleMixin(_LocalControllerBase):
         for job in run_jobs:
             match = attempt_re.search(job.id)
             canonical_id = job.id[: match.start()] if match else job.id
-            attempt_num = int(match.group(1)) if match else 0
+            suffix_attempt = int(match.group(1)) if match else 0
+            explicit_attempt = int(getattr(job, "attempt_number", 1) or 1)
+            attempt_num = max(explicit_attempt, suffix_attempt)
             key = (canonical_id, job.name, tuple(getattr(job, "group_path", ()) or ()))
             rank = (
-                int(getattr(job, "retry_count", 0) or 0),
                 attempt_num,
+                int(getattr(job, "retry_count", 0) or 0),
                 job.updated_at.timestamp() if job.updated_at else 0.0,
             )
             existing = latest.get(key)
@@ -569,6 +571,7 @@ class _JobLifecycleMixin(_LocalControllerBase):
                     outcome=None,
                     reason=reason,
                 ),
+                "attempt_number": job.attempt_number + (1 if increment_retry else 0),
                 "retry_count": job.retry_count + (1 if increment_retry else 0),
                 "running_at": None,
                 "completed_at": None,
