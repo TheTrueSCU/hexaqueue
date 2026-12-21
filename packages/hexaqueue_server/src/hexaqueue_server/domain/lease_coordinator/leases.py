@@ -232,6 +232,7 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             collateral_download_url=collateral_url,
             container=job.container is not None,
             container_image=job.container.image if job.container else None,
+            owner_id=getattr(job, "owner", None) or getattr(job, "user", None) or None,
             task_type="job",
         )
 
