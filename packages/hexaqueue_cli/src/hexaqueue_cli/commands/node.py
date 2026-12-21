@@ -399,9 +399,9 @@ def join_node_cmd(
 
     agent = WorkerAgent(config=config)
     console.print(
-        f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] as "
-        f"[bold]{config.worker_id}[/] (pool={config.labels['pool']}, "
-        f"tier={config.trust_tier.upper()}, max_jobs={config.max_jobs})"
+        f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] "
+        f"(pool={config.labels['pool']}, tier={config.trust_tier.upper()}, "
+        f"max_jobs={config.max_jobs})"
     )
 
     async def _run_worker() -> None:

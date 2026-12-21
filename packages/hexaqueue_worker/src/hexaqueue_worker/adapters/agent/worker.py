@@ -208,9 +208,24 @@ class WorkerAgent(_WorkerExecutionMixin):
                     assigned_pool = data.get("pool")
                     if isinstance(assigned_pool, str) and assigned_pool.strip():
                         self.config.labels["pool"] = assigned_pool.strip().lower()
+            import sys
+
+            sys.stdout.write(
+                f"Registered as {self.config.worker_id} "
+                f"(pool={self.config.labels.get('pool', '')}, tier={self.config.trust_tier})\n"
+            )
+            sys.stdout.flush()
             return True
         except Exception:
             return False
+
+    async def deregister(self, client: httpx.AsyncClient) -> bool:
+        """Gracefully remove this worker from the coordinator on explicit leave/exit."""
+        url = f"{self.config.controller_url}/worker/{self.config.worker_id}/deregister"
+        with contextlib.suppress(httpx.HTTPError, OSError):
+            resp = await client.post(url, headers=self._headers())
+            return resp.status_code < 400
+        return False
 
     def _collect_host_telemetry(self) -> dict[str, Any]:
         """Collect lightweight live host CPU, load average, RAM, and scratch disk telemetry."""
@@ -456,6 +471,10 @@ class WorkerAgent(_WorkerExecutionMixin):
                 heartbeat_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await heartbeat_task
+
+            if self._stop_event.is_set():
+                await self.release_active_leases(client)
+                await self.deregister(client)
 
             self._cleanup_agent_scratch()
 
