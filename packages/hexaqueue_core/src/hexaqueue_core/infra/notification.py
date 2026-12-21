@@ -689,13 +689,17 @@ class NotificationDispatcher:
         if template:
             return template.format(run=run, trigger=trigger, **context)
 
+        run_state_val = context.get("run_state") or run.state.value
+        run_outcome_val = context.get(
+            "run_outcome", run.outcome.value if run.outcome else None
+        )
         lines = [
             f"**Run:** `{run.name}` (`{run.id}`)",
             f"**Trigger:** `{trigger.name}`",
-            f"**Current State:** `{run.state.value}`",
+            f"**Current State:** `{run_state_val}`",
         ]
-        if run.outcome:
-            lines.append(f"**Outcome:** `{run.outcome.value}`")
+        if run_outcome_val:
+            lines.append(f"**Outcome:** `{run_outcome_val}`")
         total_jobs = context["total_jobs"] if "total_jobs" in context else len(run.jobs)
         lines.append(f"**Total Jobs:** {total_jobs}")
 

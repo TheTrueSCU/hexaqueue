@@ -183,6 +183,32 @@ def test_dispatcher_run_event_prefers_context_total_jobs() -> None:
     assert "**Total Jobs:** 34" in mock_port.notify.call_args.kwargs["body"]
 
 
+def test_dispatcher_run_event_prefers_context_state_and_outcome() -> None:
+    """Verify run body uses details['run_state']/'run_outcome' instead of empty run.jobs."""
+    mock_port = MagicMock(spec=NotificationPort)
+    mock_port.notify.return_value = True
+    policy = NotificationPolicy(triggers=NotificationTrigger.FAILED)
+    run = RunSpec(id="run-mismatch", name="ci", jobs=[], notifications=[policy])
+    dispatcher = NotificationDispatcher(notification_port=mock_port)
+    res = dispatcher.dispatch_run_event(
+        run,
+        NotificationTrigger.FAILED,
+        details={
+            "total_jobs": 10,
+            "completed_jobs": 9,
+            "failed_jobs": 1,
+            "run_state": "DONE",
+            "run_outcome": "FAILED",
+        },
+    )
+    assert res == [True]
+    body = mock_port.notify.call_args.kwargs["body"]
+    assert "**Trigger:** `FAILED`" in body
+    assert "**Current State:** `DONE`" in body
+    assert "**Outcome:** `FAILED`" in body
+    assert "**Outcome:** `SUCCEEDED`" not in body
+
+
 def test_dispatcher_step_event_delivery() -> None:
     """Verify step-level notification dispatching within workflows."""
     mock_port = MagicMock(spec=NotificationPort)

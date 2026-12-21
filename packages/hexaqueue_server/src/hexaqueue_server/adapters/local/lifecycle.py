@@ -278,14 +278,20 @@ class _JobLifecycleMixin(_LocalControllerBase):
                 for j in effective_jobs
                 if j.outcome in (TerminalOutcome.FAILED, TerminalOutcome.TIMED_OUT)
             )
+            effective_run_spec = submission.run_spec.model_copy(
+                update={"jobs": effective_jobs}
+            )
+            details: dict[str, object] = {
+                "total_jobs": len(effective_jobs),
+                "completed_jobs": completed_cnt,
+                "failed_jobs": failed_cnt,
+                "run_state": run_state.value,
+                "run_outcome": run_outcome.value if run_outcome is not None else None,
+            }
             await self._dispatcher.async_dispatch_run_event(
-                submission.run_spec,
+                effective_run_spec,
                 trigger,
-                details={
-                    "total_jobs": len(effective_jobs),
-                    "completed_jobs": completed_cnt,
-                    "failed_jobs": failed_cnt,
-                },
+                details=details,
             )
 
     async def _cancel_single_job_unlocked(
@@ -347,8 +353,11 @@ class _JobLifecycleMixin(_LocalControllerBase):
                     job.id, reason="Run cancelled by user request"
                 )
 
+            cancelled_run_spec = submission.run_spec.model_copy(
+                update={"jobs": [self._jobs[j.id] for j in submission.jobs]}
+            )
             await self._dispatcher.async_dispatch_run_event(
-                submission.run_spec, NotificationTrigger.CANCELLED
+                cancelled_run_spec, NotificationTrigger.CANCELLED
             )
             await self._persist_run_unlocked(run_id)
 

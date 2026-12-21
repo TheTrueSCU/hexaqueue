@@ -748,6 +748,8 @@ async def test_local_scheduler_controller_notifications_job_timed_out() -> None:
     assert call_cnt == 2
     run_call = mock_port.notify.call_args_list[1][1]
     assert "**Failed Jobs:** 1" in run_call["body"]
+    assert "**Outcome:** `FAILED`" in run_call["body"]
+    assert "**Outcome:** `SUCCEEDED`" not in run_call["body"]
 
 
 @pytest.mark.asyncio
