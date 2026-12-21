@@ -196,7 +196,16 @@ def _enforce_worker_registration(
         effective_labels.setdefault("pool", effective_tier.value.lower())
     elif x_hexaqueue_user or bearer:
         effective_tier = TrustTier.PERSONAL
-        effective_owner = (x_hexaqueue_user or reg.owner_id or "default").strip()
+        bearer_owner: str | None = None
+        if bearer:
+            from hexaqueue_server.adapters.api.auth import _verify_jwt_identity
+
+            jwt_id = _verify_jwt_identity(bearer, request)
+            if jwt_id is not None and getattr(jwt_id, "user_id", None):
+                bearer_owner = str(jwt_id.user_id).strip()
+        effective_owner = (
+            bearer_owner or x_hexaqueue_user or reg.owner_id or "default"
+        ).strip()
         effective_labels["pool"] = "personal"
         effective_labels["trust_tier"] = TrustTier.PERSONAL.value
         effective_worker_id = _assign_personal_worker_id(

@@ -277,6 +277,7 @@ def _build_workstation_agent_config(
         ac_only=ac_only,
         min_battery_pct=min_battery_pct,
         trust_tier=resolved_tier,
+        owner_id=active_ctx.user_id if active_ctx is not None else None,
         requested_admin=admin,
         idle_timeout_seconds=max(0.0, idle_timeout),
     )

@@ -194,7 +194,21 @@ class WorkerAgent(_WorkerExecutionMixin):
 
         try:
             resp = await client.post(url, json=payload, headers=self._headers())
-            return resp.status_code == 201
+            if resp.status_code != 201:
+                return False
+            with contextlib.suppress(ValueError, TypeError):
+                data = resp.json()
+                if isinstance(data, dict):
+                    assigned_id = data.get("worker_id")
+                    if isinstance(assigned_id, str) and assigned_id.strip():
+                        self.config.worker_id = assigned_id.strip()
+                    assigned_tier = data.get("trust_tier")
+                    if isinstance(assigned_tier, str) and assigned_tier.strip():
+                        self.config.trust_tier = assigned_tier.strip().upper()
+                    assigned_pool = data.get("pool")
+                    if isinstance(assigned_pool, str) and assigned_pool.strip():
+                        self.config.labels["pool"] = assigned_pool.strip().lower()
+            return True
         except Exception:
             return False
 

@@ -400,6 +400,77 @@ async def test_worker_agent_run_registration_failure() -> None:
         await agent.run()
 
 
+@pytest.mark.asyncio
+async def test_worker_agent_register_adopts_server_assigned_id() -> None:
+    """Verify register() adopts the server-assigned worker_id, tier, and pool."""
+    cfg = WorkerAgentConfig(worker_id="rjdw-temp", trust_tier="PERSONAL")
+    mock_resp = MagicMock(spec=httpx.Response)
+    mock_resp.status_code = 201
+    mock_resp.json.return_value = {
+        "status": "registered",
+        "worker_id": "rjdw-01",
+        "trust_tier": "PERSONAL",
+        "pool": "personal",
+    }
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.post.return_value = mock_resp
+
+    agent = WorkerAgent(cfg, client=mock_client)
+    ok = await agent.register(mock_client)
+    assert ok is True
+    assert agent.config.worker_id == "rjdw-01"
+    assert agent.config.trust_tier == "PERSONAL"
+    assert agent.config.labels["pool"] == "personal"
+
+
+@pytest.mark.asyncio
+async def test_worker_agent_battery_sleep_and_release_helpers() -> None:
+    """Verify battery gating, sleep inhibitor lookup, and fast lease release."""
+    cfg = WorkerAgentConfig(
+        worker_id="w-bat",
+        ac_only=True,
+        min_battery_pct=30.0,
+        critical_battery_pct=15.0,
+    )
+    agent = WorkerAgent(cfg)
+
+    with patch.object(agent, "_read_battery_status", return_value=(20.0, False)):
+        assert agent._should_throttle_polling() is True
+        assert agent.should_drain_for_battery() is False
+
+    with patch.object(agent, "_read_battery_status", return_value=(10.0, False)):
+        assert agent.should_drain_for_battery() is True
+
+    with patch.object(agent, "_read_battery_status", return_value=(10.0, True)):
+        assert agent.should_drain_for_battery() is False
+
+    agent.config.ac_only = False
+    with patch.object(agent, "_read_battery_status", return_value=(25.0, False)):
+        assert agent._should_throttle_polling() is True
+
+    with (
+        patch("sys.platform", "linux"),
+        patch("shutil.which", return_value="/usr/bin/systemd-inhibit"),
+    ):
+        cmd_linux = agent._sleep_inhibitor_command()
+        assert cmd_linux is not None and cmd_linux[0] == "systemd-inhibit"
+
+    with (
+        patch("sys.platform", "darwin"),
+        patch("shutil.which", return_value="/usr/bin/caffeinate"),
+    ):
+        cmd_mac = agent._sleep_inhibitor_command()
+        assert cmd_mac == ["caffeinate", "-i", "-s"]
+
+    mock_resp = MagicMock(spec=httpx.Response)
+    mock_resp.status_code = 200
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.post.return_value = mock_resp
+    agent._active_leases.add("lease-1")
+    released = await agent.release_active_leases(mock_client)
+    assert released == 1
+
+
 def test_worker_agent_main_entrypoint() -> None:
     """Verify worker agent main entrypoint constructs config and runs agent."""
     with (
