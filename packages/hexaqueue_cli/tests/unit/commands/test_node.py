@@ -167,6 +167,7 @@ def test_node_join_resolves_context_and_runs_worker(
                 "join",
                 "--context",
                 "prod",
+                "--admin",
                 "--pool",
                 "laptop",
                 "--max-jobs",
@@ -196,6 +197,29 @@ def test_node_join_resolves_context_and_runs_worker(
     assert not pid_file.exists()
 
 
+def test_node_join_rejects_pool_without_admin(tmp_path: Any, monkeypatch: Any) -> None:
+    """Verify hq node join rejects --pool when --admin is not supplied."""
+    from hexaqueue_cli.domain.contexts import ClusterContext
+
+    monkeypatch.setenv(
+        "HEXAQUEUE_WORKSTATION_PID_FILE", str(tmp_path / "workstation-worker.pid")
+    )
+    ctx = ClusterContext(
+        name="prod",
+        controller_url="https://ctrl.tail.ts.net",
+        user_id="rjdw",
+        token="secret-worker-tok",
+    )
+    with patch("hexaqueue_cli.commands.node.resolve_active_context", return_value=ctx):
+        res = runner.invoke(
+            app,
+            ["node", "join", "--context", "prod", "--pool", "laptop"],
+        )
+
+    assert res.exit_code != 0
+    assert "--pool is only permitted with --admin" in res.output
+
+
 def test_node_leave_handles_missing_and_stale_pid(
     tmp_path: Any, monkeypatch: Any
 ) -> None:
@@ -209,6 +233,46 @@ def test_node_leave_handles_missing_and_stale_pid(
 
     pid_file.write_text("999999", encoding="utf-8")
     with patch("os.kill", side_effect=ProcessLookupError):
-        res_stale = runner.invoke(app, ["node", "leave"])
+        res_stale = runner.invoke(app, ["node", "leave", "--admin"])
     assert res_stale.exit_code == 0
     assert not pid_file.exists()
+
+
+def test_node_leave_requires_admin_for_team_and_shared(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Verify TEAM/SHARED nodes require --admin to leave while PERSONAL does not."""
+    pid_file = tmp_path / "workstation-worker.pid"
+    tier_file = pid_file.with_suffix(".tier")
+    monkeypatch.setenv("HEXAQUEUE_WORKSTATION_PID_FILE", str(pid_file))
+
+    for tier in ("TEAM", "SHARED"):
+        pid_file.write_text("12345", encoding="utf-8")
+        tier_file.write_text(tier, encoding="utf-8")
+        with patch("os.kill") as mock_kill:
+            res_denied = runner.invoke(app, ["node", "leave"])
+            assert res_denied.exit_code != 0
+            assert f"Leaving a {tier} node requires --admin" in res_denied.output
+            mock_kill.assert_not_called()
+
+            res_admin = runner.invoke(app, ["node", "leave", "--admin"])
+            assert res_admin.exit_code == 0
+            mock_kill.assert_called_once()
+
+    pid_file.write_text("12345", encoding="utf-8")
+    tier_file.write_text("PERSONAL", encoding="utf-8")
+    with patch("os.kill") as mock_kill:
+        res_personal = runner.invoke(app, ["node", "leave"])
+        assert res_personal.exit_code == 0
+        mock_kill.assert_called_once()
+
+    tier_file.unlink(missing_ok=True)
+    with patch("os.kill") as mock_kill:
+        res_missing_tier = runner.invoke(app, ["node", "leave"])
+        assert res_missing_tier.exit_code != 0
+        assert "requires --admin" in res_missing_tier.output
+        mock_kill.assert_not_called()
+
+        res_missing_tier_admin = runner.invoke(app, ["node", "leave", "--admin"])
+        assert res_missing_tier_admin.exit_code == 0
+        mock_kill.assert_called_once()

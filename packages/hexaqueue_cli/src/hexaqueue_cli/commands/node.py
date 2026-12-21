@@ -205,7 +205,7 @@ def _build_workstation_agent_config(
     context: str | None,
     url: str | None,
     token: str | None,
-    pool: str,
+    pool: str | None,
     max_jobs: int,
     container: bool,
     max_cpu_pct: float | None,
@@ -213,6 +213,10 @@ def _build_workstation_agent_config(
     idle_only: bool,
     idle_timeout: float,
     worker_id: str | None,
+    ac_only: bool = False,
+    min_battery_pct: float | None = None,
+    admin: bool = False,
+    tier: str | None = None,
 ) -> WorkerAgentConfig:
     """Resolve active context credentials and construct WorkerAgentConfig."""
     active_ctx = resolve_active_context(context)
@@ -236,10 +240,23 @@ def _build_workstation_agent_config(
     ):
         resolved_token = active_ctx.token.get_secret_value()
 
+    if not admin and pool is not None:
+        msg = (
+            "--pool is only permitted with --admin; "
+            "non-admin workstation nodes are always placed in the 'personal' pool."
+        )
+        raise ValueError(msg)
+    resolved_tier = tier.upper() if tier else ("SHARED" if admin else "PERSONAL")
+    if resolved_tier not in {"PERSONAL", "TEAM", "SHARED"}:
+        msg = f"Invalid --tier '{tier}'. Must be one of: PERSONAL, TEAM, SHARED."
+        raise ValueError(msg)
+    resolved_pool = (
+        (pool or resolved_tier.lower()).strip().lower() if admin else "personal"
+    )
     hostname = socket.gethostname()
     resolved_worker_id = worker_id or f"{hostname}-{uuid4().hex[:6]}"
     labels: dict[str, str] = {
-        "pool": pool,
+        "pool": resolved_pool,
         "os": platform.system().lower(),
         "arch": platform.machine().lower(),
         "workstation": "true",
@@ -257,6 +274,10 @@ def _build_workstation_agent_config(
         max_cpu_pct=max_cpu_pct,
         max_memory_mb=max_memory_mb,
         idle_only=idle_only,
+        ac_only=ac_only,
+        min_battery_pct=min_battery_pct,
+        trust_tier=resolved_tier,
+        requested_admin=admin,
         idle_timeout_seconds=max(0.0, idle_timeout),
     )
 
@@ -273,10 +294,10 @@ def join_node_cmd(
         envvar="HEXAQUEUE_TOKEN",
         help="Bearer or worker-scoped token override",
     ),
-    pool: str = typer.Option(
-        "workstation",
+    pool: str | None = typer.Option(
+        None,
         "--pool",
-        help="Worker pool label (e.g. workstation, laptop)",
+        help="Worker pool label (requires --admin; non-admin nodes always use 'personal')",
     ),
     max_jobs: int = typer.Option(
         1,
@@ -309,6 +330,28 @@ def join_node_cmd(
         "--idle-only",
         help="Pause lease polling when local workstation CPU utilization exceeds 50%",
     ),
+    ac_only: bool = typer.Option(
+        False,
+        "--ac-only",
+        help="Pause lease polling when running on battery power",
+    ),
+    min_battery_pct: float | None = typer.Option(
+        None,
+        "--min-battery-pct",
+        min=1.0,
+        max=100.0,
+        help="Pause lease polling when discharging below this battery percentage",
+    ),
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Request admin-scoped TEAM or SHARED node registration (validated server-side)",
+    ),
+    tier: str | None = typer.Option(
+        None,
+        "--tier",
+        help="Node trust tier (PERSONAL, TEAM, SHARED). Non-admin callers are always PERSONAL.",
+    ),
     idle_timeout: float = typer.Option(
         0.0,
         "--idle-timeout",
@@ -338,19 +381,26 @@ def join_node_cmd(
             idle_only=idle_only,
             idle_timeout=idle_timeout,
             worker_id=worker_id,
+            ac_only=ac_only,
+            min_battery_pct=min_battery_pct,
+            admin=admin,
+            tier=tier,
         )
     except ValueError as exc:
         console.print(f"[bold red]Error:[/] {exc}")
         raise typer.Exit(code=1) from exc
 
     pid_path = _resolve_workstation_pid_path()
+    tier_path = pid_path.with_suffix(".tier")
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
+    tier_path.write_text(config.trust_tier.upper(), encoding="utf-8")
 
     agent = WorkerAgent(config=config)
     console.print(
         f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] as "
-        f"[bold]{config.worker_id}[/] (pool={pool}, max_jobs={config.max_jobs})"
+        f"[bold]{config.worker_id}[/] (pool={config.labels['pool']}, "
+        f"tier={config.trust_tier.upper()}, max_jobs={config.max_jobs})"
     )
 
     async def _run_worker() -> None:
@@ -369,17 +419,28 @@ def join_node_cmd(
             os.getpid()
         ):
             pid_path.unlink(missing_ok=True)
+            tier_path.unlink(missing_ok=True)
 
 
 @app.command("leave")
-def leave_node_cmd() -> None:
+def leave_node_cmd(
+    admin: bool = typer.Option(
+        False,
+        "--admin",
+        help="Required to drain and leave TEAM or SHARED workstation workers",
+    ),
+) -> None:
     """Signal a running workstation pull-worker to drain and exit cleanly.
 
     Notes/Architectural Intent:
         Sends SIGTERM to the local workstation worker PID recorded by
         ``hq node join`` so active leases drain before process exit.
+        ``PERSONAL`` nodes may be left freely by their owner; ``TEAM``,
+        ``SHARED``, and legacy nodes without a ``.tier`` sidecar require
+        ``--admin`` (fail closed).
     """
     pid_path = _resolve_workstation_pid_path()
+    tier_path = pid_path.with_suffix(".tier")
     if not pid_path.is_file():
         console.print("[dim]No active workstation worker PID file found.[/dim]")
         return
@@ -387,8 +448,23 @@ def leave_node_cmd() -> None:
     raw_pid = pid_path.read_text(encoding="utf-8").strip()
     if not raw_pid.isdigit():
         pid_path.unlink(missing_ok=True)
+        tier_path.unlink(missing_ok=True)
         console.print("[yellow]Removed invalid workstation worker PID file.[/yellow]")
         return
+
+    recorded_tier = (
+        tier_path.read_text(encoding="utf-8").strip().upper()
+        if tier_path.is_file()
+        else "UNKNOWN"
+    )
+    if recorded_tier != "PERSONAL" and not admin:
+        label = (
+            f"a {recorded_tier} node"
+            if recorded_tier in {"TEAM", "SHARED"}
+            else "a node with missing .tier metadata"
+        )
+        console.print(f"[bold red]Error:[/] Leaving {label} requires --admin.")
+        raise typer.Exit(code=1)
 
     pid = int(raw_pid)
     try:
@@ -398,6 +474,7 @@ def leave_node_cmd() -> None:
         )
     except ProcessLookupError:
         pid_path.unlink(missing_ok=True)
+        tier_path.unlink(missing_ok=True)
         console.print(
             f"[yellow]Workstation worker PID {pid} is no longer running; cleaned stale PID file.[/yellow]"
         )

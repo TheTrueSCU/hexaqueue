@@ -31,6 +31,7 @@ from hexaqueue_dashboard.adapters.ui.nodes_view.notifications import (
 from hexaqueue_dashboard.adapters.ui.nodes_view.rows import (
     NODE_TABLE_COLUMNS,
     build_node_rows,
+    filter_nodes_for_identity,
 )
 from hexaqueue_dashboard.adapters.ui.nodes_view.topology import (
     build_node_metrics_histogram_svg,
@@ -244,6 +245,33 @@ async def open_node_inspection_drawer(
     drawer.open()
 
 
+def _render_topology_diagram(
+    nodes: list[NodeTelemetryPulse],
+    jobs: list[JobSpec] | None,
+    scaling: ClusterScalingSnapshot | None,
+) -> None:
+    """Render the admin-only Cluster Topology SVG diagram."""
+    ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
+    svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
+    topo_html = ui.html(
+        '<div role="img" tabindex="0" aria-label="Hexaqueue cluster topology diagram" '
+        'class="w-full overflow-x-auto bg-white rounded p-3 mt-1">'
+        f"{svg_markup}"
+        "</div>",
+        sanitize=False,
+    )
+    if topo_html is not None and hasattr(topo_html, "classes"):
+        topo_html.classes("w-full max-w-full")
+
+
+def _can_view_cluster_topology(identity: Identity | None) -> bool:
+    """Return True for admin operators or legacy unauthenticated unit test calls."""
+    if identity is None:
+        return True
+    role_names = {str(r).lower() for r in (getattr(identity, "roles", ()) or ())}
+    return "admin" in role_names
+
+
 def render_nodes_section(
     nodes: list[NodeTelemetryPulse],
     jobs: list[JobSpec] | None = None,
@@ -273,24 +301,70 @@ def render_nodes_section(
     if metrics_history is not None:
         record_node_metrics_samples(metrics_history, nodes)
 
-    ui.label("Active Nodes & Cluster Topology").classes("text-lg font-semibold mt-4")
-    render_burst_pool_status_bar(
-        scaling,
-        pipeline=pipeline,
-        identity=identity,
-        on_reconciled=on_reconciled,
-        node_table_ref=node_table_ref,
+    show_topology = _can_view_cluster_topology(identity)
+    visible_nodes = filter_nodes_for_identity(nodes, identity)
+
+    section_heading = (
+        "Active Nodes & Cluster Topology" if show_topology else "Active Nodes"
     )
-    rows = build_node_rows(nodes, jobs, scaling=scaling)
+    ui.label(section_heading).classes("text-lg font-semibold mt-4")
+    if show_topology:
+        render_burst_pool_status_bar(
+            scaling,
+            pipeline=pipeline,
+            identity=identity,
+            on_reconciled=on_reconciled,
+            node_table_ref=node_table_ref,
+        )
+    rows = build_node_rows(
+        visible_nodes,
+        jobs,
+        scaling=scaling if show_topology else None,
+        include_provisioning_ghosts=show_topology,
+    )
     if not rows:
         if node_table_ref is not None:
             node_table_ref.clear()
-        ui.label("No active worker nodes reporting telemetry.").classes(
-            "text-slate-300 text-sm"
+        empty_msg = (
+            "No active worker nodes reporting telemetry."
+            if show_topology
+            else "No personal or team worker nodes active."
         )
+        ui.label(empty_msg).classes("text-slate-300 text-sm")
     else:
-        nodes_by_id = {n.worker_id: n for n in nodes}
-        node_actions_html = """
+        _render_active_nodes_table(
+            visible_nodes,
+            rows,
+            jobs,
+            pipeline=pipeline,
+            identity=identity,
+            drawer_state=drawer_state,
+            metrics_history=metrics_history,
+            node_table_ref=node_table_ref,
+            scaling=scaling,
+        )
+
+    if show_topology:
+        _render_topology_diagram(nodes, jobs, scaling)
+    _render_live_node_metrics(visible_nodes, metrics_history)
+    _render_infra_logs_panel(pipeline=pipeline, identity=identity)
+
+
+def _render_active_nodes_table(
+    visible_nodes: list[NodeTelemetryPulse],
+    rows: list[dict[str, object]],
+    jobs: list[JobSpec] | None,
+    *,
+    pipeline: ExecutionPipeline | None,
+    identity: Identity | None,
+    drawer_state: DrawerUIState | None,
+    metrics_history: dict[str, list[dict[str, float | str]]] | None,
+    node_table_ref: dict[str, Any] | None,
+    scaling: ClusterScalingSnapshot | None,
+) -> None:
+    """Render the responsive Active Nodes table with row/action handlers."""
+    nodes_by_id = {n.worker_id: n for n in visible_nodes}
+    node_actions_html = """
                 <div v-if="!props.row.is_ghost" class="row justify-end q-gutter-xs no-wrap">
                     <q-btn
                         dense flat round size="sm" icon="visibility" color="primary"
@@ -309,98 +383,84 @@ def render_nodes_section(
                 </div>
                 <span v-else class="text-xs text-amber-200 font-mono">PROVISIONING</span>
         """
-        node_card_slot = build_mobile_card_slot(
-            title_expr="props.row.worker_id",
-            actions_html=node_actions_html,
-            exclude_fields=("worker_id", "actions"),
-        )
-        table = create_responsive_table(
-            columns=NODE_TABLE_COLUMNS,
-            rows=rows,
-            row_key="worker_id",
-            secondary_columns=("load_1m", "last_seen", "ttl"),
-            pagination={"rowsPerPage": 10, "sortBy": "worker_id", "descending": False},
-            mobile_card_slot=node_card_slot,
-            ui_mod=ui,
-        )
-        if node_table_ref is not None:
-            node_table_ref["table"] = table
-            node_table_ref["workers"] = tuple(sorted(nodes_by_id))
-            node_table_ref["nodes_by_id"] = nodes_by_id
-            node_table_ref["jobs"] = jobs
-            node_table_ref["scaling"] = scaling
-            node_table_ref["scaling_key"] = scaling_render_key(scaling)
-        table.add_slot(
-            "body-cell-ttl",
-            """
+    node_card_slot = build_mobile_card_slot(
+        title_expr="props.row.worker_id",
+        actions_html=node_actions_html,
+        exclude_fields=("worker_id", "actions"),
+    )
+    table = create_responsive_table(
+        columns=NODE_TABLE_COLUMNS,
+        rows=rows,
+        row_key="worker_id",
+        secondary_columns=("load_1m", "last_seen", "ttl"),
+        pagination={"rowsPerPage": 10, "sortBy": "worker_id", "descending": False},
+        mobile_card_slot=node_card_slot,
+        ui_mod=ui,
+    )
+    if node_table_ref is not None:
+        node_table_ref["table"] = table
+        node_table_ref["workers"] = tuple(sorted(nodes_by_id))
+        node_table_ref["nodes_by_id"] = nodes_by_id
+        node_table_ref["jobs"] = jobs
+        node_table_ref["scaling"] = scaling
+        node_table_ref["scaling_key"] = scaling_render_key(scaling)
+    table.add_slot(
+        "body-cell-ttl",
+        """
             <q-td :props="props">
                 <span>{{ props.row.ttl }}</span>
                 <q-tooltip v-if="props.row.ttl_tooltip">{{ props.row.ttl_tooltip }}</q-tooltip>
             </q-td>
             """,
-        )
-        table.add_slot(
-            "body-cell-actions",
-            f"""
+    )
+    table.add_slot(
+        "body-cell-actions",
+        f"""
             <q-td :props="props">
                 {node_actions_html}
             </q-td>
             """,
-        )
-
-        async def _open_node_from_row(
-            worker_id: str, *, auto_bastion: bool = False
-        ) -> None:
-            current_nodes = (
-                node_table_ref.get("nodes_by_id", nodes_by_id)
-                if node_table_ref is not None
-                else nodes_by_id
-            )
-            current_jobs = (
-                node_table_ref.get("jobs", jobs) if node_table_ref is not None else jobs
-            )
-            pulse = current_nodes.get(worker_id)
-            if pulse is not None:
-                await open_node_inspection_drawer(
-                    pulse,
-                    current_jobs,
-                    pipeline=pipeline,
-                    identity=identity,
-                    drawer_state=drawer_state,
-                    metrics_history=metrics_history,
-                    auto_launch_bastion=auto_bastion,
-                )
-
-        async def _on_inspect_node(ev: object) -> None:
-            args = getattr(ev, "args", {}) or {}
-            await _open_node_from_row(str(args.get("worker_id", "")))
-
-        async def _on_row_click(ev: object) -> None:
-            args = getattr(ev, "args", None)
-            if isinstance(args, list) and len(args) >= 2 and isinstance(args[1], dict):
-                await _open_node_from_row(str(args[1].get("worker_id", "")))
-
-        async def _on_launch_bastion(ev: object) -> None:
-            args = getattr(ev, "args", {}) or {}
-            await _open_node_from_row(str(args.get("worker_id", "")), auto_bastion=True)
-
-        table.on("inspect_node", _on_inspect_node)
-        table.on("rowClick", _on_row_click)
-        table.on("launch_bastion", _on_launch_bastion)
-
-    ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
-    svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
-    topo_html = ui.html(
-        '<div role="img" tabindex="0" aria-label="Hexaqueue cluster topology diagram" '
-        'class="w-full overflow-x-auto bg-white rounded p-3 mt-1">'
-        f"{svg_markup}"
-        "</div>",
-        sanitize=False,
     )
-    if topo_html is not None and hasattr(topo_html, "classes"):
-        topo_html.classes("w-full max-w-full")
-    _render_live_node_metrics(nodes, metrics_history)
-    _render_infra_logs_panel(pipeline=pipeline, identity=identity)
+
+    async def _open_node_from_row(
+        worker_id: str, *, auto_bastion: bool = False
+    ) -> None:
+        current_nodes = (
+            node_table_ref.get("nodes_by_id", nodes_by_id)
+            if node_table_ref is not None
+            else nodes_by_id
+        )
+        current_jobs = (
+            node_table_ref.get("jobs", jobs) if node_table_ref is not None else jobs
+        )
+        pulse = current_nodes.get(worker_id)
+        if pulse is not None:
+            await open_node_inspection_drawer(
+                pulse,
+                current_jobs,
+                pipeline=pipeline,
+                identity=identity,
+                drawer_state=drawer_state,
+                metrics_history=metrics_history,
+                auto_launch_bastion=auto_bastion,
+            )
+
+    async def _on_inspect_node(ev: object) -> None:
+        args = getattr(ev, "args", {}) or {}
+        await _open_node_from_row(str(args.get("worker_id", "")))
+
+    async def _on_row_click(ev: object) -> None:
+        args = getattr(ev, "args", None)
+        if isinstance(args, list) and len(args) >= 2 and isinstance(args[1], dict):
+            await _open_node_from_row(str(args[1].get("worker_id", "")))
+
+    async def _on_launch_bastion(ev: object) -> None:
+        args = getattr(ev, "args", {}) or {}
+        await _open_node_from_row(str(args.get("worker_id", "")), auto_bastion=True)
+
+    table.on("inspect_node", _on_inspect_node)
+    table.on("rowClick", _on_row_click)
+    table.on("launch_bastion", _on_launch_bastion)
 
 
 def _format_infra_logs_plain_text(result: InfraLogQueryResult) -> str:

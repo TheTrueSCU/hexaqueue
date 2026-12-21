@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from hexaqueue_core.domain.config import CspProvider, ExecutionMode
+from hexaqueue_core.domain.cqrs import ClusterStatsReport
 from hexaqueue_core.domain.dag import JobDagEngine, TriggerCondition
 from hexaqueue_core.domain.exceptions import (
     FreeTierLimitExceededError,
@@ -553,3 +554,78 @@ class _HydrationAndRunsMixin(_LocalControllerBase):
         await self._ensure_hydrated()
         async with self._lock:
             return list(self._jobs.values())
+
+    async def get_queue_stats(self) -> ClusterStatsReport:
+        """Compute aggregate cluster queue statistics without copying job lists.
+
+        Returns:
+            Aggregated ``ClusterStatsReport`` using storage ``get_job_counts()``
+            when available prior to full hydration, or fast in-memory aggregation.
+        """
+        get_counts = getattr(self._storage, "get_job_counts", None)
+        if not self._hydrated and callable(get_counts):
+            counts = await get_counts()
+            total_runs = int(counts.get("total_runs", 0))
+            total_jobs = int(counts.get("total_jobs", 0))
+            running = int(counts.get("running_jobs", 0))
+            pending = int(counts.get("pending_jobs", 0))
+            blocked = int(counts.get("blocked_jobs", 0))
+            completed = int(counts.get("completed_jobs", 0))
+            failed = int(counts.get("failed_jobs", 0))
+            list_pulses = getattr(self, "list_node_pulses", None)
+            worker_ids = (
+                {p.worker_id for p in await list_pulses()}
+                if callable(list_pulses)
+                else set(self._nodes.keys())
+            )
+        else:
+            await self._ensure_hydrated()
+            async with self._lock:
+                jobs = list(self._jobs.values())
+                worker_ids = set(self._nodes.keys())
+            list_pulses = getattr(self, "list_node_pulses", None)
+            if callable(list_pulses):
+                worker_ids.update(p.worker_id for p in await list_pulses())
+            total_runs = len({j.run_id for j in jobs})
+            total_jobs = len(jobs)
+            running = sum(1 for j in jobs if j.state == JobState.RUNNING)
+            pending = sum(
+                1
+                for j in jobs
+                if j.state
+                in (JobState.PENDING, JobState.PROVISIONING, JobState.SUBMITTED)
+            )
+            blocked = sum(1 for j in jobs if j.state == JobState.BLOCKED)
+            completed = sum(
+                1
+                for j in jobs
+                if j.state == JobState.DONE and j.outcome == TerminalOutcome.COMPLETED
+            )
+            failed = sum(
+                1
+                for j in jobs
+                if j.state == JobState.DONE
+                and j.outcome
+                in (
+                    TerminalOutcome.FAILED,
+                    TerminalOutcome.CANCELLED,
+                    TerminalOutcome.TIMED_OUT,
+                    TerminalOutcome.PREEMPTED,
+                )
+            )
+
+        coord = getattr(self, "_lease_coordinator", None)
+        if coord is not None and hasattr(coord, "list_active_workers"):
+            for reg, _, _ in coord.list_active_workers():
+                worker_ids.add(reg.worker_id)
+
+        return ClusterStatsReport(
+            total_runs=total_runs,
+            total_jobs=total_jobs,
+            running_jobs=running,
+            pending_jobs=pending,
+            blocked_jobs=blocked,
+            completed_jobs=completed,
+            failed_jobs=failed,
+            active_workers=len(worker_ids),
+        )

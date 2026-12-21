@@ -1,3 +1,4 @@
+# hexaqual: max-lines=900
 """Oracle Autonomous Database (ADB) storage adapter with asynchronous write-behind outbox.
 
 Notes/Architectural Intent:
@@ -32,6 +33,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     create_engine,
+    func,
     select,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -621,6 +623,75 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
                 stmt = stmt.offset(offset).limit(limit)
                 result = session.execute(stmt)
                 return [JobSpec.model_validate(m.payload) for m in result.scalars()]
+
+        return await asyncio.to_thread(_query)
+
+    async def get_job_counts(self) -> dict[str, int]:
+        """Return aggregate job counts by status and distinct run count without loading payloads.
+
+        Returns:
+            Dictionary with keys ``total_runs``, ``total_jobs``, ``running_jobs``,
+            ``pending_jobs``, ``blocked_jobs``, ``completed_jobs``, and ``failed_jobs``.
+        """
+        await self.flush()
+        await self._ensure_schema()
+
+        def _query() -> dict[str, int]:
+            with self._sessionmaker() as session:
+                total_runs = int(
+                    session.execute(
+                        select(func.count(func.distinct(HexaqueueJobModel.run_id)))
+                    ).scalar_one()
+                    or 0
+                )
+                rows = session.execute(
+                    select(
+                        HexaqueueJobModel.status,
+                        func.count(HexaqueueJobModel.job_id),
+                    ).group_by(HexaqueueJobModel.status)
+                ).all()
+                counts_by_status = {str(status): int(cnt) for status, cnt in rows}
+                total_jobs = sum(counts_by_status.values())
+                running = counts_by_status.get("RUNNING", 0)
+                pending = (
+                    counts_by_status.get("PENDING", 0)
+                    + counts_by_status.get("PROVISIONING", 0)
+                    + counts_by_status.get("SUBMITTED", 0)
+                )
+                blocked = counts_by_status.get("BLOCKED", 0)
+                done_total = counts_by_status.get("DONE", 0)
+                completed = 0
+                failed = 0
+                if done_total > 0:
+                    done_payloads = session.execute(
+                        select(HexaqueueJobModel.payload).where(
+                            HexaqueueJobModel.status == "DONE"
+                        )
+                    ).scalars()
+                    for raw_payload in done_payloads:
+                        outcome = (
+                            (raw_payload.get("status") or {}).get("outcome")
+                            if isinstance(raw_payload, dict)
+                            else None
+                        )
+                        if outcome == "COMPLETED":
+                            completed += 1
+                        elif outcome in {
+                            "FAILED",
+                            "CANCELLED",
+                            "TIMED_OUT",
+                            "PREEMPTED",
+                        }:
+                            failed += 1
+                return {
+                    "total_runs": total_runs,
+                    "total_jobs": total_jobs,
+                    "running_jobs": running,
+                    "pending_jobs": pending,
+                    "blocked_jobs": blocked,
+                    "completed_jobs": completed,
+                    "failed_jobs": failed,
+                }
 
         return await asyncio.to_thread(_query)
 

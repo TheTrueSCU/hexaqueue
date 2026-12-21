@@ -75,17 +75,85 @@ def _topology_scaling_parts(
     return has_pool, pool_state, desired, circuit
 
 
+def _classify_local_tier(pulse: NodeTelemetryPulse) -> str | None:
+    """Return 'PERSONAL', 'TEAM', or 'SHARED' for local workstation nodes, else None."""
+    raw_tier = str(getattr(pulse, "trust_tier", "") or "").upper()
+    if raw_tier in ("PERSONAL", "TEAM", "SHARED"):
+        return raw_tier
+    labels = getattr(pulse, "labels", None) or {}
+    if isinstance(labels, dict):
+        label_tier = str(labels.get("trust_tier", "")).upper()
+        if label_tier in ("PERSONAL", "TEAM", "SHARED"):
+            return label_tier
+        pool = str(labels.get("pool", "")).lower()
+        if pool in ("personal", "team", "shared"):
+            return pool.upper()
+        if str(labels.get("workstation", "")).lower() == "true":
+            return "PERSONAL"
+    return None
+
+
+def _append_fallback_local_tiers(
+    sections: list[str],
+    local_groups: dict[str, list[str]],
+    y_cursor: int,
+) -> int:
+    """Append local PERSONAL/TEAM/SHARED tier boxes to fallback SVG sections."""
+    tier_colors = {
+        "PERSONAL": ("#6d28d9", "#5b21b6"),
+        "TEAM": ("#0f766e", "#115e59"),
+        "SHARED": ("#475569", "#334155"),
+    }
+    for tier_name, tier_ids in local_groups.items():
+        if not tier_ids:
+            continue
+        hdr_fill, row_fill = tier_colors[tier_name]
+        y_cursor += 8
+        sections.append(
+            f'<rect x="450" y="{y_cursor}" width="170" height="28" rx="6" fill="{hdr_fill}"/>'
+            f'<text x="535" y="{y_cursor + 19}" text-anchor="middle" fill="#ffffff" '
+            f'font-size="11">Local {tier_name.title()} ({len(tier_ids)})</text>'
+        )
+        y_cursor += 34
+        for wid in tier_ids:
+            sections.append(
+                f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
+                f'fill="{row_fill}"/>'
+                f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
+                f'fill="#ffffff" font-size="11">{html.escape(wid)}</text>'
+            )
+            y_cursor += 30
+    return y_cursor
+
+
+def _partition_topology_nodes(
+    nodes: list[NodeTelemetryPulse],
+) -> tuple[list[str], list[str], dict[str, list[str]]]:
+    """Split node IDs into baseline, cloud burst pool, and local tier groups."""
+    local_groups: dict[str, list[str]] = {"PERSONAL": [], "TEAM": [], "SHARED": []}
+    baseline_ids: list[str] = []
+    pool_ids: list[str] = []
+    for pulse in nodes:
+        local_tier = _classify_local_tier(pulse)
+        if local_tier is not None:
+            local_groups[local_tier].append(pulse.worker_id)
+        elif _is_baseline_worker(pulse.worker_id):
+            baseline_ids.append(pulse.worker_id)
+        else:
+            pool_ids.append(pulse.worker_id)
+    baseline_ids.sort()
+    pool_ids.sort()
+    for group in local_groups.values():
+        group.sort()
+    return baseline_ids, pool_ids, local_groups
+
+
 def _fallback_topology_svg(
     nodes: list[NodeTelemetryPulse],
     scaling: ClusterScalingSnapshot | None = None,
 ) -> str:
     """Return an accessible fallback SVG when Graphviz `dot` is unavailable."""
-    baseline_ids = sorted(
-        pulse.worker_id for pulse in nodes if _is_baseline_worker(pulse.worker_id)
-    )
-    pool_ids = sorted(
-        pulse.worker_id for pulse in nodes if not _is_baseline_worker(pulse.worker_id)
-    )
+    baseline_ids, pool_ids, local_groups = _partition_topology_nodes(nodes)
     has_pool, _pool_state, desired_nodes, circuit_state = _topology_scaling_parts(
         scaling
     )
@@ -155,6 +223,7 @@ def _fallback_topology_svg(
                 'fill="#e2e8f0" font-size="11">Scale-to-zero (0 nodes)</text>'
             )
             y_cursor += 30
+    y_cursor = _append_fallback_local_tiers(sections, local_groups, y_cursor)
     height = max(160, y_cursor + 16)
     worker_section = "".join(sections)
     return (
@@ -238,7 +307,10 @@ def generate_cluster_topology_svg(
         scaling
     )
     cache_key = (
-        *sorted(pulse.worker_id for pulse in nodes),
+        *sorted(
+            f"{pulse.worker_id}:{_classify_local_tier(pulse) or 'cloud'}"
+            for pulse in nodes
+        ),
         f"pool:{pool_state_label}",
         f"desired:{desired_nodes}",
         f"circuit:{circuit_state}",
@@ -262,14 +334,23 @@ def generate_cluster_topology_svg(
                 controller >> adb
                 controller >> cas
 
-                baseline_nodes = sorted(
-                    (p for p in nodes if _is_baseline_worker(p.worker_id)),
-                    key=lambda n: n.worker_id,
-                )
-                pool_nodes = sorted(
-                    (p for p in nodes if not _is_baseline_worker(p.worker_id)),
-                    key=lambda n: n.worker_id,
-                )
+                local_by_tier: dict[str, list[NodeTelemetryPulse]] = {
+                    "PERSONAL": [],
+                    "TEAM": [],
+                    "SHARED": [],
+                }
+                baseline_nodes: list[NodeTelemetryPulse] = []
+                pool_nodes: list[NodeTelemetryPulse] = []
+                for p in nodes:
+                    lt = _classify_local_tier(p)
+                    if lt is not None:
+                        local_by_tier[lt].append(p)
+                    elif _is_baseline_worker(p.worker_id):
+                        baseline_nodes.append(p)
+                    else:
+                        pool_nodes.append(p)
+                baseline_nodes.sort(key=lambda n: n.worker_id)
+                pool_nodes.sort(key=lambda n: n.worker_id)
                 if baseline_nodes:
                     with Cluster(f"Baseline Workers ({len(baseline_nodes)})"):
                         for pulse in baseline_nodes:
@@ -283,6 +364,13 @@ def generate_cluster_topology_svg(
                         circuit_state=circuit_state,
                         scaling=scaling,
                     )
+                for tier_name, tier_nodes in local_by_tier.items():
+                    if not tier_nodes:
+                        continue
+                    tier_nodes.sort(key=lambda n: n.worker_id)
+                    with Cluster(f"Local {tier_name.title()} ({len(tier_nodes)})"):
+                        for pulse in tier_nodes:
+                            controller >> VM(pulse.worker_id)
 
             svg_path = Path(f"{out_base}.svg")
             if svg_path.is_file():

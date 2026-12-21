@@ -16,6 +16,20 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class TrustTier(StrEnum):
+    """Scheduling trust boundary for registered compute worker nodes.
+
+    Attributes:
+        PERSONAL: Only executes jobs where ``job.owner == node.owner_id``.
+        TEAM: Only executes jobs matching ``node.team_id``.
+        SHARED: Eligible for jobs from any user (admin-registered compute).
+    """
+
+    PERSONAL = "PERSONAL"
+    SHARED = "SHARED"
+    TEAM = "TEAM"
+
+
 class SliceLeaseState(StrEnum):
     """Lifecycle state of a test slice lease.
 
@@ -55,9 +69,29 @@ class WorkerRegistration(BaseModel):
     )
     memory_mb: int = Field(default=6144, ge=512, description="Allocatable RAM in MB")
     ocpus: int = Field(default=1, ge=1, description="Allocatable OCPUs or vCPUs")
+    owner_id: str | None = Field(
+        default=None, description="Owning principal ID for PERSONAL/TEAM nodes"
+    )
     registered_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         description="Registration timestamp in UTC",
+    )
+    requested_admin: bool = Field(
+        default=False,
+        description="Whether caller requested admin-scoped TEAM/SHARED registration",
+    )
+    team_id: str | None = Field(
+        default=None, description="Optional team/project scope for TEAM nodes"
+    )
+    trust_tier: TrustTier = Field(
+        default=TrustTier.SHARED,
+        description="Node scheduling trust boundary (PERSONAL, TEAM, SHARED)",
+    )
+    lease_ttl_seconds: float | None = Field(
+        default=None,
+        ge=5.0,
+        le=3600.0,
+        description="Optional lease TTL override in seconds (e.g. shorter for laptop pool)",
     )
     worker_id: str = Field(description="Unique worker identifier")
 
@@ -132,11 +166,19 @@ class SliceTaskDescriptor(BaseModel):
         default_factory=dict,
         description="Environment variables for arbitrary batch tasks",
     )
+    owner_id: str | None = Field(
+        default=None,
+        description="Submitting owner principal ID for trust-tier scheduling",
+    )
     session_id: str = Field(description="Parent test session or run identifier")
     slice_id: str = Field(description="Unique test slice or job identifier")
     slice_index: int = Field(default=0, ge=0, description="Slice zero-index")
     task_type: str = Field(
         default="test", description="Task classification ('test' or 'job')"
+    )
+    team_id: str | None = Field(
+        default=None,
+        description="Optional team/project scope for TEAM trust-tier scheduling",
     )
     test_nodeids: list[str] = Field(
         default_factory=list,
@@ -324,5 +366,6 @@ __all__ = [
     "SliceTaskDescriptor",
     "TestOutcomeRecord",
     "TestSliceDispatch",
+    "TrustTier",
     "WorkerRegistration",
 ]

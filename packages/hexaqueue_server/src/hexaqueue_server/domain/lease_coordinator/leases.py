@@ -26,6 +26,7 @@ from hexaqueue_core.domain.lease import (
     SliceTaskDescriptor,
     TestOutcomeRecord,
     TestSliceDispatch,
+    TrustTier,
     WorkerRegistration,
 )
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
@@ -84,11 +85,17 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             if telemetry:
                 self._worker_telemetry[worker_id] = dict(telemetry)
             if active_lease_ids:
+                worker = self._registered_workers.get(worker_id)
+                effective_ttl = (
+                    worker.lease_ttl_seconds
+                    if worker is not None and worker.lease_ttl_seconds is not None
+                    else self._default_ttl
+                )
                 for l_id in active_lease_ids:
                     if l_id in self._active_leases:
                         lease = self._active_leases[l_id]
                         if lease.worker_id == worker_id:
-                            self._active_leases[l_id] = lease.renew(self._default_ttl)
+                            self._active_leases[l_id] = lease.renew(int(effective_ttl))
             self._sync_worker_idle_state(worker_id, now)
             return True
 
@@ -360,20 +367,43 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             return True
         return getattr(bundle, "state", None) == CollateralState.APPROVED
 
-    async def _pop_first_ready_task(self) -> SliceTaskDescriptor | None:
-        """Pop and return the first pending task whose collateral is ready.
+    def _is_task_allowed_for_worker(
+        self,
+        task: SliceTaskDescriptor,
+        worker: WorkerRegistration | None,
+    ) -> bool:
+        """Enforce PERSONAL/TEAM/SHARED node trust-tier scheduling boundaries."""
+        if worker is None or worker.trust_tier == TrustTier.SHARED:
+            return True
+        if worker.trust_tier == TrustTier.PERSONAL:
+            return bool(
+                worker.owner_id and task.owner_id and task.owner_id == worker.owner_id
+            )
+        if worker.trust_tier == TrustTier.TEAM:
+            return bool(
+                worker.team_id and task.team_id and task.team_id == worker.team_id
+            )
+        return False
+
+    async def _pop_first_ready_task(
+        self,
+        worker: WorkerRegistration | None = None,
+    ) -> SliceTaskDescriptor | None:
+        """Pop and return the first pending task ready and allowed for ``worker``.
 
         Returns:
             The earliest ready ``SliceTaskDescriptor`` in FIFO order, or
             ``None`` if the queue is empty or all queued tasks await collateral
-            approval.
+            approval or violate ``worker``'s trust tier.
 
         Notes/Architectural Intent:
             Scans ``_pending_tasks`` in order without head-of-line blocking
             ready tasks behind jobs whose collateral is still being staged or
-            scanned.
+            scanned, while enforcing PERSONAL/TEAM/SHARED trust-tier isolation.
         """
         for idx, candidate in enumerate(self._pending_tasks):
+            if not self._is_task_allowed_for_worker(candidate, worker):
+                continue
             if await self._is_task_collateral_ready(candidate):
                 del self._pending_tasks[idx]
                 return candidate
@@ -399,8 +429,9 @@ class _LeaseExecutionMixin(_CoordinatorBase):
         await self.reclaim_expired_leases()
 
         async with self._condition:
+            worker = self._registered_workers.get(worker_id)
             task: SliceTaskDescriptor | None = None
-            while (task := await self._pop_first_ready_task()) is None:
+            while (task := await self._pop_first_ready_task(worker)) is None:
                 if timeout_seconds <= 0.0:
                     return None
                 remaining = (deadline - datetime.now(UTC)).total_seconds()
@@ -414,12 +445,17 @@ class _LeaseExecutionMixin(_CoordinatorBase):
                         return None
 
             now = datetime.now(UTC)
+            effective_ttl = (
+                worker.lease_ttl_seconds
+                if worker is not None and worker.lease_ttl_seconds is not None
+                else self._default_ttl
+            )
             lease = SliceLease(
                 task=task,
                 worker_id=worker_id,
                 state=SliceLeaseState.LEASED,
                 leased_at=now,
-                expires_at=now + timedelta(seconds=self._default_ttl),
+                expires_at=now + timedelta(seconds=effective_ttl),
                 last_heartbeat_at=now,
             )
             self._active_leases[lease.lease_id] = lease
