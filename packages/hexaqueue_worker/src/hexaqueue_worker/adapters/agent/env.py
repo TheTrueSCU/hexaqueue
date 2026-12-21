@@ -147,6 +147,8 @@ def _sanitize_task_path(
 def _build_task_env(
     workspace: Path,
     task_env: dict[str, str] | None = None,
+    *,
+    ocpus: int | None = None,
 ) -> dict[str, str]:
     """Build sanitized subprocess environment for leased worker tasks.
 
@@ -154,6 +156,8 @@ def _build_task_env(
         workspace: Base workspace directory for the leased task.
         task_env: Optional explicit task environment overrides. When provided,
             ``PYTHONUNBUFFERED`` is enabled and explicit keys take precedence.
+        ocpus: Optional advertised CPU core cap propagated to subprocess worker/thread
+            variables (``PYTEST_XDIST_AUTO_NUM_WORKERS``, OpenMP/BLAS/Rayon) when set.
 
     Returns:
         Isolated environment dictionary safe to pass to child task processes.
@@ -183,6 +187,18 @@ def _build_task_env(
         src_paths.append(str(workspace / "src"))
     src_paths.append(str(workspace.resolve()))
     env["PYTHONPATH"] = os.pathsep.join(src_paths)
+
+    if ocpus is not None and ocpus >= 1:
+        cap = str(ocpus)
+        for key in (
+            "PYTEST_XDIST_AUTO_NUM_WORKERS",
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "RAYON_NUM_THREADS",
+        ):
+            env[key] = cap
 
     if task_env is not None:
         env["PYTHONUNBUFFERED"] = "1"

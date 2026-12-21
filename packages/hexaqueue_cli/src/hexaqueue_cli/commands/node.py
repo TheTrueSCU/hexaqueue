@@ -217,6 +217,7 @@ def _build_workstation_agent_config(
     min_battery_pct: float | None = None,
     admin: bool = False,
     tier: str | None = None,
+    ocpus: int | None = None,
 ) -> WorkerAgentConfig:
     """Resolve active context credentials and construct WorkerAgentConfig."""
     active_ctx = resolve_active_context(context)
@@ -263,13 +264,15 @@ def _build_workstation_agent_config(
         "max_jobs": str(max(1, max_jobs)),
         "container_isolation": "true" if container else "false",
     }
+    host_cpus = max(1, os.cpu_count() or 1)
+    resolved_ocpus = host_cpus if ocpus is None else max(1, min(ocpus, host_cpus))
     return WorkerAgentConfig(
         controller_url=resolved_url,
         auth_token=resolved_token,
         join_token=os.environ.get("HEXAQUEUE_JOIN_TOKEN"),
         worker_id=resolved_worker_id,
         hostname=hostname,
-        ocpus=max(1, os.cpu_count() or 1),
+        ocpus=resolved_ocpus,
         labels=labels,
         max_jobs=max(1, max_jobs),
         max_cpu_pct=max_cpu_pct,
@@ -308,6 +311,13 @@ def join_node_cmd(
         min=1,
         max=16,
         help="Maximum concurrent leased jobs/slices on this workstation",
+    ),
+    ocpus: int | None = typer.Option(
+        None,
+        "--ocpus",
+        "--max-cpus",
+        min=1,
+        help="Maximum CPU cores advertised and exposed to task subprocesses (clamped to host CPU count)",
     ),
     container: bool = typer.Option(
         False,
@@ -387,6 +397,7 @@ def join_node_cmd(
             min_battery_pct=min_battery_pct,
             admin=admin,
             tier=tier,
+            ocpus=ocpus,
         )
     except ValueError as exc:
         console.print(f"[bold red]Error:[/] {exc}")
@@ -408,7 +419,7 @@ def join_node_cmd(
     console.print(
         f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] "
         f"(pool={config.labels['pool']}, tier={config.trust_tier.upper()}, "
-        f"max_jobs={config.max_jobs})"
+        f"ocpus={config.ocpus}, max_jobs={config.max_jobs})"
     )
 
     async def _run_worker() -> None:

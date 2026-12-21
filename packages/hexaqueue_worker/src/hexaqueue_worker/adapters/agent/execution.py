@@ -273,7 +273,7 @@ class _WorkerExecutionMixin:
                 cmd.extend(["--cov", src])
         cmd.extend(nodeids)
 
-        env = _build_task_env(workspace)
+        env = _build_task_env(workspace, ocpus=self.config.ocpus)
 
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -337,7 +337,7 @@ class _WorkerExecutionMixin:
             cwd_path = workspace
 
         use_shell, resolved_cmd = _resolve_command_invocation(command, args, workspace)
-        env = _build_task_env(workspace, task_env)
+        env = _build_task_env(workspace, task_env, ocpus=self.config.ocpus)
 
         if use_shell and isinstance(resolved_cmd, str):
             proc = await asyncio.create_subprocess_shell(
