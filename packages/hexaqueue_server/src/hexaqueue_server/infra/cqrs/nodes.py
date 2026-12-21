@@ -108,6 +108,20 @@ class NodesCqrsMixin(BaseCqrsService):
             scale_down_at=ttl_meta.get("scale_down_at"),
             idle_ttl_seconds=ttl_meta.get("idle_ttl_seconds"),
             heartbeat_ttl_seconds=ttl_meta.get("heartbeat_ttl_seconds"),
+            trust_tier=(
+                str(reg.trust_tier)
+                if getattr(reg, "trust_tier", None) is not None
+                else None
+            ),
+            owner_id=(
+                str(reg.owner_id)
+                if getattr(reg, "owner_id", None) is not None
+                else None
+            ),
+            team_id=(
+                str(reg.team_id) if getattr(reg, "team_id", None) is not None else None
+            ),
+            labels=dict(getattr(reg, "labels", None) or {}),
         )
 
     async def handle_get_nodes(self, qry: GetNodesQuery) -> list[NodeTelemetryPulse]:

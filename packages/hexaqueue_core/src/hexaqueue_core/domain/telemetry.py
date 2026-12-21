@@ -91,20 +91,36 @@ class NodeTelemetryPulse(Generic):
         ge=0,
         description="Configured pool warm-idle TTL in seconds",
     )
+    labels: dict[str, str] = Field(
+        default_factory=dict,
+        description="Worker capability and pool labels copied from registration",
+    )
     load_average: tuple[float, float, float] = Field(
         default=(0.0, 0.0, 0.0), description="Load averages (1m, 5m, 15m)"
     )
     memory_total_mb: int = Field(gt=0, description="Total physical RAM in MB")
     memory_used_mb: int = Field(ge=0, description="Used physical RAM in MB")
+    owner_id: str | None = Field(
+        default=None,
+        description="Owning principal ID for PERSONAL/TEAM workstation workers",
+    )
     scale_down_at: datetime | None = Field(
         default=None,
         description="UTC timestamp when idle burst worker is eligible for scale-down",
     )
     scratch_total_mb: int = Field(gt=0, description="Total scratch disk capacity in MB")
     scratch_used_mb: int = Field(ge=0, description="Used scratch disk space in MB")
+    team_id: str | None = Field(
+        default=None,
+        description="Optional team/project scope for TEAM workstation workers",
+    )
     timestamp: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         description="Pulse emission timestamp",
+    )
+    trust_tier: str | None = Field(
+        default=None,
+        description="Node scheduling trust boundary (PERSONAL, TEAM, SHARED)",
     )
     worker_id: str = Field(description="Unique worker node identifier")
     worker_kind: Literal["baseline", "burst"] | None = Field(
