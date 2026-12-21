@@ -125,6 +125,9 @@ class JobSpec(Generic):
         default_factory=JobRetryPolicy,
         description="Automatic retry and recovery policy",
     )
+    attempt_number: int = Field(
+        default=1, ge=1, description="1-indexed execution attempt number for this job"
+    )
     retry_count: int = Field(
         default=0, ge=0, description="Total execution attempts executed"
     )

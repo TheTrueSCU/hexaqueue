@@ -167,6 +167,22 @@ def test_dispatcher_run_event_delivery() -> None:
     assert call_args["priority"] == NotificationPriority.NORMAL
 
 
+def test_dispatcher_run_event_prefers_context_total_jobs() -> None:
+    """Verify run body prefers details['total_jobs'] over len(run.jobs)."""
+    mock_port = MagicMock(spec=NotificationPort)
+    mock_port.notify.return_value = True
+    policy = NotificationPolicy(triggers=NotificationTrigger.COMPLETED)
+    run = RunSpec(id="run-empty-jobs", name="unified", jobs=[], notifications=[policy])
+    dispatcher = NotificationDispatcher(notification_port=mock_port)
+    res = dispatcher.dispatch_run_event(
+        run,
+        NotificationTrigger.COMPLETED,
+        details={"total_jobs": 34, "completed_jobs": 34, "failed_jobs": 0},
+    )
+    assert res == [True]
+    assert "**Total Jobs:** 34" in mock_port.notify.call_args.kwargs["body"]
+
+
 def test_dispatcher_step_event_delivery() -> None:
     """Verify step-level notification dispatching within workflows."""
     mock_port = MagicMock(spec=NotificationPort)
