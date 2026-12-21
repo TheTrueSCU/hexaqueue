@@ -303,8 +303,11 @@ class _HydrationAndRunsMixin(_LocalControllerBase):
                 await self._persist_run_unlocked(run_id)
 
         if existing_sub is None:
+            submitted_run_spec = submission.run_spec.model_copy(
+                update={"jobs": [self._jobs[j.id] for j in submission.jobs]}
+            )
             await self._dispatcher.async_dispatch_run_event(
-                submission.run_spec, NotificationTrigger.SUBMITTED
+                submitted_run_spec, NotificationTrigger.SUBMITTED
             )
 
         return await self.get_run_status(run_id)
