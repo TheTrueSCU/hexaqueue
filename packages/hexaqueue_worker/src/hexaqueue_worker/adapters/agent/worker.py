@@ -42,9 +42,12 @@ class WorkerAgent(_WorkerExecutionMixin):
         self,
         config: WorkerAgentConfig | None = None,
         client: httpx.AsyncClient | None = None,
+        *,
+        on_registered: Any = None,
     ) -> None:
         self.config = config or WorkerAgentConfig.from_env()
         self._custom_client = client
+        self._on_registered = on_registered
         self._active_leases: set[str] = set()
         self._active_procs: dict[str, asyncio.subprocess.Process] = {}
         self._cancelled_leases: set[str] = set()
@@ -208,13 +211,12 @@ class WorkerAgent(_WorkerExecutionMixin):
                     assigned_pool = data.get("pool")
                     if isinstance(assigned_pool, str) and assigned_pool.strip():
                         self.config.labels["pool"] = assigned_pool.strip().lower()
-            import sys
-
-            sys.stdout.write(
-                f"Registered as {self.config.worker_id} "
-                f"(pool={self.config.labels.get('pool', '')}, tier={self.config.trust_tier})\n"
-            )
-            sys.stdout.flush()
+            if callable(self._on_registered):
+                self._on_registered(
+                    self.config.worker_id,
+                    self.config.labels.get("pool", ""),
+                    self.config.trust_tier,
+                )
             return True
         except Exception:
             return False

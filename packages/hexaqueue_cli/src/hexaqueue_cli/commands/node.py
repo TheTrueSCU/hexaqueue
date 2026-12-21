@@ -397,7 +397,13 @@ def join_node_cmd(
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
     tier_path.write_text(config.trust_tier.upper(), encoding="utf-8")
 
-    agent = WorkerAgent(config=config)
+    agent = WorkerAgent(
+        config=config,
+        on_registered=lambda wid, pool_name, tier_name: console.print(
+            f"[bold green]Registered[/] as [bold]{wid}[/] "
+            f"(pool={pool_name}, tier={tier_name})"
+        ),
+    )
     console.print(
         f"[bold green]Joining[/] cluster [cyan]{config.controller_url}[/] "
         f"(pool={config.labels['pool']}, tier={config.trust_tier.upper()}, "
