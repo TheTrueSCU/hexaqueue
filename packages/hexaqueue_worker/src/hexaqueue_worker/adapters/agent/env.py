@@ -350,7 +350,7 @@ class WorkerAgentConfig:
     ac_only: bool = False
     min_battery_pct: float | None = None
     critical_battery_pct: float = 15.0
-    trust_tier: str = "PERSONAL"
+    trust_tier: str = "SHARED"
     owner_id: str | None = None
     team_id: str | None = None
     requested_admin: bool = False
