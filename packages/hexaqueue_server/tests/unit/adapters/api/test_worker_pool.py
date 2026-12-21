@@ -351,8 +351,12 @@ async def test_heartbeat_returns_cancelled_lease_ids() -> None:
 
 
 @pytest.mark.asyncio
-async def test_worker_trust_tier_enforced_and_isolated() -> None:
+async def test_worker_trust_tier_enforced_and_isolated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verify non-admin callers are forced to PERSONAL/personal/<owner>-01 and isolated."""
+    monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "0")
+    monkeypatch.delenv("HEXAQUEUE_ADMIN_TOKEN", raising=False)
     coord = SliceLeaseCoordinator()
     app = _create_test_app(coord)
     transport = ASGITransport(app=app)

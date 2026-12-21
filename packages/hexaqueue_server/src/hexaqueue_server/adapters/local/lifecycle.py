@@ -226,17 +226,44 @@ class _JobLifecycleMixin(_LocalControllerBase):
                     outcomes[j_id] = TerminalOutcome.FAILED
                     changed = True
 
+    @staticmethod
+    def _latest_attempt_jobs(run_jobs: list[JobSpec]) -> list[JobSpec]:
+        """Collapse retried job records to the latest attempt per logical job."""
+        import re
+
+        attempt_re = re.compile(r"-(?:attempt|retry)-(\d+)$")
+        latest: dict[
+            tuple[str, str, tuple[str, ...]], tuple[tuple[int, int, float], JobSpec]
+        ] = {}
+        for job in run_jobs:
+            match = attempt_re.search(job.id)
+            canonical_id = job.id[: match.start()] if match else job.id
+            suffix_attempt = int(match.group(1)) if match else 0
+            explicit_attempt = int(getattr(job, "attempt_number", 1) or 1)
+            attempt_num = max(explicit_attempt, suffix_attempt)
+            key = (canonical_id, job.name, tuple(getattr(job, "group_path", ()) or ()))
+            rank = (
+                attempt_num,
+                int(getattr(job, "retry_count", 0) or 0),
+                job.updated_at.timestamp() if job.updated_at else 0.0,
+            )
+            existing = latest.get(key)
+            if existing is None or rank >= existing[0]:
+                latest[key] = (rank, job)
+        return [entry[1] for entry in latest.values()]
+
     async def _check_and_notify_run_completion(
         self,
         submission: RunSubmission,
     ) -> None:
         """Check if all jobs in the run reached terminal state and dispatch run notification."""
         run_jobs = [self._jobs[j.id] for j in submission.jobs]
-        run_state = compute_run_state([j.state for j in run_jobs])
+        effective_jobs = self._latest_attempt_jobs(run_jobs)
+        run_state = compute_run_state([j.state for j in effective_jobs])
         if run_state not in (RunState.DONE, RunState.BLOCKED):
             return
 
-        job_outcomes = [j.outcome for j in run_jobs if j.outcome is not None]
+        job_outcomes = [j.outcome for j in effective_jobs if j.outcome is not None]
         run_outcome = compute_run_outcome(job_outcomes)
         if self._on_run_terminal is not None and run_outcome is not None:
             with contextlib.suppress(Exception):
@@ -244,17 +271,18 @@ class _JobLifecycleMixin(_LocalControllerBase):
         trigger = map_lifecycle_to_trigger(run_state, run_outcome)
         if trigger:
             completed_cnt = sum(
-                1 for j in run_jobs if j.outcome == TerminalOutcome.COMPLETED
+                1 for j in effective_jobs if j.outcome == TerminalOutcome.COMPLETED
             )
             failed_cnt = sum(
                 1
-                for j in run_jobs
+                for j in effective_jobs
                 if j.outcome in (TerminalOutcome.FAILED, TerminalOutcome.TIMED_OUT)
             )
             await self._dispatcher.async_dispatch_run_event(
                 submission.run_spec,
                 trigger,
                 details={
+                    "total_jobs": len(effective_jobs),
                     "completed_jobs": completed_cnt,
                     "failed_jobs": failed_cnt,
                 },
@@ -543,6 +571,7 @@ class _JobLifecycleMixin(_LocalControllerBase):
                     outcome=None,
                     reason=reason,
                 ),
+                "attempt_number": job.attempt_number + (1 if increment_retry else 0),
                 "retry_count": job.retry_count + (1 if increment_retry else 0),
                 "running_at": None,
                 "completed_at": None,
