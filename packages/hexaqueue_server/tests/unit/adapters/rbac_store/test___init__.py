@@ -1,6 +1,6 @@
 """Unit tests for rbac_store package exports."""
 
-from hexaqueue_dashboard.adapters.rbac_store import (
+from hexaqueue_server.adapters.rbac_store import (
     InMemoryRbacPolicyAdapter,
     OracleAdbRbacPolicyAdapter,
     SqliteRbacPolicyAdapter,

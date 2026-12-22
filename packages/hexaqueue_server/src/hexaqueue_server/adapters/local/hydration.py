@@ -95,7 +95,22 @@ class _HydrationAndRunsMixin(_LocalControllerBase):
                 if node.node_id not in self._nodes:
                     self._nodes[node.node_id] = node
 
-            await self._reconcile_orphaned_jobs_unlocked()
+            for run_id, submission in self._runs.items():
+                run_jobs = [self._jobs[j.id] for j in submission.jobs]
+                r_state = compute_run_state([j.state for j in run_jobs])
+                if r_state in (RunState.DONE, RunState.BLOCKED):
+                    r_outcomes = [j.outcome for j in run_jobs if j.outcome is not None]
+                    r_outcome = compute_run_outcome(r_outcomes)
+                    self._notified_terminal_runs[run_id] = (
+                        r_state.value,
+                        r_outcome.value if r_outcome is not None else None,
+                    )
+
+            self._suppress_terminal_notifications = True
+            try:
+                await self._reconcile_orphaned_jobs_unlocked()
+            finally:
+                self._suppress_terminal_notifications = False
             self._hydrated = True
 
     async def _cancel_orphaned_job_unlocked(self, job: JobSpec, reason: str) -> None:

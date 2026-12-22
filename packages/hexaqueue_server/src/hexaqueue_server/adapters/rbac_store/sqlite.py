@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
-from hexaqueue_dashboard.adapters.rbac_schema import run_rbac_migrations
-from hexaqueue_dashboard.adapters.rbac_store.sqlite_teams import _SqliteTeamsMixin
-from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
-from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
+from hexaqueue_server.adapters.rbac_schema import run_rbac_migrations
+from hexaqueue_server.adapters.rbac_store.sqlite_teams import _SqliteTeamsMixin
+from hexaqueue_server.domain.rbac import ExternalIdentityLink, RbacPrincipal
+from hexaqueue_server.ports.rbac import RbacPolicyPort
 
 
 class SqliteRbacPolicyAdapter(_SqliteTeamsMixin, RbacPolicyPort):

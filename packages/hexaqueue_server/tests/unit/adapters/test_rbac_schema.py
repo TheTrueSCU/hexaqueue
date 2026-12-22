@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from hexaqueue_dashboard.adapters.rbac_schema import (
+from hexaqueue_server.adapters.rbac_schema import (
     RBAC_METADATA,
     run_rbac_migrations,
 )

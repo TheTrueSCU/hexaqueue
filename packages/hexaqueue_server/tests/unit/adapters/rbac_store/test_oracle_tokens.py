@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 
 from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
-from hexaqueue_dashboard.adapters.rbac_store.oracle import OracleAdbRbacPolicyAdapter
-from hexaqueue_dashboard.adapters.rbac_store.oracle_tokens import (
+from hexaqueue_server.adapters.rbac_store.oracle import OracleAdbRbacPolicyAdapter
+from hexaqueue_server.adapters.rbac_store.oracle_tokens import (
     _OracleTokensSessionsMixin,
 )
-from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink
+from hexaqueue_server.domain.rbac import ExternalIdentityLink
 
 from .conftest import make_oracle_tokens_conn_factory
 

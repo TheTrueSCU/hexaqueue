@@ -13,8 +13,8 @@ from hexaqueue_core.domain.rbac import (
     TeamMembership,
     TeamSpec,
 )
-from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
-from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
+from hexaqueue_server.domain.rbac import ExternalIdentityLink, RbacPrincipal
+from hexaqueue_server.ports.rbac import RbacPolicyPort
 
 
 class InMemoryRbacPolicyAdapter(RbacPolicyPort):

@@ -20,7 +20,7 @@ from hexaqueue_core.domain.rbac import AuthzContext, Permission
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.ui.status import render_live_status_widget
-from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink
+from hexaqueue_server.domain.rbac import ExternalIdentityLink
 
 
 def resolve_session_identity(auth_manager: DashboardAuthManager) -> Identity | None:

@@ -160,3 +160,25 @@ def test_teams_router_rbac_and_per_team_lead_scoping(
     assert del_resp.status_code == 200
     remaining = client.get("/v1/teams", headers=admin_hdrs)
     assert [t["team_id"] for t in remaining.json()] == ["platform"]
+
+
+def test_create_server_app_wires_default_rbac_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify standalone create_server_app exposes rbac_store so /v1/teams never returns 503."""
+    monkeypatch.delenv("HEXAQUEUE_ORACLE_ADB_DSN", raising=False)
+    monkeypatch.delenv("HEXAQUEUE_RBAC_DB_PATH", raising=False)
+    monkeypatch.setenv("HEXAQUEUE_ADMIN_TOKEN", "secret-admin")
+    app = create_server_app()
+    assert getattr(app.state, "rbac_store", None) is not None
+    client = TestClient(app)
+    resp = client.get(
+        "/v1/teams",
+        headers={
+            "X-Hexaqueue-User": "admin",
+            "X-Hexaqueue-Elevate": "true",
+            "X-Hexaqueue-Admin-Token": "secret-admin",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json() == []

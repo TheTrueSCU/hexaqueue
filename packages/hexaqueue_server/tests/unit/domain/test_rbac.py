@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal, evaluate_rbac_permission
+from hexaqueue_server.domain.rbac import RbacPrincipal, evaluate_rbac_permission
 
 
 def test_rbac_principal_defaults_to_guest_least_privilege() -> None:

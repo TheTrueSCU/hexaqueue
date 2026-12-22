@@ -89,6 +89,8 @@ class _LocalControllerBase:
         self._storage: SchedulerStoragePort | None = storage
         self._hydrated: bool = storage is None
         self._persisted_runs: dict[str, RunStatusReport] = {}
+        self._notified_terminal_runs: dict[str, tuple[str, str | None]] = {}
+        self._suppress_terminal_notifications: bool = False
         self._job_reservations: dict[str, str] = {}
         self._runs: dict[str, RunSubmission] = {}
         self._jobs: dict[str, JobSpec] = {}

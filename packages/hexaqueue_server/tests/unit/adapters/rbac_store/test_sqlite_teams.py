@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from hexaqueue_core.domain.rbac import TeamMembership, TeamSpec
-from hexaqueue_dashboard.adapters.rbac_store.memory import InMemoryRbacPolicyAdapter
-from hexaqueue_dashboard.adapters.rbac_store.sqlite import SqliteRbacPolicyAdapter
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
+from hexaqueue_server.adapters.rbac_store.memory import InMemoryRbacPolicyAdapter
+from hexaqueue_server.adapters.rbac_store.sqlite import SqliteRbacPolicyAdapter
+from hexaqueue_server.domain.rbac import RbacPrincipal
 
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite_mem", "sqlite_file"])

@@ -23,11 +23,11 @@ from hexaqueue_dashboard.adapters.auth import (
     create_auth_router,
     require_roles,
 )
-from hexaqueue_dashboard.adapters.rbac_store import SqliteRbacPolicyAdapter
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
 from hexaqueue_dashboard.infra.app import create_dashboard_app
 from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
+from hexaqueue_server.adapters.rbac_store import SqliteRbacPolicyAdapter
 from hexaqueue_server.domain.models import RunSubmission
+from hexaqueue_server.domain.rbac import RbacPrincipal
 from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
 
 

@@ -12,10 +12,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from hexaqueue_dashboard.adapters.rbac_store.memory import InMemoryRbacPolicyAdapter
-from hexaqueue_dashboard.adapters.rbac_store.oracle import OracleAdbRbacPolicyAdapter
-from hexaqueue_dashboard.adapters.rbac_store.sqlite import SqliteRbacPolicyAdapter
-from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
+from hexaqueue_server.adapters.rbac_store.memory import InMemoryRbacPolicyAdapter
+from hexaqueue_server.adapters.rbac_store.oracle import OracleAdbRbacPolicyAdapter
+from hexaqueue_server.adapters.rbac_store.sqlite import SqliteRbacPolicyAdapter
+from hexaqueue_server.ports.rbac import RbacPolicyPort
 
 
 def create_rbac_policy_store(
