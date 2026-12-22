@@ -176,7 +176,7 @@ async def test_console_panel_refresh_and_filters(
     [
         (
             "viewer",
-            ["Jobs", "Runs & DAG", "History Explorer"],
+            ["Jobs", "Runs & DAG", "History Explorer", "Teams"],
             [
                 "Collateral & Quarantine",
                 "Active Nodes & Topology",
@@ -185,12 +185,24 @@ async def test_console_panel_refresh_and_filters(
         ),
         (
             "user",
-            ["Jobs", "Runs & DAG", "History Explorer", "Collateral & Quarantine"],
+            [
+                "Jobs",
+                "Runs & DAG",
+                "History Explorer",
+                "Collateral & Quarantine",
+                "Teams",
+            ],
             ["Active Nodes & Topology", "Fair-Share & Quotas"],
         ),
         (
             "finops",
-            ["Jobs", "Runs & DAG", "History Explorer", "Fair-Share & Quotas"],
+            [
+                "Jobs",
+                "Runs & DAG",
+                "History Explorer",
+                "Fair-Share & Quotas",
+                "Teams",
+            ],
             ["Collateral & Quarantine", "Active Nodes & Topology"],
         ),
         (
@@ -202,6 +214,7 @@ async def test_console_panel_refresh_and_filters(
                 "Collateral & Quarantine",
                 "Active Nodes & Topology",
                 "Fair-Share & Quotas",
+                "Teams",
             ],
             [],
         ),
@@ -214,6 +227,7 @@ async def test_console_panel_refresh_and_filters(
                 "Collateral & Quarantine",
                 "Active Nodes & Topology",
                 "Fair-Share & Quotas",
+                "Teams",
             ],
             [],
         ),
@@ -226,6 +240,7 @@ async def test_console_panel_refresh_and_filters(
                 "Collateral & Quarantine",
                 "Active Nodes & Topology",
                 "Fair-Share & Quotas",
+                "Teams",
             ],
             [],
         ),
