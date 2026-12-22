@@ -143,24 +143,20 @@ def test_teams_router_rbac_and_per_team_lead_scoping(
 
     carol_teams = client.get("/v1/teams", headers={"X-Hexaqueue-User": "carol"})
     assert carol_teams.json() == []
-    assert (
-        client.get(
-            "/v1/teams/platform", headers={"X-Hexaqueue-User": "carol"}
-        ).status_code
-        == 403
+    carol_detail = client.get(
+        "/v1/teams/platform", headers={"X-Hexaqueue-User": "carol"}
     )
+    assert carol_detail.status_code == 403
 
     # Alice can remove bob from platform
-    assert (
-        client.delete(
-            "/v1/teams/platform/members/bob",
-            headers={"X-Hexaqueue-User": "alice"},
-        ).status_code
-        == 200
+    rm_resp = client.delete(
+        "/v1/teams/platform/members/bob",
+        headers={"X-Hexaqueue-User": "alice"},
     )
+    assert rm_resp.status_code == 200
 
     # Admin deletes ml
-    assert client.delete("/v1/teams/ml", headers=admin_hdrs).status_code == 200
-    assert [
-        t["team_id"] for t in client.get("/v1/teams", headers=admin_hdrs).json()
-    ] == ["platform"]
+    del_resp = client.delete("/v1/teams/ml", headers=admin_hdrs)
+    assert del_resp.status_code == 200
+    remaining = client.get("/v1/teams", headers=admin_hdrs)
+    assert [t["team_id"] for t in remaining.json()] == ["platform"]
