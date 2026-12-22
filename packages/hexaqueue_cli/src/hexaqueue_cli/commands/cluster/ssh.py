@@ -41,13 +41,12 @@ def _probe_host_reachability(
     if not host or not host.strip():
         return False, 0.0
     start = time.perf_counter()
-    with (
-        contextlib.suppress(Exception),
-        socket.create_connection((host, port), timeout=timeout),
-    ):
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
-        return True, elapsed_ms
-    return False, 0.0
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return True, elapsed_ms
+    except OSError:
+        return False, 0.0
 
 
 def _probe_health(

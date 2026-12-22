@@ -199,8 +199,8 @@ def rerun_failed_jobs(
                 total = rerun_data.get("total_jobs")
                 if pending is not None and total is not None:
                     rerun_info = f" (pending: {pending} / total: {total})"
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as exc:
+            sys.stderr.write(f"Warning: could not parse rerun JSON output: {exc}\n")
 
     if mode.strip().lower() == "async":
         if os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
@@ -247,8 +247,8 @@ def rerun_failed_jobs(
                             summary = f"{summary}\n\n{chronology}"
                         _append_step_summary(summary)
                     return 0 if succeeded else 1
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as exc:
+                sys.stderr.write(f"Warning: could not parse run status JSON: {exc}\n")
         time.sleep(max(0.1, poll_interval_seconds))
 
     sys.stderr.write(f"Timed out waiting for rerun '{target_run_id}' to complete.\n")
