@@ -235,6 +235,33 @@ def _render_workstation_sessions_section(
     )
 
 
+def _build_profile_authz_context(identity: Identity) -> AuthzContext:
+    """Compile ``AuthzContext`` for the Profile modal including team scopes."""
+    claims = getattr(identity, "claims", None) or {}
+    raw_teams = claims.get("teams") if isinstance(claims, dict) else ()
+    raw_lead_teams = claims.get("lead_teams") if isinstance(claims, dict) else ()
+    return AuthzContext.from_roles(
+        identity.user_id,
+        identity.roles,
+        explicit_permissions=identity.permissions,
+        project_ids=[str(t) for t in (raw_teams or ()) if str(t).strip()],
+        lead_team_ids=[str(t) for t in (raw_lead_teams or ()) if str(t).strip()],
+    )
+
+
+def _render_profile_teams(authz_ctx: AuthzContext) -> None:
+    """Render 'Your Teams' badges inside the Operator Profile modal."""
+    if not authz_ctx.project_ids:
+        return
+    ui.label("Your Teams").classes("text-sm font-semibold")
+    with ui.row().classes("w-full flex-wrap gap-1"):
+        for tid in sorted(authz_ctx.project_ids):
+            role_label = "lead" if tid in authz_ctx.lead_team_ids else "member"
+            ui.label(f"{tid} ({role_label})").classes(
+                "text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-100"
+            )
+
+
 def open_profile_dialog(
     auth_manager: DashboardAuthManager,
     identity: Identity,
@@ -254,11 +281,7 @@ def open_profile_dialog(
         remain uncluttered. Raw GitHub access tokens are never persisted.
     """
     gh_client = github_client or GitHubDeviceFlowClient()
-    authz_ctx = AuthzContext.from_roles(
-        identity.user_id,
-        identity.roles,
-        explicit_permissions=identity.permissions,
-    )
+    authz_ctx = _build_profile_authz_context(identity)
     roles_text = ", ".join(sorted(authz_ctx.roles)) or "guest"
     pending_device_code: dict[str, str] = {"code": ""}
 
@@ -268,6 +291,7 @@ def open_profile_dialog(
     ):
         ui.label("Operator Profile").classes("text-lg font-bold")
         ui.label(f"{identity.user_id} ({roles_text})").classes("text-sm text-grey-4")
+        _render_profile_teams(authz_ctx)
 
         if hasattr(ui, "expansion") and hasattr(ui, "scroll_area"):
             with (
