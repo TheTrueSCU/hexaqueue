@@ -151,7 +151,7 @@ _COLLATERAL_ACTIONS_HTML = """
 
 _COLLATERAL_MOBILE_CARD_SLOT = build_mobile_card_slot(
     title_expr="props.row.filename",
-    subtitle_expr="props.row.tier + ' · ' + props.row.kind",
+    subtitle_expr="props.row.id + ' · ' + props.row.sha256_short + ' · ' + props.row.size_display",
     badge_html=_COLLATERAL_SCAN_BADGE_HTML,
     actions_html=_COLLATERAL_ACTIONS_HTML,
     selectable=True,
@@ -170,6 +170,19 @@ _COLLATERAL_SECONDARY_COLUMNS = (
 
 def _attach_collateral_slots(table: Any) -> None:
     """Register WCAG AA badge, multiline cache, and action slots on the table."""
+    table.add_slot(
+        "body-cell-filename",
+        """
+        <q-td :props="props">
+            <div class="column">
+                <span class="text-body2">{{ props.row.filename }}</span>
+                <span class="text-caption text-grey-5 font-mono">
+                    {{ props.row.id }} · {{ props.row.sha256_short }} · {{ props.row.size_display }}
+                </span>
+            </div>
+        </q-td>
+        """,
+    )
     table.add_slot(
         "body-cell-kind_tier",
         """

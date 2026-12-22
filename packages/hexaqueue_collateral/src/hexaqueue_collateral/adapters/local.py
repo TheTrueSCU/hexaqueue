@@ -10,6 +10,7 @@ Notes/Architectural Intent:
 import hashlib
 import inspect
 import json
+import logging
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,6 +33,8 @@ from hexaqueue_core.domain.exceptions import (
 from hexaqueue_core.ports.security import SecurityQuarantinePort
 from hexaqueue_core.ports.storage import PresignedStoragePort
 
+logger = logging.getLogger(__name__)
+
 
 class LocalCollateralServiceAdapter(CollateralServicePort):
     """Local filesystem implementation of CollateralServicePort with CAS caching."""
@@ -42,6 +45,8 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         security_port: SecurityQuarantinePort | None = None,
         storage_port: PresignedStoragePort | None = None,
         metadata_store: Any = None,
+        *,
+        reconcile_remote_objects: bool = True,
     ) -> None:
         """Initialize local collateral service with storage directories.
 
@@ -52,6 +57,8 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             metadata_store: Optional durable metadata repository (e.g. SchedulerStoragePort
                 backed by Oracle ADB, SQLite, or in-memory test oracle) providing
                 ``record_collateral``, ``list_collateral``, and ``delete_collateral``.
+            reconcile_remote_objects: Whether startup hydration scans ``storage_port``
+                for unrecorded ``collateral/<sha>/<filename>`` objects.
         """
         self._base_dir = (
             Path(base_dir) if base_dir else Path.home() / ".hexaqueue" / "collateral"
@@ -68,6 +75,7 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         self._security_port = security_port
         self._storage_port = storage_port
         self._metadata_store = metadata_store
+        self._reconcile_remote_objects = reconcile_remote_objects
         self._hydrated = False
         self._bundles: dict[str, CollateralBundle] = {}
 
@@ -108,40 +116,8 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         """Build a CollateralBundle from sidecar metadata or file mtime fallback."""
         stat = active_file.stat()
         mtime = datetime.fromtimestamp(stat.st_mtime, tz=UTC)
-        meta: dict[str, Any] = {}
-        sidecar = self._sidecar_path(active_file)
-        if sidecar.is_file():
-            try:
-                loaded = json.loads(sidecar.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    meta = loaded
-            except (OSError, ValueError):
-                meta = {}
-
-        def _parse_dt(key: str) -> datetime:
-            raw = meta.get(key)
-            if isinstance(raw, str) and raw:
-                try:
-                    parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-                except ValueError:
-                    return mtime
-            return mtime
-
-        kind_raw = meta.get("kind")
-        tier_raw = meta.get("tier")
-        try:
-            kind = CollateralKind(kind_raw) if kind_raw else CollateralKind.BUNDLE
-        except ValueError:
-            kind = CollateralKind.BUNDLE
-        try:
-            tier = CollateralTier(tier_raw) if tier_raw else CollateralTier.TEMPORARY
-        except ValueError:
-            tier = CollateralTier.TEMPORARY
-
-        ttl_raw = meta.get("ttl_seconds")
-        ttl_seconds = int(ttl_raw) if isinstance(ttl_raw, int) and ttl_raw > 0 else None
-
+        meta = self._read_cas_sidecar(active_file)
+        kind, tier, ttl_seconds = self._coerce_kind_tier_ttl(meta)
         return CollateralBundle(
             id=str(meta.get("id") or f"cas-{sha[:12]}"),
             job_id=str(meta.get("job_id") or "cas-discovered"),
@@ -155,9 +131,9 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             staging_uri=str(active_file),
             active_uri=str(active_file),
             ttl_seconds=ttl_seconds,
-            created_at=_parse_dt("created_at"),
-            updated_at=_parse_dt("updated_at"),
-            last_accessed_at=_parse_dt("last_accessed_at"),
+            created_at=self._parse_iso_dt(meta.get("created_at"), mtime),
+            updated_at=self._parse_iso_dt(meta.get("updated_at"), mtime),
+            last_accessed_at=self._parse_iso_dt(meta.get("last_accessed_at"), mtime),
         )
 
     async def _persist_bundle(self, bundle: CollateralBundle) -> None:
@@ -205,13 +181,119 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             known_shas.add(sha)
         return discovered
 
+    @staticmethod
+    def _parse_iso_dt(raw: Any, fallback: datetime) -> datetime:
+        """Parse an ISO-8601 timestamp string or datetime into UTC."""
+        if isinstance(raw, datetime):
+            return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+                return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+            except ValueError:
+                return fallback
+        return fallback
+
+    def _read_cas_sidecar(self, active_file: Path) -> dict[str, Any]:
+        """Load sidecar metadata dict if present and valid JSON."""
+        sidecar = self._sidecar_path(active_file)
+        if not sidecar.is_file():
+            return {}
+        try:
+            loaded = json.loads(sidecar.read_text(encoding="utf-8"))
+            return loaded if isinstance(loaded, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    async def _delete_remote_object(self, bundle: CollateralBundle) -> None:
+        """Best-effort delete of the promoted CAS object from remote storage."""
+        delete_obj_fn = getattr(self._storage_port, "delete_object", None)
+        if not callable(delete_obj_fn):
+            return
+        safe_filename = Path(bundle.filename).name
+        remote_key = f"collateral/{bundle.sha256_checksum}/{safe_filename}"
+        try:
+            res = delete_obj_fn(remote_key)
+            if inspect.isawaitable(res):
+                await res
+        except Exception as exc:
+            logger.warning(
+                "Failed to delete remote collateral object %s: %s", remote_key, exc
+            )
+
+    @staticmethod
+    def _coerce_kind_tier_ttl(
+        meta: dict[str, Any],
+    ) -> tuple[CollateralKind, CollateralTier, int | None]:
+        """Parse optional kind, tier, and positive TTL fields from sidecar metadata."""
+        kind_raw = meta.get("kind")
+        tier_raw = meta.get("tier")
+        try:
+            kind = CollateralKind(kind_raw) if kind_raw else CollateralKind.BUNDLE
+        except ValueError:
+            kind = CollateralKind.BUNDLE
+        try:
+            tier = CollateralTier(tier_raw) if tier_raw else CollateralTier.TEMPORARY
+        except ValueError:
+            tier = CollateralTier.TEMPORARY
+        ttl_raw = meta.get("ttl_seconds")
+        ttl_seconds = int(ttl_raw) if isinstance(ttl_raw, int) and ttl_raw > 0 else None
+        return kind, tier, ttl_seconds
+
+    def _build_remote_bundle(
+        self,
+        obj: Any,
+        clean_sha: str,
+        fname: str,
+        now_utc: datetime,
+    ) -> CollateralBundle | None:
+        """Build a CollateralBundle for an unrecorded remote CAS object, or None if already known."""
+        active_target = self._active_dir / clean_sha / fname
+        meta = self._read_cas_sidecar(active_target)
+        cid = str(meta.get("id") or f"cas-{clean_sha[:12]}")
+        if cid in self._bundles:
+            return None
+        is_dict = isinstance(obj, dict)
+        size_val = int(obj.get("size_bytes", 0)) if is_dict else 0
+        created_fallback = (
+            self._parse_iso_dt(obj.get("time_created"), now_utc) if is_dict else now_utc
+        )
+        modified_fallback = (
+            self._parse_iso_dt(obj.get("time_modified"), created_fallback)
+            if is_dict
+            else created_fallback
+        )
+        kind, tier, ttl_seconds = self._coerce_kind_tier_ttl(meta)
+        return CollateralBundle(
+            id=cid,
+            job_id=str(meta.get("job_id") or "cas-discovered"),
+            owner=str(meta.get("owner") or "default"),
+            filename=str(meta.get("filename") or fname),
+            size_bytes=max(0, size_val),
+            sha256_checksum=clean_sha,
+            kind=kind,
+            tier=tier,
+            state=CollateralState.APPROVED,
+            staging_uri=str(active_target),
+            active_uri=str(active_target),
+            ttl_seconds=ttl_seconds,
+            created_at=self._parse_iso_dt(meta.get("created_at"), created_fallback),
+            updated_at=self._parse_iso_dt(meta.get("updated_at"), modified_fallback),
+            last_accessed_at=self._parse_iso_dt(
+                meta.get("last_accessed_at"), modified_fallback
+            ),
+        )
+
     async def _hydrate_remote_objects(self, known_shas: set[str]) -> None:
         """Reconcile pre-existing object storage keys when storage_port supports list_objects."""
+        if not self._reconcile_remote_objects:
+            return
         list_objs_fn = getattr(self._storage_port, "list_objects", None)
         if not callable(list_objs_fn):
             return
         raw_objs = list_objs_fn(prefix="collateral/")
         objs = await raw_objs if inspect.isawaitable(raw_objs) else raw_objs
+        now_utc = datetime.now(UTC)
         for obj in objs or []:
             key = str(obj.get("key", "") if isinstance(obj, dict) else obj)
             parts = key.strip("/").split("/")
@@ -221,24 +303,10 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             clean_sha = sha_part.lower().strip()
             if len(clean_sha) != 64 or clean_sha in known_shas:
                 continue
-            size_val = int(obj.get("size_bytes", 0)) if isinstance(obj, dict) else 0
-            cid = f"cas-{clean_sha[:12]}"
-            if cid not in self._bundles:
-                active_target = self._active_dir / clean_sha / fname
-                remote_bundle = CollateralBundle(
-                    id=cid,
-                    job_id="cas-discovered",
-                    filename=fname,
-                    size_bytes=max(0, size_val),
-                    sha256_checksum=clean_sha,
-                    kind=CollateralKind.BUNDLE,
-                    tier=CollateralTier.TEMPORARY,
-                    state=CollateralState.APPROVED,
-                    staging_uri=str(active_target),
-                    active_uri=str(active_target),
-                )
+            remote_bundle = self._build_remote_bundle(obj, clean_sha, fname, now_utc)
+            if remote_bundle is not None:
                 await self._persist_bundle(remote_bundle)
-                known_shas.add(clean_sha)
+            known_shas.add(clean_sha)
 
     async def hydrate_from_storage(self) -> int:
         """Hydrate collateral metadata from durable store, on-disk CAS, and object storage.
@@ -425,6 +493,35 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         await self._persist_bundle(uploaded_bundle)
         return uploaded_bundle
 
+    async def _upload_promoted_cas_object(
+        self, bundle: CollateralBundle, active_path: Path
+    ) -> None:
+        """Upload a promoted CAS artifact to remote storage with owner metadata when supported."""
+        put_fn = getattr(self._storage_port, "put_object", None)
+        if not callable(put_fn):
+            return
+        remote_key = f"collateral/{bundle.sha256_checksum}/{bundle.filename}"
+        payload_bytes = active_path.read_bytes()
+        put_meta = {
+            "id": bundle.id,
+            "job_id": bundle.job_id,
+            "owner": bundle.owner,
+            "kind": str(bundle.kind),
+            "tier": str(bundle.tier),
+        }
+        try:
+            sig = inspect.signature(put_fn)
+            accepts_meta = "metadata" in sig.parameters
+        except (TypeError, ValueError):
+            accepts_meta = False
+        put_res = (
+            put_fn(remote_key, payload_bytes, metadata=put_meta)
+            if accepts_meta
+            else put_fn(remote_key, payload_bytes)
+        )
+        if inspect.isawaitable(put_res):
+            await put_res
+
     async def process_quarantine(self, collateral_id: str) -> CollateralBundle:
         """Execute security inspection and promote or isolate collateral."""
         bundle = await self.get_bundle(collateral_id)
@@ -458,14 +555,7 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             active_path = active_target_dir / bundle.filename
             shutil.copy2(staged_path, active_path)
             if self._storage_port:
-                put_fn = getattr(self._storage_port, "put_object", None)
-                if callable(put_fn):
-                    put_res = put_fn(
-                        f"collateral/{bundle.sha256_checksum}/{bundle.filename}",
-                        active_path.read_bytes(),
-                    )
-                    if inspect.isawaitable(put_res):
-                        await put_res
+                await self._upload_promoted_cas_object(bundle, active_path)
 
             approved_bundle = bundle.model_copy(
                 update={
@@ -626,6 +716,7 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
                 cutoff = now - timedelta(seconds=bundle_ttl)
                 if b.last_accessed_at < cutoff:
                     self._purge_bundle(b)
+                    await self._delete_remote_object(b)
                     await self._delete_persisted_bundle(b.id)
                     evicted_ids.append(b.id)
                     eligible.remove(b)
@@ -645,6 +736,7 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
                     if total_bytes <= high_watermark_bytes:
                         break
                     self._purge_bundle(b)
+                    await self._delete_remote_object(b)
                     await self._delete_persisted_bundle(b.id)
                     evicted_ids.append(b.id)
                     total_bytes -= b.size_bytes
@@ -681,19 +773,23 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             msg = f"Cannot delete collateral {collateral_id}: active_pin_count={bundle.active_pin_count}"
             raise HexaqueueError(msg)
         self._purge_bundle(bundle)
+        await self._delete_remote_object(bundle)
         await self._delete_persisted_bundle(collateral_id)
         return collateral_id
 
     def _purge_bundle(self, bundle: CollateralBundle) -> None:
-        """Purge bundle files from disk and remove from memory registry."""
+        """Purge bundle files and sidecar metadata from disk and memory registry."""
         if bundle.active_uri:
             active_path = Path(bundle.active_uri)
+            sidecar = self._sidecar_path(active_path)
+            if sidecar.exists():
+                sidecar.unlink()
             if active_path.exists():
                 active_path.unlink()
-                # Remove parent hash directory if empty
-                parent_dir = active_path.parent
-                if parent_dir.is_dir() and not any(parent_dir.iterdir()):
-                    parent_dir.rmdir()
+            # Remove parent hash directory if empty
+            parent_dir = active_path.parent
+            if parent_dir.is_dir() and not any(parent_dir.iterdir()):
+                parent_dir.rmdir()
         if bundle.id in self._bundles:
             del self._bundles[bundle.id]
 
