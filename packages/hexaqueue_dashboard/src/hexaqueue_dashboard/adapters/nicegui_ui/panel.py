@@ -182,6 +182,7 @@ async def _render_console_panel(
             identity,
             snapshot_box[0],
             ui_state,
+            auth_manager=auth_manager,
             on_mutated=_handle_manual_refresh,
             on_filter_run=_filter_to_run,
             on_refresh=_refresh_views,

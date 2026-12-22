@@ -45,6 +45,7 @@ from hexaqueue_dashboard.adapters.ui.status import (
     RUN_STATUS_FILTER_OPTIONS,
     render_live_status_widget,
 )
+from hexaqueue_dashboard.adapters.ui.teams_view import render_teams_section
 from hexaqueue_server.domain.models import RunStatusReport
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
@@ -136,6 +137,13 @@ _TAB_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
         "pie_chart",
         "Switch to Fair-Share and Quotas view",
         ("fairshare.read.own", "fairshare.read.any"),
+    ),
+    (
+        "teams",
+        "Teams",
+        "groups",
+        "Switch to Teams and Memberships view",
+        ("runs.read.any", "jobs.read.own", "jobs.read.project", "jobs.read.any"),
     ),
 )
 
@@ -258,6 +266,7 @@ async def _render_cluster_body_content(
     ],
     ui_state: ConsoleUIState,
     *,
+    auth_manager: DashboardAuthManager | None = None,
     on_mutated: Any,
     on_filter_run: Any,
     on_refresh: Any,
@@ -269,6 +278,7 @@ async def _render_cluster_body_content(
         identity: Verified caller Identity.
         snapshot: Current cluster snapshot tuple.
         ui_state: Unified ConsoleUIState holding tab, filters, and drawer state.
+        auth_manager: Optional ``DashboardAuthManager`` providing ``rbac_store``.
         on_mutated: Async callback invoked after lifecycle mutations.
         on_filter_run: Callback to filter the jobs table to a run ID.
         on_refresh: Callback to refresh console views.
@@ -311,6 +321,14 @@ async def _render_cluster_body_content(
     if tab == "fairshare" and is_admin_view:
         await render_fairshare_section(
             pipeline, identity, nodes, _stats, scaling=ui_state.latest_scaling
+        )
+        return
+
+    if tab == "teams":
+        render_teams_section(
+            auth_manager,
+            authz,
+            on_mutated=on_refresh,
         )
         return
 
