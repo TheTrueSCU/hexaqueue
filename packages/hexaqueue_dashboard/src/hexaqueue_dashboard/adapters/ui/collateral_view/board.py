@@ -176,8 +176,14 @@ def _attach_collateral_slots(table: Any) -> None:
         <q-td :props="props">
             <div class="column">
                 <span class="text-body2">{{ props.row.filename }}</span>
-                <span class="text-caption text-grey-5 font-mono">
-                    {{ props.row.id }} · {{ props.row.sha256_short }} · {{ props.row.size_display }}
+                <span
+                    class="text-caption text-grey-5 font-mono"
+                    style="font-size: 0.7rem; line-height: 1.15; white-space: normal;"
+                >
+                    {{ props.row.sha256_short }}
+                    <q-tooltip>
+                        {{ props.row.id }} · {{ props.row.sha256_short }} · {{ props.row.size_display }}
+                    </q-tooltip>
                 </span>
             </div>
         </q-td>
