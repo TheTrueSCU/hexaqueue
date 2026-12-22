@@ -276,3 +276,58 @@ def test_node_leave_requires_admin_for_team_and_shared(
         res_missing_tier_admin = runner.invoke(app, ["node", "leave", "--admin"])
         assert res_missing_tier_admin.exit_code == 0
         mock_kill.assert_called_once()
+
+
+def test_build_workstation_agent_config_ocpus_cap() -> None:
+    """Verify --ocpus clamps advertised cores to [1, os.cpu_count()]."""
+    import os
+
+    from hexaqueue_cli.commands.node import _build_workstation_agent_config
+
+    host_cpus = max(1, os.cpu_count() or 1)
+    default_cfg = _build_workstation_agent_config(
+        context=None,
+        url="http://127.0.0.1:8000",
+        token="tok",
+        pool=None,
+        max_jobs=1,
+        container=False,
+        max_cpu_pct=None,
+        max_memory_mb=None,
+        idle_only=False,
+        idle_timeout=0.0,
+        worker_id="laptop-1",
+    )
+    assert default_cfg.ocpus == host_cpus
+
+    capped_cfg = _build_workstation_agent_config(
+        context=None,
+        url="http://127.0.0.1:8000",
+        token="tok",
+        pool=None,
+        max_jobs=1,
+        container=False,
+        max_cpu_pct=None,
+        max_memory_mb=None,
+        idle_only=False,
+        idle_timeout=0.0,
+        worker_id="laptop-1",
+        ocpus=2,
+    )
+    assert capped_cfg.ocpus == min(2, host_cpus)
+
+    over_cfg = _build_workstation_agent_config(
+        context=None,
+        url="http://127.0.0.1:8000",
+        token="tok",
+        pool=None,
+        max_jobs=1,
+        container=False,
+        max_cpu_pct=None,
+        max_memory_mb=None,
+        idle_only=False,
+        idle_timeout=0.0,
+        worker_id="laptop-1",
+        ocpus=host_cpus + 99,
+    )
+    assert over_cfg.ocpus == host_cpus

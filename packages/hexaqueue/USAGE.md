@@ -1801,6 +1801,11 @@ Usage: hq node join [OPTIONS]
 │                                 [1<=x<=16]             leased jobs/slices on │
 │                                                        this workstation      │
 │                                                        [default: 1]          │
+│ --ocpus,--max-cpus              <int range> [x>=1]     Maximum CPU cores     │
+│                                                        advertised and        │
+│                                                        exposed to task       │
+│                                                        subprocesses (clamped │
+│                                                        to host CPU count)    │
 │ --container                     <bool>                 Advertise container   │
 │                                                        isolation capability  │
 │                                                        on this workstation   │
