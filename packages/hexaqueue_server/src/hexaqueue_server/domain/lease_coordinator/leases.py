@@ -219,6 +219,9 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             vending presigned CAS collateral download links if available.
         """
         cid = collateral_id or (job.collateral_ids[0] if job.collateral_ids else None)
+        all_cids = list(job.collateral_ids)
+        if cid and cid not in all_cids:
+            all_cids.insert(0, cid)
         collateral_url = await self._resolve_collateral_url(cid)
 
         cwd = None
@@ -235,6 +238,7 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             env=job.env,
             cwd=cwd,
             collateral_id=cid,
+            collateral_ids=all_cids,
             collateral_download_url=collateral_url,
             container=job.container is not None,
             container_image=job.container.image if job.container else None,

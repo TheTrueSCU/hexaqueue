@@ -97,6 +97,7 @@ def create_jobs_router() -> APIRouter:
             run_spec=RunSpec(
                 id=run_id,
                 name=f"task_{req.task_name}",
+                owner=user_id,
                 tags=["task_queue", f"queue:{req.queue}"],
             ),
             jobs=[

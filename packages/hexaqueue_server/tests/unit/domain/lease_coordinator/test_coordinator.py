@@ -1376,3 +1376,25 @@ async def test_local_affinity_tier_preference_order() -> None:
     )
     assert personal_lease is not None
     assert personal_lease.task.slice_id == "s-order"
+
+
+@pytest.mark.asyncio
+async def test_enqueue_job_preserves_all_collateral_ids() -> None:
+    """Verify enqueue_job propagates all job.collateral_ids onto SliceTaskDescriptor."""
+    from hexaqueue_core.domain.job import JobSpec
+
+    coord = SliceLeaseCoordinator()
+    await coord.enqueue_job(
+        JobSpec(
+            id="job-multi-col",
+            run_id="run-col",
+            name="multi-col",
+            command="echo ok",
+            collateral_ids=["col-a", "col-b", "col-c"],
+        ),
+        collateral_id="col-override",
+    )
+    lease = await coord.lease_slice(worker_id="w-1", timeout_seconds=0.0)
+    assert lease is not None
+    assert lease.task.collateral_id == "col-override"
+    assert lease.task.collateral_ids == ["col-override", "col-a", "col-b", "col-c"]

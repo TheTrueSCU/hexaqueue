@@ -139,6 +139,10 @@ class SliceTaskDescriptor(BaseModel):
     collateral_id: str | None = Field(
         default=None, description="CAS collateral bundle ID"
     )
+    collateral_ids: list[str] = Field(
+        default_factory=list,
+        description="All CAS collateral bundle IDs attached to this task",
+    )
     command: str | None = Field(
         default=None, description="Executable command for arbitrary batch tasks"
     )
