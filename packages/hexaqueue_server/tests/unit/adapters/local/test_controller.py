@@ -2025,3 +2025,46 @@ async def test_local_controller_fail_fast_survives_hydration() -> None:
     ctrl2 = LocalSchedulerControllerAdapter(queue=queue2, storage=storage)
     restored = await ctrl2.get_run_status("run-ff-hydrate")
     assert restored.fail_fast is True
+
+
+@pytest.mark.asyncio
+async def test_local_controller_run_metadata_survives_hydration() -> None:
+    """Verify owner, tags, fail_fast, and notifications survive controller hydration."""
+    storage = InMemorySchedulerStorageAdapter()
+    queue1 = InMemoryJobQueueAdapter()
+    ctrl1 = LocalSchedulerControllerAdapter(queue=queue1, storage=storage)
+
+    policy = NotificationPolicy(
+        targets=["slack://alerts"],
+        triggers=NotificationTrigger.ERRORS,
+    )
+    run_spec = RunSpec(
+        id="run-meta-hydrate",
+        name="hydrate-meta",
+        owner="rjdw",
+        tags=["ci", "team:platform"],
+        fail_fast=True,
+        notifications=[policy],
+    )
+    j1 = JobSpec(
+        id="meta-j1",
+        run_id="run-meta-hydrate",
+        name="j1",
+        command="echo 1",
+        owner="rjdw",
+    )
+    await ctrl1.submit_run(RunSubmission(run_spec=run_spec, jobs=[j1]))
+
+    queue2 = InMemoryJobQueueAdapter()
+    ctrl2 = LocalSchedulerControllerAdapter(queue=queue2, storage=storage)
+    restored = await ctrl2.get_run_status("run-meta-hydrate")
+    assert restored.owner == "rjdw"
+    assert restored.tags == ["ci", "team:platform"]
+    assert restored.fail_fast is True
+    assert restored.notifications == [policy]
+
+    hydrated_spec = ctrl2._runs["run-meta-hydrate"].run_spec
+    assert hydrated_spec.owner == "rjdw"
+    assert hydrated_spec.tags == ["ci", "team:platform"]
+    assert hydrated_spec.fail_fast is True
+    assert hydrated_spec.notifications == [policy]
