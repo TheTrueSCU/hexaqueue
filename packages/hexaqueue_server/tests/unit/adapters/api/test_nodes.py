@@ -90,10 +90,10 @@ def test_nodes_registration_heartbeat_and_profiles(
     ],
 )
 def test_get_nodes_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify GET /v1/nodes enforces NODES_READ across all 8 RBAC roles."""
-    resp = hermetic_api_client.get(
+    resp = hermetic_api_client_module.get(
         "/v1/nodes",
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
     )
@@ -115,10 +115,10 @@ def test_get_nodes_rbac_roles(
     ],
 )
 def test_node_ssh_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify POST /v1/nodes/{id}/ssh enforces NODES_SSH across all 8 RBAC roles."""
-    resp = hermetic_api_client.post(
+    resp = hermetic_api_client_module.post(
         "/v1/nodes/node-local-01/ssh",
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
     )

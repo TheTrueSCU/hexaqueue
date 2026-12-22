@@ -706,10 +706,10 @@ def test_collateral_gc_endpoints_persist_and_hot_reconfigure(
     ],
 )
 def test_cluster_intake_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify POST /v1/cluster/intake enforces CLUSTER_INTAKE_WRITE across all 8 RBAC roles."""
-    resp = hermetic_api_client.post(
+    resp = hermetic_api_client_module.post(
         "/v1/cluster/intake",
         json={"accepting_jobs": False, "reason": "rbac-test"},
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
@@ -732,10 +732,10 @@ def test_cluster_intake_rbac_roles(
     ],
 )
 def test_cluster_settings_read_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify GET /v1/cluster/settings enforces CLUSTER_SETTINGS_READ across all 8 RBAC roles."""
-    resp = hermetic_api_client.get(
+    resp = hermetic_api_client_module.get(
         "/v1/cluster/settings",
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
     )
@@ -757,10 +757,10 @@ def test_cluster_settings_read_rbac_roles(
     ],
 )
 def test_cluster_settings_write_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify PUT /v1/cluster/settings/{ns} enforces CLUSTER_SETTINGS_WRITE (admin only)."""
-    resp = hermetic_api_client.put(
+    resp = hermetic_api_client_module.put(
         "/v1/cluster/settings/rbac-test",
         json={"values": {"key": "value"}},
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
@@ -783,10 +783,10 @@ def test_cluster_settings_write_rbac_roles(
     ],
 )
 def test_cluster_infra_logs_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify GET /v1/cluster/infra-logs enforces LOGS_READ_ANY."""
-    resp = hermetic_api_client.get(
+    resp = hermetic_api_client_module.get(
         "/v1/cluster/infra-logs?source=worker_journal&limit=10",
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
     )

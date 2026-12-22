@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -19,12 +20,12 @@ from hexaqueue_server.domain.models import RunSubmission
 from hexaqueue_server.infra.cqrs import create_hexaqueue_execution_pipeline
 
 
-@pytest.fixture
-def hermetic_api_client(tmp_path: Path) -> Generator[TestClient]:
-    """Hermetic fixture providing a clean FastAPI TestClient."""
+@contextmanager
+def _build_hermetic_api_client(base_dir: Path) -> Generator[TestClient]:
+    """Build a hermetic FastAPI TestClient backed by in-memory/tmp_path adapters."""
     queue = InMemoryJobQueueAdapter()
     controller = LocalSchedulerControllerAdapter(queue=queue)
-    collateral_service = LocalCollateralServiceAdapter(base_dir=tmp_path / "collateral")
+    collateral_service = LocalCollateralServiceAdapter(base_dir=base_dir / "collateral")
     seed_job = JobSpec(
         id="job-api-1",
         run_id="run-api-seed",
@@ -61,6 +62,25 @@ def hermetic_api_client(tmp_path: Path) -> Generator[TestClient]:
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setenv("HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN", "1")
     app = create_server_app(pipeline=pipeline)
-    with TestClient(app) as client:
+    try:
+        with TestClient(app) as client:
+            yield client
+    finally:
+        monkeypatch.undo()
+
+
+@pytest.fixture
+def hermetic_api_client(tmp_path: Path) -> Generator[TestClient]:
+    """Hermetic fixture providing a clean function-scoped FastAPI TestClient."""
+    with _build_hermetic_api_client(tmp_path) as client:
         yield client
-    monkeypatch.undo()
+
+
+@pytest.fixture(scope="module")
+def hermetic_api_client_module(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Generator[TestClient]:
+    """Module-scoped hermetic TestClient for read-only/independent RBAC matrices."""
+    base_dir = tmp_path_factory.mktemp("api_module_client")
+    with _build_hermetic_api_client(base_dir) as client:
+        yield client

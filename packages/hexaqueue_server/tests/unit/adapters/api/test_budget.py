@@ -402,10 +402,10 @@ def test_budget_strategy_put_triggers_immediate_pool_reconciliation(
     ],
 )
 def test_budget_strategy_read_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify GET /v1/budget/strategy enforces BILLING_VIEW across all 8 RBAC roles."""
-    resp = hermetic_api_client.get(
+    resp = hermetic_api_client_module.get(
         "/v1/budget/strategy",
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
     )
@@ -427,10 +427,10 @@ def test_budget_strategy_read_rbac_roles(
     ],
 )
 def test_budget_strategy_write_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify PUT /v1/budget/strategy enforces BILLING_STRATEGY_WRITE (admin only)."""
-    resp = hermetic_api_client.put(
+    resp = hermetic_api_client_module.put(
         "/v1/budget/strategy",
         json={"strategy": "UNCONSTRAINED"},
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
