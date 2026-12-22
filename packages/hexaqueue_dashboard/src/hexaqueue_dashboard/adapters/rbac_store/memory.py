@@ -6,7 +6,13 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
-from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
+from hexaqueue_core.domain.rbac import (
+    ApiTokenSpec,
+    AuditLogEntry,
+    CliSessionRecord,
+    TeamMembership,
+    TeamSpec,
+)
 from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
 from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
 
@@ -21,6 +27,8 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
         self._tokens: dict[str, ApiTokenSpec] = {}
         self._audit_log: list[AuditLogEntry] = []
         self._cli_sessions: dict[str, CliSessionRecord] = {}
+        self._teams: dict[str, TeamSpec] = {}
+        self._team_memberships: dict[tuple[str, str], TeamMembership] = {}
         for item in initial or []:
             self._store[item.principal_id] = item
 
@@ -46,6 +54,8 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
                 if v.principal_id == principal_id
             ]:
                 del self._external_identities[key]
+            for mkey in [k for k in self._team_memberships if k[1] == principal_id]:
+                del self._team_memberships[mkey]
         return removed
 
     def link_external_identity(self, link: ExternalIdentityLink) -> None:
@@ -238,6 +248,58 @@ class InMemoryRbacPolicyAdapter(RbacPolicyPort):
         return any(
             s.jti == jti and (not s.is_active or s.status != "active")
             for s in self._cli_sessions.values()
+        )
+
+    def create_team(self, team: TeamSpec) -> None:
+        """Insert or update a team in memory."""
+        self._teams[team.team_id] = team
+
+    def get_team(self, team_id: str) -> TeamSpec | None:
+        """Return team specification by ID or None."""
+        return self._teams.get(team_id)
+
+    def list_teams(self) -> list[TeamSpec]:
+        """Return all teams sorted by team_id."""
+        return [self._teams[k] for k in sorted(self._teams)]
+
+    def delete_team(self, team_id: str) -> bool:
+        """Delete a team and cascade-remove its memberships."""
+        removed = self._teams.pop(team_id, None) is not None
+        if removed:
+            for mkey in [k for k in self._team_memberships if k[0] == team_id]:
+                del self._team_memberships[mkey]
+        return removed
+
+    def upsert_team_membership(self, membership: TeamMembership) -> None:
+        """Add or update a principal's role within an existing team."""
+        if membership.team_id not in self._teams:
+            raise KeyError(f"Team '{membership.team_id}' does not exist.")
+        if membership.principal_id not in self._store:
+            raise KeyError(f"Principal '{membership.principal_id}' does not exist.")
+        self._team_memberships[(membership.team_id, membership.principal_id)] = (
+            membership
+        )
+
+    def remove_team_membership(self, team_id: str, principal_id: str) -> bool:
+        """Remove a principal's membership from a team."""
+        return self._team_memberships.pop((team_id, principal_id), None) is not None
+
+    def list_team_members(self, team_id: str) -> list[TeamMembership]:
+        """Return all members of a team sorted by principal_id."""
+        return sorted(
+            (m for (tid, _), m in self._team_memberships.items() if tid == team_id),
+            key=lambda m: m.principal_id,
+        )
+
+    def list_principal_teams(self, principal_id: str) -> list[TeamMembership]:
+        """Return all team memberships for a principal sorted by team_id."""
+        return sorted(
+            (
+                m
+                for (_, pid), m in self._team_memberships.items()
+                if pid == principal_id
+            ),
+            key=lambda m: m.team_id,
         )
 
 

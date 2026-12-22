@@ -271,3 +271,55 @@ def test_auth_context_jwt_admin_elevation(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(HTTPException) as exc_info:
         get_auth_context(elevate=True, x_hexaqueue_admin_token=user_jwt)
     assert exc_info.value.status_code == 403
+
+
+def test_get_authz_context_derives_team_lead_from_store_memberships() -> None:
+    """Verify get_authz_context sets Role.TEAM_LEAD bit when principal leads a team (#383)."""
+    from types import SimpleNamespace
+    from typing import cast
+
+    from fastapi import Request
+
+    from hexaqueue_core.domain.rbac import Role, TeamMembership
+    from hexaqueue_server.adapters.api.auth import get_authz_context
+
+    class _FakeRbacStore:
+        def get_principal(self, principal_id: str) -> object | None:
+            if principal_id in {"alice", "bob"}:
+                return SimpleNamespace(
+                    principal_id=principal_id,
+                    roles=frozenset({"user"}),
+                    permissions=frozenset(),
+                    is_active=True,
+                )
+            return None
+
+        def list_principal_teams(self, principal_id: str) -> list[TeamMembership]:
+            if principal_id == "alice":
+                return [
+                    TeamMembership(
+                        team_id="platform", principal_id="alice", role="lead"
+                    ),
+                    TeamMembership(team_id="ml", principal_id="alice", role="member"),
+                ]
+            if principal_id == "bob":
+                return [TeamMembership(team_id="ml", principal_id="bob", role="member")]
+            return []
+
+    req = cast(
+        "Request",
+        SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(rbac_store=_FakeRbacStore()))
+        ),
+    )
+
+    alice_ctx = get_authz_context(auth=("alice", False), request=req)
+    assert alice_ctx.has_role_mask(Role.TEAM_LEAD) is True
+    assert alice_ctx.is_team_lead("platform") is True
+    assert alice_ctx.is_team_lead("ml") is False
+    assert alice_ctx.has_team_access("ml") is True
+
+    bob_ctx = get_authz_context(auth=("bob", False), request=req)
+    assert bob_ctx.has_role_mask(Role.TEAM_LEAD) is False
+    assert bob_ctx.has_team_access("ml") is True
+    assert bob_ctx.is_team_lead("ml") is False

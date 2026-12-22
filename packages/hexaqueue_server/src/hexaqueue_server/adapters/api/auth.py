@@ -297,6 +297,22 @@ def _resolve_bot_token(raw_token: str, rbac_store: Any) -> AuthzContext | None:
     )
 
 
+def _load_team_scopes(rbac_store: Any, user_id: str) -> tuple[set[str], set[str]]:
+    """Load ``(project_ids, lead_team_ids)`` from ``rbac_store`` when supported."""
+    project_ids: set[str] = set()
+    lead_team_ids: set[str] = set()
+    if rbac_store is None or not hasattr(rbac_store, "list_principal_teams"):
+        return project_ids, lead_team_ids
+    for m in rbac_store.list_principal_teams(user_id):
+        tid = str(getattr(m, "team_id", "")).strip()
+        if not tid:
+            continue
+        project_ids.add(tid)
+        if str(getattr(m, "role", "")).strip().lower() == "lead":
+            lead_team_ids.add(tid)
+    return project_ids, lead_team_ids
+
+
 def get_authz_context(
     auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
     x_hexaqueue_token: Annotated[str | None, Header()] = None,
@@ -337,10 +353,13 @@ def get_authz_context(
         roles = set(principal.roles)
         if is_elevated:
             roles.add("admin")
+        project_ids, lead_team_ids = _load_team_scopes(rbac_store, user_id)
         return AuthzContext.from_roles(
             user_id,
             roles,
             explicit_permissions=principal.permissions,
+            project_ids=project_ids,
+            lead_team_ids=lead_team_ids,
             active_role=x_hexaqueue_active_role,
         )
 

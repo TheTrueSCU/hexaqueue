@@ -13,11 +13,12 @@ from typing import Any
 
 from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
 from hexaqueue_dashboard.adapters.rbac_schema import run_rbac_migrations
+from hexaqueue_dashboard.adapters.rbac_store.sqlite_teams import _SqliteTeamsMixin
 from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
 from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
 
 
-class SqliteRbacPolicyAdapter(RbacPolicyPort):
+class SqliteRbacPolicyAdapter(_SqliteTeamsMixin, RbacPolicyPort):
     """Normalized local SQLite database implementation of RbacPolicyPort."""
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
@@ -114,6 +115,21 @@ class SqliteRbacPolicyAdapter(RbacPolicyPort):
                     last_seen_at TEXT NOT NULL,
                     revoked_at TEXT,
                     is_active INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS hxq_teams (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    team_id TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS hxq_team_memberships (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    team_pk INTEGER NOT NULL REFERENCES hxq_teams(id) ON DELETE CASCADE,
+                    principal_pk INTEGER NOT NULL REFERENCES hxq_rbac_principals(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL DEFAULT 'member',
+                    created_at TEXT NOT NULL,
+                    UNIQUE (team_pk, principal_pk)
                 );
                 """
             )
