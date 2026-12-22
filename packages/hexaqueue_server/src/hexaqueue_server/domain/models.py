@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from hexaqueue_core.domain.freetier import FreeTierBurnReport
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import RunOutcome, RunState
+from hexaqueue_core.domain.notification import NotificationPolicy
 from hexaqueue_core.domain.run import RunSpec
 
 
@@ -111,6 +112,9 @@ class RunStatusReport(Generic):
         description="Alias for run_id for generic consumer protocol parity",
     )
     name: str | None = Field(default=None, description="Optional pipeline run name")
+    notifications: list[NotificationPolicy] = Field(
+        default_factory=list, description="Run notification policies"
+    )
     outcome: RunOutcome | None = Field(
         default=None, description="Terminal outcome if DONE"
     )
@@ -125,6 +129,7 @@ class RunStatusReport(Generic):
     status: str | None = Field(
         default=None, description="Generic consumer status projection"
     )
+    tags: list[str] = Field(default_factory=list, description="Run metadata tags")
     total_jobs: int = Field(ge=1, description="Total jobs count")
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC), description="Update timestamp"

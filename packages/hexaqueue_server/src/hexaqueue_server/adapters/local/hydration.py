@@ -78,6 +78,9 @@ class _HydrationAndRunsMixin(_LocalControllerBase):
                         run_spec=RunSpec(
                             id=run_id,
                             name=run.name or run_id,
+                            owner=run.owner or "default",
+                            tags=list(run.tags),
+                            notifications=list(run.notifications),
                             fail_fast=run.fail_fast,
                             created_at=run.created_at,
                         ),
@@ -512,12 +515,14 @@ class _HydrationAndRunsMixin(_LocalControllerBase):
             fail_fast=submission.run_spec.fail_fast,
             free_tier_active=free_tier_active,
             name=submission.run_spec.name,
+            notifications=list(submission.run_spec.notifications),
             outcome=run_outcome,
             owner=resolved_owner,
             pending_jobs=pending,
             run_id=run_id,
             running_jobs=running,
             state=run_state,
+            tags=list(submission.run_spec.tags),
             total_jobs=len(run_jobs),
         )
 
