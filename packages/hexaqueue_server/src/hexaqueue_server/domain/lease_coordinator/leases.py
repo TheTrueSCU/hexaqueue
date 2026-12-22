@@ -48,6 +48,9 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             now = datetime.now(UTC)
             self._worker_last_seen[reg.worker_id] = now
             self._sync_worker_idle_state(reg.worker_id, now)
+        if self._lease_store is not None:
+            with contextlib.suppress(Exception):
+                await self._lease_store.save_worker(reg, now)
 
     def get_worker_telemetry(self, worker_id: str) -> dict[str, object]:
         """Return latest reported host telemetry for a registered worker.
@@ -96,7 +99,20 @@ class _LeaseExecutionMixin(_CoordinatorBase):
                         if lease.worker_id == worker_id:
                             self._active_leases[l_id] = lease.renew(int(effective_ttl))
             self._sync_worker_idle_state(worker_id, now)
-            return True
+            worker_to_save = self._registered_workers.get(worker_id)
+            renewed_leases = [
+                self._active_leases[l_id]
+                for l_id in (active_lease_ids or ())
+                if l_id in self._active_leases
+                and self._active_leases[l_id].worker_id == worker_id
+            ]
+        if self._lease_store is not None and worker_to_save is not None:
+            with contextlib.suppress(Exception):
+                await self._lease_store.save_worker(worker_to_save, now)
+            for lse in renewed_leases:
+                with contextlib.suppress(Exception):
+                    await self._lease_store.save_active_lease(lse)
+        return True
 
     async def _resolve_collateral_url(self, collateral_id: str | None) -> str | None:
         """Mint a fresh collateral download URL from the attached collateral service.
@@ -249,6 +265,10 @@ class _LeaseExecutionMixin(_CoordinatorBase):
         async with self._condition:
             self._pending_tasks.append(descriptor)
             self._condition.notify_all()
+
+        if self._lease_store is not None:
+            with contextlib.suppress(Exception):
+                await self._lease_store.save_pending_task(descriptor)
 
         if self.has_autoscaler:
             asyncio.create_task(self._reconcile_autoscaler())
@@ -473,6 +493,8 @@ class _LeaseExecutionMixin(_CoordinatorBase):
                     if lease.lease_id in self._active_leases:
                         self._active_leases[lease.lease_id] = lease
 
+        await self._persist_lease_grant(task.slice_id, lease)
+
         if task.task_type == "job":
             await self._mark_job_running(task.slice_id, worker_id)
 
@@ -635,6 +657,10 @@ class _LeaseExecutionMixin(_CoordinatorBase):
                     or (len(self._pending_tasks) > 0 and self._any_pool_half_open())
                 ):
                     asyncio.create_task(self._reconcile_autoscaler())
+
+        if self._lease_store is not None:
+            with contextlib.suppress(Exception):
+                await self._lease_store.delete_active_lease(report.lease_id)
 
         if lease.task.task_type == "job" and self._controller is not None:
             update_outcome = getattr(self._controller, "update_job_outcome", None)

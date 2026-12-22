@@ -292,11 +292,7 @@ def create_worker_pool_router(
         worker_id: str,
         coord: Annotated[SliceLeaseCoordinator, Depends(_get_coord)],
     ) -> dict[str, str]:
-        async with coord._lock:
-            removed = coord._registered_workers.pop(worker_id, None) is not None
-            coord._worker_last_seen.pop(worker_id, None)
-            coord._worker_idle_since.pop(worker_id, None)
-            coord._worker_telemetry.pop(worker_id, None)
+        removed = await coord.deregister_worker(worker_id)
         return {
             "status": "deregistered" if removed else "not_found",
             "worker_id": worker_id,
