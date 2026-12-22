@@ -9,7 +9,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
+from hexaqueue_core.domain.rbac import (
+    ApiTokenSpec,
+    AuditLogEntry,
+    CliSessionRecord,
+    TeamMembership,
+    TeamSpec,
+)
 from hexaqueue_dashboard.domain.rbac import (
     DeviceFlowPollResult,
     DeviceFlowStartResult,
@@ -264,6 +270,54 @@ class RbacPolicyPort(ABC):
     @abstractmethod
     def is_jti_revoked(self, jti: str) -> bool:
         """Return True if a JWT ``jti`` corresponds to a revoked session."""
+
+    @abstractmethod
+    def create_team(self, team: TeamSpec) -> None:
+        """Persist or update a team specification (#383).
+
+        Args:
+            team: Canonical ``TeamSpec`` to create or update.
+        """
+
+    @abstractmethod
+    def get_team(self, team_id: str) -> TeamSpec | None:
+        """Return a team specification by ID, or ``None`` if absent."""
+
+    @abstractmethod
+    def list_teams(self) -> list[TeamSpec]:
+        """Return all teams sorted by ``team_id``."""
+
+    @abstractmethod
+    def delete_team(self, team_id: str) -> bool:
+        """Delete a team and cascade-remove its memberships.
+
+        Returns:
+            True if the team existed and was deleted.
+        """
+
+    @abstractmethod
+    def upsert_team_membership(self, membership: TeamMembership) -> None:
+        """Add or update a principal's membership and role within a team.
+
+        Args:
+            membership: ``TeamMembership`` binding ``(team_id, principal_id)`` to role.
+        """
+
+    @abstractmethod
+    def remove_team_membership(self, team_id: str, principal_id: str) -> bool:
+        """Remove a principal from a team.
+
+        Returns:
+            True if a membership existed and was removed.
+        """
+
+    @abstractmethod
+    def list_team_members(self, team_id: str) -> list[TeamMembership]:
+        """Return all memberships belonging to ``team_id`` sorted by ``principal_id``."""
+
+    @abstractmethod
+    def list_principal_teams(self, principal_id: str) -> list[TeamMembership]:
+        """Return all team memberships for ``principal_id`` sorted by ``team_id``."""
 
 
 class ExternalIdentityProviderPort(ABC):

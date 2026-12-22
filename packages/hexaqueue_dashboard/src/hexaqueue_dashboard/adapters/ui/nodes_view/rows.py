@@ -284,6 +284,18 @@ def _format_ttl_tooltip(pulse: NodeTelemetryPulse) -> str:
     return " | ".join(parts) if parts else "Worker TTL & heartbeat liveness"
 
 
+def _extract_identity_teams(identity: object) -> set[str]:
+    """Extract normalized team IDs from ``identity.teams``, ``attributes``, or ``claims``."""
+    raw_teams = getattr(identity, "teams", None)
+    if raw_teams is None:
+        attrs = getattr(identity, "attributes", None) or {}
+        raw_teams = attrs.get("teams") if isinstance(attrs, dict) else None
+    if raw_teams is None:
+        claims = getattr(identity, "claims", None) or {}
+        raw_teams = claims.get("teams") if isinstance(claims, dict) else None
+    return {str(t).strip() for t in (raw_teams or ()) if str(t).strip()}
+
+
 def filter_nodes_for_identity(
     nodes: list[NodeTelemetryPulse],
     identity: Any | None,
@@ -310,11 +322,7 @@ def filter_nodes_for_identity(
         return list(nodes)
 
     user_id = str(getattr(identity, "user_id", "") or "").strip()
-    raw_teams = getattr(identity, "teams", None)
-    if raw_teams is None:
-        attrs = getattr(identity, "attributes", None) or {}
-        raw_teams = attrs.get("teams") if isinstance(attrs, dict) else None
-    user_teams = {str(t).strip() for t in (raw_teams or ()) if str(t).strip()}
+    user_teams = _extract_identity_teams(identity)
 
     visible: list[NodeTelemetryPulse] = []
     for pulse in nodes:

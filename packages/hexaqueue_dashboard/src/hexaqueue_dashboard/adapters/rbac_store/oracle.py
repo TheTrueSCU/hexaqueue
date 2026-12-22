@@ -15,6 +15,7 @@ from hexaqueue_core.utils.imports import require_dependency
 from hexaqueue_dashboard.adapters.rbac_store.oracle_schema import (
     ensure_oracle_rbac_schema,
 )
+from hexaqueue_dashboard.adapters.rbac_store.oracle_teams import _OracleTeamsMixin
 from hexaqueue_dashboard.adapters.rbac_store.oracle_tokens import (
     _OracleTokensSessionsMixin,
 )
@@ -27,7 +28,9 @@ except ImportError:  # pragma: no cover - optional dependency
     oracledb = None
 
 
-class OracleAdbRbacPolicyAdapter(_OracleTokensSessionsMixin, RbacPolicyPort):
+class OracleAdbRbacPolicyAdapter(
+    _OracleTeamsMixin, _OracleTokensSessionsMixin, RbacPolicyPort
+):
     """Normalized Oracle Autonomous Database implementation of RbacPolicyPort."""
 
     def __init__(

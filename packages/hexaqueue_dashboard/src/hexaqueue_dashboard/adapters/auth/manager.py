@@ -198,11 +198,28 @@ class DashboardAuthManager:
             and principal.is_active
             and self._hasher.verify_password(password, principal.hashed_secret)
         ):
+            roles = set(principal.roles)
+            teams: list[str] = []
+            lead_teams: list[str] = []
+            if hasattr(self._rbac_store, "list_principal_teams"):
+                for m in self._rbac_store.list_principal_teams(principal.principal_id):
+                    tid = str(getattr(m, "team_id", "")).strip()
+                    if not tid:
+                        continue
+                    teams.append(tid)
+                    if str(getattr(m, "role", "")).strip().lower() == "lead":
+                        lead_teams.append(tid)
+            if lead_teams:
+                roles.add("team_lead")
             return Identity(
                 user_id=principal.principal_id,
-                roles=principal.roles,
+                roles=frozenset(roles),
                 permissions=principal.permissions,
                 is_authenticated=True,
+                claims={
+                    "teams": sorted(set(teams)),
+                    "lead_teams": sorted(set(lead_teams)),
+                },
             )
 
         raise HTTPException(
