@@ -45,6 +45,9 @@ from hexaqueue_server.adapters.local import (
     LocalSchedulerControllerAdapter,
 )
 from hexaqueue_server.adapters.storage.in_memory import InMemorySchedulerStorageAdapter
+from hexaqueue_server.adapters.storage.lease_store import (
+    DatabaseLeaseCoordinatorStoreAdapter,
+)
 from hexaqueue_server.adapters.storage.oracle import OciAutonomousDatabaseStorageAdapter
 from hexaqueue_server.adapters.storage.settings import DatabaseClusterSettingsAdapter
 from hexaqueue_server.domain.autoscaler import BudgetAwareInstancePoolAutoscaler
@@ -56,6 +59,7 @@ from hexaqueue_server.infra.cqrs.pipeline import (
 )
 from hexaqueue_server.ports.callbacks import CallbackOutboxPort, GitHubCallbackPort
 from hexaqueue_server.ports.controller import SchedulerControllerPort
+from hexaqueue_server.ports.lease_store import LeaseCoordinatorStorePort
 from hexaqueue_server.ports.storage import SchedulerStoragePort
 
 
@@ -109,6 +113,7 @@ def _resolve_coordinator(
     provider: str,
     pool_id: str | None,
     pool_ids: Sequence[str] | None = None,
+    lease_store: LeaseCoordinatorStorePort | None = None,
 ) -> SliceLeaseCoordinator:
     """Resolve or construct SliceLeaseCoordinator implementation."""
     coordinator = (
@@ -149,6 +154,7 @@ def _resolve_coordinator(
         pool_ids=resolved_pool_ids,
         logger=logger,
         log_store=log_store,
+        lease_store=lease_store,
     )
     di.add_instance(coordinator, declared_class=SliceLeaseCoordinator)
     return coordinator
@@ -317,6 +323,15 @@ def bootstrap_server_container(
         provider,
         pool_id,
         pool_ids=resolved_pool_ids,
+        lease_store=(
+            di.resolve(LeaseCoordinatorStorePort)
+            if LeaseCoordinatorStorePort in di
+            else (
+                DatabaseLeaseCoordinatorStoreAdapter(engine=scheduler_storage._engine)
+                if isinstance(scheduler_storage, OciAutonomousDatabaseStorageAdapter)
+                else None
+            )
+        ),
     )
     _resolve_pipeline(
         di, coordinator, storage_port, collateral_service, scheduler_storage

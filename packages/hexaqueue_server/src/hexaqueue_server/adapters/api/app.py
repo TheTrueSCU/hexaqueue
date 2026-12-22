@@ -412,6 +412,14 @@ async def _start_collateral_gc(
     return gc_runner
 
 
+async def _hydrate_lease_coordinator(di: ContainerPort) -> None:
+    """Restore persisted workers, active leases, and pending tasks on startup."""
+    coord = di.resolve(SliceLeaseCoordinator) if SliceLeaseCoordinator in di else None
+    hydrate_fn: Any = getattr(coord, "hydrate_from_store", None)
+    if callable(hydrate_fn):
+        await hydrate_fn()
+
+
 def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
     """Attach startup hydration and graceful shutdown storage flush to app."""
     original_lifespan = app.router.lifespan_context
@@ -435,6 +443,7 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
             col_hydrate_fn: Any = getattr(collateral_svc, "hydrate_from_storage", None)
             if callable(col_hydrate_fn):
                 await col_hydrate_fn()
+            await _hydrate_lease_coordinator(di)
             await _hydrate_budget_settings(di)
             await _hydrate_intake_settings(di)
             await _hydrate_notification_settings(di)

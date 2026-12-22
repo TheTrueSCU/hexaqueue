@@ -1398,3 +1398,71 @@ async def test_enqueue_job_preserves_all_collateral_ids() -> None:
     assert lease is not None
     assert lease.task.collateral_id == "col-override"
     assert lease.task.collateral_ids == ["col-override", "col-a", "col-b", "col-c"]
+
+
+@pytest.mark.asyncio
+async def test_coordinator_persists_and_hydrates_workers_leases_and_tasks() -> None:
+    """Verify SliceLeaseCoordinator survives restart via LeaseCoordinatorStorePort."""
+    from hexaqueue_core.domain.job import JobSpec
+    from hexaqueue_core.domain.lease import TrustTier
+    from hexaqueue_server.adapters.storage.lease_store import (
+        InMemoryLeaseCoordinatorStoreAdapter,
+    )
+
+    store = InMemoryLeaseCoordinatorStoreAdapter()
+    coord1 = SliceLeaseCoordinator(lease_store=store)
+    await coord1.register_worker(
+        WorkerRegistration(
+            worker_id="rjdw-01",
+            ocpus=4,
+            trust_tier=TrustTier.PERSONAL,
+            owner_id="rjdw",
+            labels={"workstation": "true", "max_jobs": "1"},
+        )
+    )
+    await coord1.enqueue_job(
+        JobSpec(
+            id="job-persist-1",
+            run_id="run-p",
+            name="p1",
+            command="echo 1",
+            owner="rjdw",
+        )
+    )
+    await coord1.enqueue_job(
+        JobSpec(
+            id="job-persist-2",
+            run_id="run-p",
+            name="p2",
+            command="echo 2",
+            owner="rjdw",
+        )
+    )
+    leased = await coord1.lease_slice(worker_id="rjdw-01", timeout_seconds=0.0)
+    assert leased is not None
+    assert leased.task.slice_id == "job-persist-1"
+
+    # Simulate controller restart with a fresh coordinator bound to the same store
+    coord2 = SliceLeaseCoordinator(lease_store=store)
+    counts = await coord2.hydrate_from_store()
+    assert counts == {"workers": 1, "active_leases": 1, "pending_tasks": 1}
+    assert coord2.active_worker_count == 1
+    assert coord2.active_lease_count == 1
+    assert coord2.pending_count == 1
+
+    # Complete the restored lease and confirm removal from store
+    accepted = await coord2.report_slice_outcome(
+        SliceReportPayload(
+            lease_id=leased.lease_id,
+            worker_id="rjdw-01",
+            slice_id="job-persist-1",
+            exit_code=0,
+            duration_seconds=0.1,
+        )
+    )
+    assert accepted is True
+    assert await store.load_active_leases() == []
+
+    # Deregister removes from both memory and store
+    assert await coord2.deregister_worker("rjdw-01") is True
+    assert await store.load_workers() == []

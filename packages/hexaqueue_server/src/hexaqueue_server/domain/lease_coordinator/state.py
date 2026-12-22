@@ -33,6 +33,7 @@ from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.pool import AutoscalerDecision, InstancePoolState
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_core.ports.storage import PresignedStoragePort
+from hexaqueue_server.ports.lease_store import LeaseCoordinatorStorePort
 
 
 def normalize_pool_ids(
@@ -85,6 +86,7 @@ class _CoordinatorBase:
         intake_pause_reason: str | None = None,
         alert_callback: Callable[..., object] | None = None,
         local_affinity_window_seconds: float | None = None,
+        lease_store: LeaseCoordinatorStorePort | None = None,
     ) -> None:
         self._storage_port: PresignedStoragePort | None = storage_port
         self._collateral_service: object = collateral_service
@@ -134,6 +136,7 @@ class _CoordinatorBase:
         if self._accepting_jobs:
             self._intake_pause_reason = None
         self._alert_callback: Callable[..., object] | None = alert_callback
+        self._lease_store: LeaseCoordinatorStorePort | None = lease_store
 
         # Local trust-tier soft-affinity grace window (#381)
         if local_affinity_window_seconds is None:
@@ -224,6 +227,67 @@ class _CoordinatorBase:
     async def _reconcile_autoscaler(self) -> None:
         """Hook implemented by ``_ScalingMixin`` to trigger autoscaler reconciliation."""
         raise NotImplementedError
+
+    async def _persist_lease_grant(self, slice_id: str, lease: SliceLease) -> None:
+        """Persist task transition from pending to active lease when store is bound."""
+        if self._lease_store is None:
+            return
+        with contextlib.suppress(Exception):
+            await self._lease_store.delete_pending_task(slice_id)
+        with contextlib.suppress(Exception):
+            await self._lease_store.save_active_lease(lease)
+
+    async def deregister_worker(self, worker_id: str) -> bool:
+        """Gracefully remove a registered worker and persist the deletion.
+
+        Args:
+            worker_id: Unique worker identifier to remove.
+
+        Returns:
+            True if the worker was registered and removed, False otherwise.
+        """
+        async with self._lock:
+            removed = self._registered_workers.pop(worker_id, None) is not None
+            self._worker_last_seen.pop(worker_id, None)
+            self._worker_idle_since.pop(worker_id, None)
+            self._worker_telemetry.pop(worker_id, None)
+        if self._lease_store is not None:
+            with contextlib.suppress(Exception):
+                await self._lease_store.delete_worker(worker_id)
+        return removed
+
+    async def hydrate_from_store(self) -> dict[str, int]:
+        """Restore persisted workers, active leases, and pending tasks on startup.
+
+        Returns:
+            Dictionary with counts of hydrated ``workers``, ``active_leases``,
+            and ``pending_tasks``.
+        """
+        if self._lease_store is None:
+            return {"workers": 0, "active_leases": 0, "pending_tasks": 0}
+        workers = await self._lease_store.load_workers()
+        leases = await self._lease_store.load_active_leases()
+        tasks = await self._lease_store.load_pending_tasks()
+        async with self._condition:
+            for reg, last_seen in workers:
+                self._registered_workers[reg.worker_id] = reg
+                self._worker_last_seen[reg.worker_id] = last_seen
+            for lease in leases:
+                self._active_leases[lease.lease_id] = lease
+            existing_slice_ids = {t.slice_id for t in self._pending_tasks}
+            for task in tasks:
+                if task.slice_id not in existing_slice_ids:
+                    self._pending_tasks.append(task)
+                    existing_slice_ids.add(task.slice_id)
+            for reg, last_seen in workers:
+                self._sync_worker_idle_state(reg.worker_id, last_seen)
+            if self._pending_tasks:
+                self._condition.notify_all()
+        return {
+            "workers": len(workers),
+            "active_leases": len(leases),
+            "pending_tasks": len(tasks),
+        }
 
     def _is_task_allowed_for_worker(
         self,
