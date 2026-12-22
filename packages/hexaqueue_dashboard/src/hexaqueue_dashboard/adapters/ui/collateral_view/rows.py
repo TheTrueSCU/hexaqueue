@@ -289,6 +289,7 @@ def build_collateral_rows(
             ),
             "cached_node_count": len(cached_nodes),
             "size_bytes": bundle.size_bytes,
+            "size_display": _format_bytes_human(bundle.size_bytes),
             "sha256_checksum": bundle.sha256_checksum,
             "sha256_short": bundle.sha256_checksum[:12],
             "can_promote": bool(is_admin and bundle.tier == CollateralTier.TEMPORARY),

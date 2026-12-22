@@ -6,6 +6,7 @@ Notes/Architectural Intent:
     first to prevent CodeQL side-effect warnings.
 """
 
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 from urllib.parse import urlparse
 
@@ -213,10 +214,14 @@ async def test_oci_storage_with_injected_mock_client(
     await adapter.delete_object("collateral/target.tar.gz")
     assert mock_client.delete_object.call_count == 1
 
-    # 8. List objects via client and error fallback
+    # 8. List objects via client (with timestamps) and error fallback
+    created_dt = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    modified_dt = datetime(2026, 12, 21, 14, 30, tzinfo=UTC)
     mock_obj = MagicMock()
     mock_obj.name = "collateral/abc/bundle.tar.gz"
     mock_obj.size = 2048
+    mock_obj.time_created = created_dt
+    mock_obj.time_modified = modified_dt
     mock_client.list_objects.return_value = MagicMock(
         data=MagicMock(objects=[mock_obj])
     )
@@ -224,6 +229,17 @@ async def test_oci_storage_with_injected_mock_client(
     assert len(listed_objs) == 1
     assert listed_objs[0]["key"] == "collateral/abc/bundle.tar.gz"
     assert listed_objs[0]["size_bytes"] == 2048
+    assert listed_objs[0]["time_created"] == created_dt.isoformat()
+    assert listed_objs[0]["time_modified"] == modified_dt.isoformat()
+
+    # Ensure put_object forwards metadata as opc_meta
+    await adapter.put_object(
+        "collateral/abc/bundle.tar.gz",
+        b"payload",
+        metadata={"owner": "rjdw", "job_id": "job-1"},
+    )
+    put_kwargs = mock_client.put_object.call_args.kwargs
+    assert put_kwargs["opc_meta"] == {"owner": "rjdw", "job_id": "job-1"}
 
     mock_client.list_objects.side_effect = RuntimeError("bucket err")
     empty_objs = await adapter.list_objects(prefix="collateral/")

@@ -373,6 +373,7 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
         key: str,
         data: bytes,
         content_type: str | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> None:
         """Directly upload raw bytes into OCI Object Storage bucket.
 
@@ -380,6 +381,7 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
             key: Target object key.
             data: Binary payload to upload.
             content_type: Optional MIME content type.
+            metadata: Optional custom key/value metadata persisted as OCI ``opc_meta``.
 
         Raises:
             HexaqueueError: If direct upload fails.
@@ -393,6 +395,8 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
             kwargs: dict[str, Any] = {}
             if content_type:
                 kwargs["content_type"] = content_type
+            if metadata:
+                kwargs["opc_meta"] = {str(k): str(v) for k, v in metadata.items()}
 
             try:
                 await asyncio.to_thread(
@@ -408,11 +412,18 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
                 msg = f"Failed to put OCI object '{clean_key}': {exc}"
                 raise HexaqueueError(msg) from exc
 
+        now_iso = datetime.now(UTC).isoformat()
         self._simulated_objects[clean_key] = data
-        self._simulated_metadata[clean_key] = {
+        sim_meta: dict[str, str] = {
             "content-length": str(len(data)),
             "content-type": content_type or "application/octet-stream",
+            "time-created": now_iso,
+            "time-modified": now_iso,
         }
+        if metadata:
+            for k, v in metadata.items():
+                sim_meta[str(k)] = str(v)
+        self._simulated_metadata[clean_key] = sim_meta
 
     async def get_object_bytes(self, key: str) -> bytes:
         """Directly retrieve raw bytes of an object from OCI Object Storage.
@@ -451,14 +462,25 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
 
         return self._simulated_objects[clean_key]
 
+    @staticmethod
+    def _iso_timestamp(value: Any) -> str | None:
+        """Convert datetime or ISO string metadata into a UTC ISO-8601 string."""
+        if isinstance(value, datetime):
+            dt = value if value.tzinfo else value.replace(tzinfo=UTC)
+            return dt.astimezone(UTC).isoformat()
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+
     async def list_objects(self, prefix: str = "") -> list[dict[str, Any]]:
-        """List object keys and sizes matching a prefix in OCI Object Storage.
+        """List object keys, sizes, and timestamps matching a prefix in OCI Object Storage.
 
         Args:
             prefix: Optional key prefix filter (e.g. ``"collateral/"``).
 
         Returns:
-            List of dictionaries with ``key`` and ``size_bytes`` entries.
+            List of dictionaries with ``key``, ``size_bytes``, and optional
+            ``time_created`` / ``time_modified`` entries.
         """
         clean_prefix = prefix.lstrip("/")
         if self._client is not None:
@@ -468,25 +490,41 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
                     namespace_name=self._namespace,
                     bucket_name=self._bucket_name,
                     prefix=clean_prefix,
-                    fields="name,size",
+                    fields="name,size,timeCreated,timeModified",
                 )
                 objects = getattr(getattr(resp, "data", None), "objects", None) or []
-                return [
-                    {
-                        "key": str(getattr(obj, "name", "")),
+                items: list[dict[str, Any]] = []
+                for obj in objects:
+                    name = getattr(obj, "name", None)
+                    if not name:
+                        continue
+                    entry: dict[str, Any] = {
+                        "key": str(name),
                         "size_bytes": int(getattr(obj, "size", 0) or 0),
                     }
-                    for obj in objects
-                    if getattr(obj, "name", None)
-                ]
+                    created = self._iso_timestamp(getattr(obj, "time_created", None))
+                    modified = self._iso_timestamp(getattr(obj, "time_modified", None))
+                    if created:
+                        entry["time_created"] = created
+                    if modified:
+                        entry["time_modified"] = modified
+                    items.append(entry)
+                return items
             except Exception:
                 return []
 
-        return [
-            {"key": k, "size_bytes": len(v)}
-            for k, v in sorted(self._simulated_objects.items())
-            if k.startswith(clean_prefix)
-        ]
+        results: list[dict[str, Any]] = []
+        for k, v in sorted(self._simulated_objects.items()):
+            if not k.startswith(clean_prefix):
+                continue
+            sim_meta = self._simulated_metadata.get(k, {})
+            entry = {"key": k, "size_bytes": len(v)}
+            if sim_meta.get("time-created"):
+                entry["time_created"] = sim_meta["time-created"]
+            if sim_meta.get("time-modified"):
+                entry["time_modified"] = sim_meta["time-modified"]
+            results.append(entry)
+        return results
 
 
 __all__ = [

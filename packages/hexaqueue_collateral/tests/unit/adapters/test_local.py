@@ -2,6 +2,7 @@
 
 import hashlib
 import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -829,3 +830,156 @@ async def test_local_collateral_dedup_matches_inflight_and_skips_quarantined(
     quarantined = await quarantine_svc.process_quarantine(bad_desc.bundle.id)
     assert quarantined.state == CollateralState.QUARANTINED
     assert await quarantine_svc.find_by_checksum(bad_sha) is None
+
+
+@pytest.mark.asyncio
+async def test_delete_and_evict_purge_sidecar_and_remote_prevent_resurrection(
+    tmp_path: Path,
+    fake_metadata_store: Any,
+) -> None:
+    """Verify delete_bundle and evict_expired remove sidecar and remote object so restart never resurrects."""
+    from hexaqueue_core.adapters.storage.oci import OciPresignedStorageAdapter
+
+    storage = OciPresignedStorageAdapter()
+    svc1 = LocalCollateralServiceAdapter(
+        base_dir=tmp_path,
+        security_port=BenignScanner(),
+        storage_port=storage,
+        metadata_store=fake_metadata_store,
+    )
+
+    # Bundle A: deleted explicitly
+    payload_a = b"delete-me-bundle"
+    sha_a = hashlib.sha256(payload_a).hexdigest()
+    desc_a = await svc1.register(
+        IngestionRequest(
+            job_id="job-a",
+            owner="rjdw",
+            filename="a.tar.gz",
+            size_bytes=len(payload_a),
+            sha256_checksum=sha_a,
+            tier=CollateralTier.TEMPORARY,
+        )
+    )
+    await svc1.stage_file(desc_a.bundle.id, payload_a)
+    await svc1.process_quarantine(desc_a.bundle.id)
+    assert await storage.list_objects(prefix="collateral/")
+
+    deleted_id = await svc1.delete_bundle(desc_a.bundle.id)
+    assert deleted_id == desc_a.bundle.id
+    assert not (tmp_path / "active" / sha_a).exists()
+    assert await storage.list_objects(prefix=f"collateral/{sha_a}/") == []
+
+    # Bundle B: evicted via TTL
+    payload_b = b"evict-me-bundle"
+    sha_b = hashlib.sha256(payload_b).hexdigest()
+    desc_b = await svc1.register(
+        IngestionRequest(
+            job_id="job-b",
+            owner="rjdw",
+            filename="b.tar.gz",
+            size_bytes=len(payload_b),
+            sha256_checksum=sha_b,
+            tier=CollateralTier.TEMPORARY,
+            ttl_seconds=1,
+        )
+    )
+    await svc1.stage_file(desc_b.bundle.id, payload_b)
+    promoted_b = await svc1.process_quarantine(desc_b.bundle.id)
+    aged_b = promoted_b.model_copy(
+        update={"last_accessed_at": datetime.now(UTC) - timedelta(hours=2)}
+    )
+    svc1._bundles[aged_b.id] = aged_b
+    evicted = await svc1.evict_expired(max_age_seconds=60)
+    assert evicted == [desc_b.bundle.id]
+    assert not (tmp_path / "active" / sha_b).exists()
+    assert await storage.list_objects(prefix=f"collateral/{sha_b}/") == []
+
+    # Restart simulation: neither deleted nor evicted bundle resurrects
+    svc2 = LocalCollateralServiceAdapter(
+        base_dir=tmp_path,
+        security_port=BenignScanner(),
+        storage_port=storage,
+        metadata_store=fake_metadata_store,
+    )
+    hydrated_ids = {b.id for b in await svc2.list_bundles()}
+    assert desc_a.bundle.id not in hydrated_ids
+    assert f"cas-{sha_a[:12]}" not in hydrated_ids
+    assert desc_b.bundle.id not in hydrated_ids
+    assert f"cas-{sha_b[:12]}" not in hydrated_ids
+
+
+@pytest.mark.asyncio
+async def test_hydrate_remote_objects_preserves_timestamps_and_respects_opt_out(
+    tmp_path: Path,
+    fake_metadata_store: Any,
+) -> None:
+    """Verify remote hydration uses object timestamps/sidecar metadata and honors reconcile_remote_objects=False."""
+    import json
+
+    old_created = datetime(2026, 12, 10, 8, 15, tzinfo=UTC)
+    old_modified = datetime(2026, 12, 11, 9, 45, tzinfo=UTC)
+    sha_remote = hashlib.sha256(b"remote-with-ts").hexdigest()
+    sha_sidecar = hashlib.sha256(b"remote-with-sidecar").hexdigest()
+
+    sidecar_dir = tmp_path / "active" / sha_sidecar
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    (sidecar_dir / "sc.tar.gz.meta.json").write_text(
+        json.dumps(
+            {
+                "id": "col-sidecar-1",
+                "job_id": "job-sc",
+                "owner": "rjdw",
+                "filename": "sc.tar.gz",
+                "tier": "PERMANENT",
+                "kind": "BUNDLE",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class _StubStorage:
+        async def list_objects(self, prefix: str = "") -> list[dict[str, Any]]:
+            return [
+                {
+                    "key": f"collateral/{sha_remote}/old.tar.gz",
+                    "size_bytes": 123,
+                    "time_created": old_created.isoformat(),
+                    "time_modified": old_modified.isoformat(),
+                },
+                {
+                    "key": f"collateral/{sha_sidecar}/sc.tar.gz",
+                    "size_bytes": 456,
+                    "time_created": old_created.isoformat(),
+                    "time_modified": old_modified.isoformat(),
+                },
+            ]
+
+    # Opt-out skips remote object discovery completely
+    stub_storage: Any = _StubStorage()
+    svc_strict = LocalCollateralServiceAdapter(
+        base_dir=tmp_path,
+        storage_port=stub_storage,
+        metadata_store=fake_metadata_store,
+        reconcile_remote_objects=False,
+    )
+    assert await svc_strict.list_bundles() == []
+
+    # Enabled uses real timestamps and recovers sidecar owner/id/tier
+    svc_reconcile = LocalCollateralServiceAdapter(
+        base_dir=tmp_path,
+        storage_port=stub_storage,
+        metadata_store=fake_metadata_store,
+        reconcile_remote_objects=True,
+    )
+    by_id = {b.id: b for b in await svc_reconcile.list_bundles()}
+    remote_bundle = by_id[f"cas-{sha_remote[:12]}"]
+    assert remote_bundle.created_at == old_created
+    assert remote_bundle.updated_at == old_modified
+    assert remote_bundle.last_accessed_at == old_modified
+
+    sc_bundle = by_id["col-sidecar-1"]
+    assert sc_bundle.owner == "rjdw"
+    assert sc_bundle.job_id == "job-sc"
+    assert sc_bundle.tier == CollateralTier.PERMANENT
+    assert sc_bundle.created_at == old_created
