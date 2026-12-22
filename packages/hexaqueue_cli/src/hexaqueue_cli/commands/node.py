@@ -218,6 +218,7 @@ def _build_workstation_agent_config(
     admin: bool = False,
     tier: str | None = None,
     ocpus: int | None = None,
+    team_id: str | None = None,
 ) -> WorkerAgentConfig:
     """Resolve active context credentials and construct WorkerAgentConfig."""
     active_ctx = resolve_active_context(context)
@@ -282,6 +283,7 @@ def _build_workstation_agent_config(
         min_battery_pct=min_battery_pct,
         trust_tier=resolved_tier,
         owner_id=active_ctx.user_id if active_ctx is not None else None,
+        team_id=(team_id.strip() or None) if team_id else None,
         requested_admin=admin,
         idle_timeout_seconds=max(0.0, idle_timeout),
     )
@@ -364,6 +366,11 @@ def join_node_cmd(
         "--tier",
         help="Node trust tier (PERSONAL, TEAM, SHARED). Non-admin callers are always PERSONAL.",
     ),
+    team_id: str | None = typer.Option(
+        None,
+        "--team-id",
+        help="Optional team ID to bind a TEAM-tier worker node",
+    ),
     idle_timeout: float = typer.Option(
         0.0,
         "--idle-timeout",
@@ -398,6 +405,7 @@ def join_node_cmd(
             admin=admin,
             tier=tier,
             ocpus=ocpus,
+            team_id=team_id,
         )
     except ValueError as exc:
         console.print(f"[bold red]Error:[/] {exc}")

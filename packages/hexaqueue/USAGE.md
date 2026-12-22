@@ -82,6 +82,7 @@ Usage: hq [OPTIONS] COMMAND [ARGS]...
 │             scheduling commands.                                             │
 │ suite       Manage and execute hierarchical suite workloads and parameter    │
 │             sweeps                                                           │
+│ team        Manage teams, M:N memberships, and per-team lead roles           │
 │ collateral  Manage, stage, and inspect collateral artifacts and binaries     │
 │ node        Inspect worker nodes and establish administrative bastion        │
 │             sessions                                                         │
@@ -1839,6 +1840,9 @@ Usage: hq node join [OPTIONS]
 │                                                        SHARED). Non-admin    │
 │                                                        callers are always    │
 │                                                        PERSONAL.             │
+│ --team-id                       <str>                  Optional team ID to   │
+│                                                        bind a TEAM-tier      │
+│                                                        worker node           │
 │ --idle-timeout                  <float range>          Seconds of inactivity │
 │                                 [x>=0.0]               before exiting (0     │
 │                                                        stays attached until  │
@@ -2666,6 +2670,137 @@ Usage: hq suite run [OPTIONS] {suite_file}
 │                                         set HEXAQUEUE_CONTROLLER_URL /       │
 │                                         HEXAQUEUE_URL).                      │
 │ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `hq team`
+
+```text
+Usage: hq team [OPTIONS] COMMAND [ARGS]...
+
+ Manage teams, M:N memberships, and per-team lead roles
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ list           List teams accessible to the current user (all teams with     │
+│                --admin).                                                     │
+│ show           Show team metadata and member list.                           │
+│ create         Create a team (requires admin/operator privileges).           │
+│ delete         Delete a team and its memberships (requires admin/operator    │
+│                privileges).                                                  │
+│ add-member     Add a member to a team or update their per-team role.         │
+│ remove-member  Remove a member from a team.                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq team add-member`
+
+```text
+Usage: hq team add-member [OPTIONS] {team_id} {principal_id}
+
+ Add a member to a team or update their per-team role.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    team_id           <str>  Target team ID [required]                      │
+│ *    principal_id      <str>  Principal ID to add/update [required]          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --role             <str>   Per-team role: 'member' or 'lead'                 │
+│                            [default: member]                                 │
+│ --context  -c      <str>                                                     │
+│ --url      -u      <str>                                                     │
+│ --admin            <bool>                                                    │
+│ --help             <bool>  Show this message and exit.                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq team create`
+
+```text
+Usage: hq team create [OPTIONS] {team_id}
+
+ Create a team (requires admin/operator privileges).
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    team_id      <str>  Unique team slug ID [required]                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ *  --name                 <str>   Human-readable team name [required]        │
+│    --description          <str>   Optional description                       │
+│    --context      -c      <str>                                              │
+│    --url          -u      <str>                                              │
+│    --help                 <bool>  Show this message and exit.                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq team delete`
+
+```text
+Usage: hq team delete [OPTIONS] {team_id}
+
+ Delete a team and its memberships (requires admin/operator privileges).
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    team_id      <str>  Team ID to delete [required]                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --context  -c      <str>                                                     │
+│ --url      -u      <str>                                                     │
+│ --help             <bool>  Show this message and exit.                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq team list`
+
+```text
+Usage: hq team list [OPTIONS]
+
+ List teams accessible to the current user (all teams with --admin).
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --context  -c      <str>                                                     │
+│ --url      -u      <str>                                                     │
+│ --admin            <bool>                                                    │
+│ --help             <bool>  Show this message and exit.                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq team remove-member`
+
+```text
+Usage: hq team remove-member [OPTIONS] {team_id} {principal_id}
+
+ Remove a member from a team.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    team_id           <str>  Target team ID [required]                      │
+│ *    principal_id      <str>  Principal ID to remove [required]              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --context  -c      <str>                                                     │
+│ --url      -u      <str>                                                     │
+│ --admin            <bool>                                                    │
+│ --help             <bool>  Show this message and exit.                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq team show`
+
+```text
+Usage: hq team show [OPTIONS] {team_id}
+
+ Show team metadata and member list.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    team_id      <str>  Team ID to inspect [required]                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --context  -c      <str>                                                     │
+│ --url      -u      <str>                                                     │
+│ --admin            <bool>                                                    │
+│ --help             <bool>  Show this message and exit.                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

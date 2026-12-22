@@ -44,6 +44,7 @@ from hexaqueue_server.adapters.api.metrics import create_metrics_router
 from hexaqueue_server.adapters.api.middleware import ZeroTrustBoundaryMiddleware
 from hexaqueue_server.adapters.api.nodes import create_nodes_router
 from hexaqueue_server.adapters.api.runs import create_runs_router
+from hexaqueue_server.adapters.api.teams import create_teams_router
 from hexaqueue_server.adapters.api.test_runs import create_test_runs_router
 from hexaqueue_server.adapters.api.webhooks import create_webhooks_router
 from hexaqueue_server.adapters.api.worker_pool import create_worker_pool_router
@@ -84,6 +85,7 @@ def create_server_api_router(
     router = APIRouter(prefix="/v1")
     if cfg.runs:
         router.include_router(create_runs_router())
+        router.include_router(create_teams_router())
         router.include_router(create_test_runs_router())
     if cfg.jobs:
         router.include_router(create_jobs_router())
