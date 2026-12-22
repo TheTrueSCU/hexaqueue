@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v0.16.1 (2026-12-22)
+
+### Teams Dashboard Tab, Collateral Hydration Hygiene & Stabilization
+
+* **Dashboard Teams Management Tab (`hexaqueue_dashboard`, `#403`)**:
+  * Mounted `render_teams_section()` as a dedicated **Teams** tab on the Dashboard wired to `build_team_summary_rows()`.
+  * Added role-filtered team cards, admin-only Create/Delete Team dialogs, and `team_lead`/admin Members add/remove modals with lead/member role selection.
+* **RBAC Store Ownership & Stabilization (`hexaqueue_server`, `hexaqueue_dashboard`, `#399`, `#400`, `#402`)**:
+  * Moved `domain/rbac.py`, `ports/rbac.py`, `adapters/rbac_schema.py`, `adapters/migrations/`, and `adapters/rbac_store/` from `hexaqueue-dashboard` into `hexaqueue-server` and wired `app.state.rbac_store = create_rbac_policy_store()` directly in `create_server_app()`, resolving live `/v1/teams` `503` responses with zero circular dependencies.
+  * Suppressed duplicate and startup-reconciliation terminal run notifications in `lifecycle.py` / `hydration.py` (`#400`).
+  * Fixed `.github/scripts/finalize_async.sh` sibling-job timeout handling (`POLL_TIMEOUT_SECONDS=900`, exclude `conclusion: null` from `failed_jobs`, post `state=pending` on timeout) (`#399`).
+* **Collateral Hydration Hygiene (`hexaqueue_collateral`, `hexaqueue_core`, `hexaqueue_dashboard`, `#401`)**:
+  * Forwarded optional `metadata` (`id`, `job_id`, `owner`, `kind`, `tier`) as OCI `opc_meta` in `OciPresignedStorageAdapter.put_object()` and requested `timeCreated`/`timeModified` in `list_objects()`.
+  * Deleted `.meta.json` sidecars and remote CAS objects in `delete_bundle()` / `evict_expired()` to prevent ghost resurrection on restart.
+  * Reused sidecar metadata and remote timestamps during `_hydrate_remote_objects()`, added `reconcile_remote_objects=False` opt-out, and displayed compact `sha256_short` (with full `id · sha256_short · size_display` tooltip) in the Dashboard collateral table.
+
 ## v0.16.0 (2026-12-22)
 
 ### First-Class Teams, Workstation Pull-Workers, Lease Persistence & Fair-Share Math
