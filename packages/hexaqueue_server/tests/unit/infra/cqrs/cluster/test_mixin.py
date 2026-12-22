@@ -339,6 +339,65 @@ def test_fairshare_tree_includes_active_job_owners(
     assert children_by_id["rjdw"].raw_usage >= 1.0
 
 
+def test_fairshare_tree_pool_scoped_personal_team_shared(
+    hermetic_cqrs_pipeline: tuple[Any, Any],
+) -> None:
+    """Verify PERSONAL=0 cost, TEAM nested under team:<id>, SHARED under root (#383)."""
+    from hexaqueue_core.domain.cqrs import SubmitRunCommand
+    from hexaqueue_core.domain.job import JobSpec
+    from hexaqueue_core.domain.run import RunSpec
+
+    _, pipeline = hermetic_cqrs_pipeline
+    personal_job = JobSpec(
+        id="fs-personal",
+        run_id="fs-pools",
+        name="personal",
+        command="echo p",
+        owner="laptop-user",
+        user="laptop-user",
+        tags=["trust_tier:PERSONAL"],
+    )
+    team_job = JobSpec(
+        id="fs-team",
+        run_id="fs-pools",
+        name="team",
+        command="echo t",
+        owner="alice",
+        user="alice",
+        tags=["team:platform", "trust_tier:TEAM"],
+    )
+    shared_job = JobSpec(
+        id="fs-shared",
+        run_id="fs-pools",
+        name="shared",
+        command="echo s",
+        owner="bob",
+        user="bob",
+    )
+    pipeline.execute(
+        SubmitRunCommand(
+            run_spec=RunSpec(id="fs-pools", name="pools", owner="default"),
+            jobs=[personal_job, team_job, shared_job],
+            user_id="default",
+        )
+    )
+
+    tree = pipeline.execute(
+        GetFairShareTreeQuery(requesting_user="admin", is_admin=True)
+    )
+    root_children = {c.id: c for c in tree.root.children}
+    # PERSONAL job must not appear as charged usage under root
+    assert "laptop-user" not in root_children
+    # SHARED job appears directly under root
+    assert "bob" in root_children
+    assert root_children["bob"].raw_usage >= 1.0
+    # TEAM job nests under team:platform -> team:platform:alice (not root -> alice)
+    assert "team:platform" in root_children
+    team_children = {c.id: c for c in root_children["team:platform"].children}
+    assert "team:platform:alice" in team_children
+    assert team_children["team:platform:alice"].raw_usage >= 1.0
+
+
 def test_list_promote_and_delete_collateral_rbac_and_guards(
     hermetic_cqrs_pipeline: tuple[Any, Any],
 ) -> None:
