@@ -111,3 +111,53 @@ def test_redact_native_csp_fields_enforced() -> None:
     unredacted = redact_native_csp_fields(sample, allow_native=True)
     assert isinstance(unredacted, dict)
     assert unredacted["ocid"] == "ocid1.instance.oc1..secret"
+
+
+def test_team_models_and_derived_team_lead_role_bit() -> None:
+    """Verify M:N team scoping and automatic Role.TEAM_LEAD bit derivation (#383)."""
+    import pytest
+    from pydantic import ValidationError
+
+    from hexaqueue_core.domain.rbac import TeamMembership, TeamSpec
+
+    team_a = TeamSpec(team_id="platform", name="Platform")
+    assert team_a.team_id == "platform"
+    lead_m = TeamMembership(team_id="platform", principal_id="alice", role="lead")
+    member_m = TeamMembership(team_id="ml", principal_id="alice", role="member")
+    assert lead_m.role == "lead"
+    assert member_m.role == "member"
+
+    with pytest.raises(ValidationError):
+        TeamMembership.model_validate(
+            {"team_id": "platform", "principal_id": "alice", "role": "owner"}
+        )
+
+    # Member-only user does NOT derive Role.TEAM_LEAD
+    member_ctx = AuthzContext.from_roles("bob", {"user"}, project_ids={"ml"})
+    assert member_ctx.has_role_mask(Role.TEAM_LEAD) is False
+    assert "team_lead" not in member_ctx.roles
+    assert member_ctx.has_team_access("ml") is True
+    assert member_ctx.is_team_lead("ml") is False
+
+    # User leading 'platform' and member of 'ml' derives Role.TEAM_LEAD bit
+    # while granular is_team_lead checks stay scoped to 'platform'
+    alice_ctx = AuthzContext.from_roles(
+        "alice",
+        {"user"},
+        project_ids={"ml"},
+        lead_team_ids={"platform"},
+    )
+    assert alice_ctx.has_role_mask(Role.TEAM_LEAD) is True
+    assert "team_lead" in alice_ctx.roles
+    assert alice_ctx.project_ids == frozenset({"platform", "ml"})
+    assert alice_ctx.lead_team_ids == frozenset({"platform"})
+    assert alice_ctx.is_team_lead("platform") is True
+    assert alice_ctx.is_team_lead("ml") is False
+    assert alice_ctx.has_team_access("platform") is True
+    assert alice_ctx.has_team_access("ml") is True
+    assert alice_ctx.has_team_access("billing") is False
+
+    # Admin bypass grants access/lead across all teams
+    admin_ctx = AuthzContext.from_roles("root-op", {"admin"})
+    assert admin_ctx.has_team_access("billing") is True
+    assert admin_ctx.is_team_lead("billing") is True

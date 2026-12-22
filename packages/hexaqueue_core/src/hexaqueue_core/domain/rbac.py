@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from enum import IntFlag, StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -417,6 +418,10 @@ class AuthzContext(BaseModel):
         default_factory=frozenset,
         description="Projects/tenants where principal holds team_lead or member scope",
     )
+    lead_team_ids: frozenset[str] = Field(
+        default_factory=frozenset,
+        description="Teams where principal holds lead role (derives Role.TEAM_LEAD bit)",
+    )
     tenant_id: str | None = Field(default=None, description="Primary tenant/project ID")
     active_role: str | None = Field(
         default=None, description="Optional step-down active role for UI view switching"
@@ -473,6 +478,24 @@ class AuthzContext(BaseModel):
         """Check whether ``role_mask`` intersects ``allowed``."""
         return bool(self.role_mask & int(allowed))
 
+    def has_team_access(self, team_id: str) -> bool:
+        """Return True if principal is elevated or belongs to ``team_id``."""
+        cleaned = team_id.strip()
+        if not cleaned:
+            return False
+        return (
+            self.is_elevated
+            or cleaned in self.project_ids
+            or cleaned in self.lead_team_ids
+        )
+
+    def is_team_lead(self, team_id: str) -> bool:
+        """Return True if principal is elevated or designated ``lead`` of ``team_id``."""
+        cleaned = team_id.strip()
+        if not cleaned:
+            return False
+        return self.is_elevated or cleaned in self.lead_team_ids
+
     @classmethod
     def from_roles(
         cls,
@@ -481,6 +504,7 @@ class AuthzContext(BaseModel):
         *,
         explicit_permissions: Iterable[str] = (),
         project_ids: Iterable[str] = (),
+        lead_team_ids: Iterable[str] = (),
         tenant_id: str | None = None,
         active_role: str | None = None,
     ) -> AuthzContext:
@@ -490,14 +514,24 @@ class AuthzContext(BaseModel):
             principal_id: Authenticated principal identifier.
             roles: Assigned role names or flags.
             explicit_permissions: Additional explicit permissions.
-            project_ids: Scoped project/tenant identifiers.
+            project_ids: Scoped project/tenant identifiers (all team memberships).
+            lead_team_ids: Teams where the principal is designated ``lead``. When
+                non-empty, automatically sets the ``Role.TEAM_LEAD`` role bit.
             tenant_id: Primary tenant identifier.
             active_role: Optional step-down view role.
 
         Returns:
             Compiled frozen ``AuthzContext``.
         """
-        mask = compile_role_mask(roles, expand_implications=True)
+        norm_lead_teams = frozenset(t.strip() for t in lead_team_ids if t and t.strip())
+        norm_projects = (
+            frozenset(t.strip() for t in project_ids if t and t.strip())
+            | norm_lead_teams
+        )
+        effective_input_roles: tuple[str | Role, ...] = (
+            (*roles, Role.TEAM_LEAD) if norm_lead_teams else tuple(roles)
+        )
+        mask = compile_role_mask(effective_input_roles, expand_implications=True)
         if active_role is not None:
             effective_mask = mask & compile_role_mask(
                 [active_role], expand_implications=True
@@ -513,7 +547,8 @@ class AuthzContext(BaseModel):
             roles=effective_roles,
             role_mask=int(effective_mask),
             permissions=effective_perms,
-            project_ids=frozenset(project_ids),
+            project_ids=norm_projects,
+            lead_team_ids=norm_lead_teams,
             tenant_id=tenant_id,
             active_role=active_role,
         )
@@ -638,6 +673,45 @@ def redact_native_csp_fields(
     return payload
 
 
+class TeamSpec(BaseModel):
+    """Canonical team/resource-partition specification (#383).
+
+    Notes/Architectural Intent:
+        Teams carve up soft-isolated capacity and fair-share quotas while
+        supporting M:N principal memberships with per-team ``lead`` / ``member``
+        roles.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    team_id: str = Field(..., min_length=1, description="Unique team slug identifier")
+    name: str = Field(..., min_length=1, description="Human-readable team name")
+    description: str = Field(default="", description="Optional team description")
+    created_at: str = Field(default="", description="ISO-8601 creation timestamp")
+
+
+class TeamMembership(BaseModel):
+    """Principal membership binding within a team with per-team role (#383).
+
+    Notes/Architectural Intent:
+        A principal may belong to multiple teams simultaneously, holding
+        ``lead`` in one team and ``member`` in another. Holding ``lead`` in
+        any team derives the coarse ``Role.TEAM_LEAD`` bit on ``AuthzContext``;
+        granular permissions verify the target ``team_id``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    team_id: str = Field(..., min_length=1, description="Target team identifier")
+    principal_id: str = Field(
+        ..., min_length=1, description="Member principal identifier"
+    )
+    role: Literal["lead", "member"] = Field(
+        default="member", description="Per-team role ('lead' or 'member')"
+    )
+    created_at: str = Field(default="", description="ISO-8601 creation timestamp")
+
+
 __all__ = [
     "ApiTokenSpec",
     "AuditLogEntry",
@@ -653,4 +727,6 @@ __all__ = [
     "ROLE_IMPLICATIONS",
     "ROLE_PERMISSIONS",
     "roles_from_mask",
+    "TeamMembership",
+    "TeamSpec",
 ]
