@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## v0.16.0 (2026-12-22)
+
+### First-Class Teams, Workstation Pull-Workers, Lease Persistence & Fair-Share Math
+
+* **First-Class Teams, M:N Memberships, Derived `TEAM_LEAD` & Pool-Scoped Fair Share (`hexaqueue_core`, `hexaqueue_server`, `hexaqueue_dashboard`, `hexaqueue_cli`, `#383`, `#391`, `#393`, `#394`, `#396`)**:
+  * Added `TeamSpec`, `TeamMembership`, `AuthzContext.lead_team_ids`, `has_team_access`/`is_team_lead`, derived `Role.TEAM_LEAD` bit, and Alembic migration `0004_teams` (`#391`).
+  * Implemented 8 team/membership methods on `RbacPolicyPort` across Memory, SQLite, and Oracle ADB stores, wired into `get_authz_context` and Dashboard `Identity.claims["teams"]` (`#393`).
+  * Added `/v1/teams` REST router, `hq team {list,show,create,delete,add-member,remove-member}` CLI commands, and `--team-id` on `hq node join` (`#394`).
+  * Added pool-scoped fair-share accounting (`PERSONAL` = 0 cost, `TEAM` under `root -> team:<id> -> team:<id>:<owner>`, `SHARED` under `root`), Dashboard profile/teams view helpers, and full mathematical documentation in `docs/guides/scheduling-explainability.md` (`#396`).
+* **Workstation Pull-Workers, Soft-Affinity Scheduling & Resource Guardrails (`hexaqueue_worker`, `hexaqueue_cli`, `hexaqueue_server`, `#348`, `#373`, `#375`, `#380`, `#381`, `#382`, `#386`, `#387`)**:
+  * Added `hq node join`/`leave` with `PERSONAL`/`TEAM`/`SHARED` trust tiers, battery/AC/CPU/memory safeguards, `--ocpus` / `--max-cpus` subprocess thread caps, and `PERSONAL -> TEAM -> SHARED local -> cloud` soft-affinity scheduling.
+  * Propagated `owner_id` on `POST /v1/test/runs` so GitHub OIDC-attributed jobs route cleanly to personal workstations.
+* **Persistence & Data-Propagation Integrity (`hexaqueue_server`, `hexaqueue_core`, `#384`, `#385`, `#388`, `#389`, `#390`)**:
+  * Added DB-backed `LeaseCoordinatorStorePort` (`hexaqueue_lease_workers`, `hexaqueue_active_leases`, `hexaqueue_pending_tasks`) hydrated on server lifespan startup (`#389`).
+  * Preserved `owner`, `tags`, and `notifications` across run hydration (`#388`), set `RunSpec.owner` and forwarded full `collateral_ids` (`#390`), and fixed contradictory run notifications by passing effective job snapshots and outcomes (`#385`).
+* **CI, Ops, Dashboard & Security Hardening (`#347`, `#354`, `#357`, `#362`, `#363`, `#364`, `#365`, `#366`, `#367`, `#368`, `#369`, `#370`, `#377`, `#389`, `#395`, `#397`)**:
+  * Added `--fail-fast`, `hq rerun` / `role=rerun` / Dashboard rerun actions, `hq cluster restart` + timeline maintenance bar, Owner Filter, read-only infra logs, Tutorial 6, latest-attempt outcome dedup, and standardized run/collateral naming.
+  * Migrated to `yara-x`, enabled scheduled Prowler posture audits, locked `uv sync` + `pip-audit`, mitigated Dependabot `#82` (`orjson` via `meteorjson[orjson]`), resolved CodeQL alerts (`#365`, `#397`), and bumped GitHub Actions (`#395`).
+
 ## v0.15.0 (2026-12-14)
 
 ### Multi-User RBAC, Zero-Trust Auth, CLI Presenter Registry & Branded PWA Offline Screen
