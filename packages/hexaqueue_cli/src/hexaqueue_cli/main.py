@@ -37,6 +37,7 @@ from hexaqueue_cli.commands.scanner import app as scanner_app
 from hexaqueue_cli.commands.server import app as server_app
 from hexaqueue_cli.commands.suite import app as suite_app
 from hexaqueue_cli.commands.suite import run_suite_cmd
+from hexaqueue_cli.commands.team import app as team_app
 from hexaqueue_cli.commands.workflow import app as workflow_app
 from hexaqueue_cli.domain.models import ClusterTopReport, JobListReport, NodesListReport
 from hexaqueue_cli.domain.session import (
@@ -65,6 +66,7 @@ app.add_typer(rerun_app, name="rerun")
 app.add_typer(run_app, name="run")
 app.add_typer(workflow_app, name="workflow")
 app.add_typer(suite_app, name="suite")
+app.add_typer(team_app, name="team")
 app.add_typer(collateral_app, name="collateral")
 app.add_typer(node_app, name="node")
 app.add_typer(server_app, name="server")
