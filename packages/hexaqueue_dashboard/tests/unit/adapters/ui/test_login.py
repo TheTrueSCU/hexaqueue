@@ -12,7 +12,7 @@ from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.ui import login as login_mod
 from hexaqueue_dashboard.adapters.ui import status as status_mod
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
+from hexaqueue_server.domain.rbac import RbacPrincipal
 
 
 def test_login_session_resolution_and_panel(

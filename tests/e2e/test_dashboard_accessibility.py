@@ -34,7 +34,7 @@ from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
-from hexaqueue_dashboard.adapters.rbac_store import InMemoryRbacPolicyAdapter
+from hexaqueue_server.adapters.rbac_store import InMemoryRbacPolicyAdapter
 from hexaqueue_dashboard.infra.app import create_dashboard_app
 from hexaqueue_server.adapters.local import LocalSchedulerControllerAdapter
 from hexaqueue_server.domain.models import RunSubmission

@@ -18,12 +18,12 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from hexaqueue_dashboard.domain.rbac import (
+from hexaqueue_server.domain.rbac import (
     DeviceFlowPollResult,
     DeviceFlowStartResult,
     ExternalUserIdentity,
 )
-from hexaqueue_dashboard.ports.rbac import ExternalIdentityProviderPort
+from hexaqueue_server.ports.rbac import ExternalIdentityProviderPort
 
 DEFAULT_DEVICE_CODE_URL = "https://github.com/login/device/code"
 DEFAULT_TOKEN_URL = "https://github.com/login/oauth/access_token"  # noqa: S105

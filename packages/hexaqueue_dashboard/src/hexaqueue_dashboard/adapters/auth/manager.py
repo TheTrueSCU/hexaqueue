@@ -17,9 +17,9 @@ from hexastack_auth.domain.models import Identity
 from pydantic import SecretStr
 
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
-from hexaqueue_dashboard.adapters.rbac_store import create_rbac_policy_store
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
-from hexaqueue_dashboard.ports.rbac import ExternalIdentityProviderPort, RbacPolicyPort
+from hexaqueue_server.adapters.rbac_store import create_rbac_policy_store
+from hexaqueue_server.domain.rbac import RbacPrincipal
+from hexaqueue_server.ports.rbac import ExternalIdentityProviderPort, RbacPolicyPort
 
 SESSION_COOKIE_NAME = "hexaqueue_session"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})

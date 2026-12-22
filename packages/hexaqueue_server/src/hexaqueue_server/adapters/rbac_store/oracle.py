@@ -12,15 +12,15 @@ from collections.abc import Callable
 from typing import Any
 
 from hexaqueue_core.utils.imports import require_dependency
-from hexaqueue_dashboard.adapters.rbac_store.oracle_schema import (
+from hexaqueue_server.adapters.rbac_store.oracle_schema import (
     ensure_oracle_rbac_schema,
 )
-from hexaqueue_dashboard.adapters.rbac_store.oracle_teams import _OracleTeamsMixin
-from hexaqueue_dashboard.adapters.rbac_store.oracle_tokens import (
+from hexaqueue_server.adapters.rbac_store.oracle_teams import _OracleTeamsMixin
+from hexaqueue_server.adapters.rbac_store.oracle_tokens import (
     _OracleTokensSessionsMixin,
 )
-from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
-from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
+from hexaqueue_server.domain.rbac import ExternalIdentityLink, RbacPrincipal
+from hexaqueue_server.ports.rbac import RbacPolicyPort
 
 try:
     import oracledb  # type: ignore[import-not-found]

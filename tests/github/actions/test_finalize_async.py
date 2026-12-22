@@ -252,18 +252,19 @@ def test_finalize_async_waits_for_in_progress_sibling_jobs(tmp_path: Path) -> No
 
 
 def test_finalize_async_times_out_on_stuck_sibling_jobs(tmp_path: Path) -> None:
-    """Verify polling timeout treats incomplete sibling jobs as failed."""
+    """Verify polling timeout posts pending instead of misreporting in-progress jobs as failed (#399)."""
     res, outputs, _summary, calls = _run_finalize_async(
         tmp_path,
         hq_status="COMPLETED",
-        jobs_responses=["1 1", "1 1"],
+        jobs_responses=["1 0", "1 0"],
         poll_interval="1",
         poll_timeout="1",
     )
-    assert res.returncode == 1
-    assert outputs["final_state"] == "failure"
-    assert outputs["failed_jobs"] == "1"
-    assert any("statuses/" in c and "state=failure" in c for c in calls)
+    assert res.returncode == 0
+    assert outputs["final_state"] == "pending"
+    assert outputs["failed_jobs"] == "0"
+    assert outputs["timed_out"] == "true"
+    assert any("statuses/" in c and "state=pending" in c for c in calls)
 
 
 def test_finalize_async_skips_part1_query_when_disabled(tmp_path: Path) -> None:

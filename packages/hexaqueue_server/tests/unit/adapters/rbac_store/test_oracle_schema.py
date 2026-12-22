@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from hexaqueue_dashboard.adapters.rbac_store.oracle_schema import (
+from hexaqueue_server.adapters.rbac_store.oracle_schema import (
     ensure_oracle_rbac_schema,
 )
 

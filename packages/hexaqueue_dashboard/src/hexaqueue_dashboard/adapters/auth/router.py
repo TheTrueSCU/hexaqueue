@@ -43,12 +43,12 @@ from hexaqueue_dashboard.adapters.auth.models import (
     PrincipalUpsertRequest,
     RotatePasswordRequest,
 )
-from hexaqueue_dashboard.domain.rbac import (
+from hexaqueue_server.domain.rbac import (
     DeviceFlowStartResult,
     ExternalIdentityLink,
     RbacPrincipal,
 )
-from hexaqueue_dashboard.ports.rbac import ExternalIdentityProviderPort
+from hexaqueue_server.ports.rbac import ExternalIdentityProviderPort
 
 
 def create_auth_router(

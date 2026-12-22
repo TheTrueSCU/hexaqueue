@@ -8,13 +8,13 @@ from typing import Any
 
 import pytest
 
-from hexaqueue_dashboard.adapters.rbac_store import (
+from hexaqueue_server.adapters.rbac_store import (
     InMemoryRbacPolicyAdapter,
     OracleAdbRbacPolicyAdapter,
     SqliteRbacPolicyAdapter,
     create_rbac_policy_store,
 )
-from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
+from hexaqueue_server.domain.rbac import ExternalIdentityLink, RbacPrincipal
 
 
 def _exercise_store(store: Any) -> None:

@@ -6,7 +6,7 @@ import inspect
 
 import pytest
 
-from hexaqueue_dashboard.ports.rbac import RbacPolicyPort
+from hexaqueue_server.ports.rbac import RbacPolicyPort
 
 
 def test_rbac_policy_port_is_abstract() -> None:

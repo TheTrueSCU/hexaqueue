@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from hexaqueue_dashboard.adapters.rbac_store.sqlite import SqliteRbacPolicyAdapter
-from hexaqueue_dashboard.domain.rbac import RbacPrincipal
+from hexaqueue_server.adapters.rbac_store.sqlite import SqliteRbacPolicyAdapter
+from hexaqueue_server.domain.rbac import RbacPrincipal
 
 
 def test_sqlite_rbac_adapter_roundtrip(tmp_path: Path) -> None:

@@ -17,7 +17,7 @@ from sqlalchemy import engine_from_config, pool
 #   from myapp.models import HexastackBase
 #   target_metadata = HexastackBase.metadata
 # ---------------------------------------------------------------------------
-from hexaqueue_dashboard.adapters.rbac_schema import RBAC_METADATA
+from hexaqueue_server.adapters.rbac_schema import RBAC_METADATA
 
 target_metadata = RBAC_METADATA
 

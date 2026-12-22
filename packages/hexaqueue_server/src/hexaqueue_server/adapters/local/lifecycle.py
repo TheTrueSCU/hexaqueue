@@ -265,9 +265,18 @@ class _JobLifecycleMixin(_LocalControllerBase):
 
         job_outcomes = [j.outcome for j in effective_jobs if j.outcome is not None]
         run_outcome = compute_run_outcome(job_outcomes)
+        outcome_val = run_outcome.value if run_outcome is not None else None
+        terminal_key = (run_state.value, outcome_val)
+        run_id = submission.run_spec.id
+        if self._suppress_terminal_notifications:
+            self._notified_terminal_runs[run_id] = terminal_key
+            return
+        if self._notified_terminal_runs.get(run_id) == terminal_key:
+            return
+        self._notified_terminal_runs[run_id] = terminal_key
         if self._on_run_terminal is not None and run_outcome is not None:
             with contextlib.suppress(Exception):
-                await self._on_run_terminal(submission.run_spec.id, run_outcome.value)
+                await self._on_run_terminal(run_id, run_outcome.value)
         trigger = map_lifecycle_to_trigger(run_state, run_outcome)
         if trigger:
             completed_cnt = sum(
@@ -286,7 +295,7 @@ class _JobLifecycleMixin(_LocalControllerBase):
                 "completed_jobs": completed_cnt,
                 "failed_jobs": failed_cnt,
                 "run_state": run_state.value,
-                "run_outcome": run_outcome.value if run_outcome is not None else None,
+                "run_outcome": outcome_val,
             }
             await self._dispatcher.async_dispatch_run_event(
                 effective_run_spec,

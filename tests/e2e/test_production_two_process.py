@@ -70,7 +70,7 @@ import os
 import uvicorn
 from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
-from hexaqueue_dashboard.adapters.rbac_store import InMemoryRbacPolicyAdapter
+from hexaqueue_server.adapters.rbac_store import InMemoryRbacPolicyAdapter
 from hexaqueue_dashboard.infra.app import create_standalone_dashboard_app
 
 os.environ["HEXAQUEUE_REQUIRE_HTTPS"] = "0"

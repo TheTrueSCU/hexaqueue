@@ -49,6 +49,7 @@ from hexaqueue_server.adapters.api.test_runs import create_test_runs_router
 from hexaqueue_server.adapters.api.webhooks import create_webhooks_router
 from hexaqueue_server.adapters.api.worker_pool import create_worker_pool_router
 from hexaqueue_server.adapters.mcp import mount_mcp_server
+from hexaqueue_server.adapters.rbac_store import create_rbac_policy_store
 from hexaqueue_server.adapters.security.external_identity import (
     create_external_identity_resolver,
 )
@@ -270,6 +271,9 @@ def create_server_app(
 
     if not hasattr(app.state, "external_identity_resolver"):
         app.state.external_identity_resolver = create_external_identity_resolver()
+
+    if not hasattr(app.state, "rbac_store"):
+        app.state.rbac_store = create_rbac_policy_store()
 
     if not hasattr(app.state, "worker_semaphore"):
         total_cores = os.cpu_count() or 4

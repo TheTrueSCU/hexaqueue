@@ -34,6 +34,8 @@ if [ "${HQ_STATUS:-}" = "CANCELLED" ]; then
 fi
 
 failed_jobs=0
+in_progress_jobs=0
+timed_out="false"
 if [ "${VERIFY_PART1:-true}" = "true" ]; then
   if [ -z "${GH_RUN_ID:-}" ]; then
     echo "::error::Missing gh-run-id while verify-part1-jobs=true."
@@ -55,20 +57,21 @@ if [ "${VERIFY_PART1:-true}" = "true" ]; then
   fi
 
   poll_interval="${POLL_INTERVAL_SECONDS:-15}"
-  poll_timeout="${POLL_TIMEOUT_SECONDS:-300}"
+  poll_timeout="${POLL_TIMEOUT_SECONDS:-900}"
   elapsed=0
 
   while true; do
     counts=$(gh api --paginate --slurp "repos/${REPO}/actions/runs/${GH_RUN_ID}/jobs?per_page=100" \
       | jq -r '[
         ([.[].jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .status != "completed")] | length),
-        ([.[].jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .conclusion != "success" and .conclusion != "skipped")] | length)
+        ([.[].jobs[] | select(.name != "CI Success (All Required Checks)" and .name != "ci-success" and .conclusion != "success" and .conclusion != "skipped" and .conclusion != null)] | length)
       ] | "\(.[0]) \(.[1])"')
     read -r in_progress_jobs failed_jobs <<< "$counts"
     if [ "${in_progress_jobs:-0}" -eq 0 ]; then
       break
     fi
     if [ "$elapsed" -ge "$poll_timeout" ]; then
+      timed_out="true"
       echo "::warning::Timed out after ${elapsed}s waiting for ${in_progress_jobs} sibling job(s) in run ${GH_RUN_ID}."
       break
     fi
@@ -86,28 +89,33 @@ if [ "${VERIFY_PART1:-true}" = "true" ]; then
 fi
 
 final_state="success"
+status_desc="CI + Hexaqueue (${HQ_STATUS})"
 if [ "$failed_jobs" -gt 0 ] || { [ "${HQ_STATUS:-}" != "COMPLETED" ] && [ "${HQ_STATUS:-}" != "SUCCEEDED" ]; }; then
   final_state="failure"
+elif [ "$timed_out" = "true" ] && [ "${in_progress_jobs:-0}" -gt 0 ]; then
+  final_state="pending"
+  status_desc="Timed out waiting for ${in_progress_jobs} sibling job(s) in run ${GH_RUN_ID}"
 fi
 
 echo "final_state=${final_state}" >> "$GITHUB_OUTPUT"
 echo "final-state=${final_state}" >> "$GITHUB_OUTPUT"
 echo "failed_jobs=${failed_jobs}" >> "$GITHUB_OUTPUT"
 echo "failed-jobs=${failed_jobs}" >> "$GITHUB_OUTPUT"
+echo "timed_out=${timed_out}" >> "$GITHUB_OUTPUT"
 
 gh api "repos/${REPO}/statuses/${HEAD_SHA}" \
   -f state="$final_state" \
   -f context="$STATUS_CONTEXT" \
-  -f description="CI + Hexaqueue (${HQ_STATUS})"
+  -f description="$status_desc"
 
 {
   echo "### Async CI Finalization (ADR-009)"
   echo ""
-  echo "- **CI Run**: \`${GH_RUN_ID:-n/a}\` (failed jobs: \`${failed_jobs}\`)"
+  echo "- **CI Run**: \`${GH_RUN_ID:-n/a}\` (failed jobs: \`${failed_jobs}\`, in-progress: \`${in_progress_jobs}\`, timed out: \`${timed_out}\`)"
   echo "- **Hexaqueue Run**: \`${HQ_RUN_ID:-n/a}\` (\`${HQ_STATUS}\`)"
-  echo "- **Status Context**: \`${STATUS_CONTEXT}\` → \`${final_state}\`"
+  echo "- **Status Context**: \`${STATUS_CONTEXT}\` → \`${final_state}\` (${status_desc})"
 } >> "$GITHUB_STEP_SUMMARY"
 
-if [ "$final_state" != "success" ]; then
+if [ "$final_state" = "failure" ]; then
   exit 1
 fi

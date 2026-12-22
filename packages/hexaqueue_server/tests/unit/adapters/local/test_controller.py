@@ -1,6 +1,7 @@
 """Tests for LocalSchedulerControllerAdapter."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -2068,3 +2069,61 @@ async def test_local_controller_run_metadata_survives_hydration() -> None:
     assert hydrated_spec.tags == ["ci", "team:platform"]
     assert hydrated_spec.fail_fast is True
     assert hydrated_spec.notifications == [policy]
+
+
+@pytest.mark.asyncio
+async def test_terminal_run_notification_dedup_and_hydration_suppression() -> None:
+    """Verify completed runs do not re-notify on repeated checks or restart hydration (#400)."""
+    dispatched: list[tuple[str, str]] = []
+
+    class _FakeDispatcher:
+        async def async_dispatch_job_event(
+            self, job_spec: Any, trigger: Any, details: Any = None
+        ) -> None:
+            pass
+
+        async def async_dispatch_run_event(
+            self, run_spec: Any, trigger: Any, details: Any = None
+        ) -> None:
+            dispatched.append((run_spec.id, str(trigger)))
+
+    storage = InMemorySchedulerStorageAdapter()
+    queue1 = InMemoryJobQueueAdapter()
+    dispatcher: Any = _FakeDispatcher()
+    ctrl1 = LocalSchedulerControllerAdapter(
+        queue=queue1, storage=storage, notification_dispatcher=dispatcher
+    )
+    run_spec = RunSpec(
+        id="run-dedup-400",
+        name="dedup-test",
+        owner="rjdw",
+        notifications=[
+            NotificationPolicy(
+                targets=["ntfy://test"], triggers=NotificationTrigger.ALL
+            )
+        ],
+    )
+    j1 = JobSpec(
+        id="dedup-j1",
+        run_id="run-dedup-400",
+        name="j1",
+        command="false",
+        owner="rjdw",
+    )
+    await ctrl1.submit_run(RunSubmission(run_spec=run_spec, jobs=[j1]))
+    dispatched.clear()
+    await ctrl1.update_job_outcome("dedup-j1", TerminalOutcome.FAILED, reason="boom")
+    assert len(dispatched) == 1
+
+    # Repeated terminal check for the same (state, outcome) is suppressed
+    await ctrl1._check_and_notify_run_completion(ctrl1._runs["run-dedup-400"])
+    assert len(dispatched) == 1
+
+    # Restart hydration of the already-terminal run emits zero new alerts
+    queue2 = InMemoryJobQueueAdapter()
+    ctrl2 = LocalSchedulerControllerAdapter(
+        queue=queue2, storage=storage, notification_dispatcher=dispatcher
+    )
+    await ctrl2.hydrate_from_storage()
+    await ctrl2._check_and_notify_run_completion(ctrl2._runs["run-dedup-400"])
+    assert len(dispatched) == 1

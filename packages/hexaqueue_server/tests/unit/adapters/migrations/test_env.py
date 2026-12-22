@@ -10,7 +10,7 @@ def test_rbac_migrations_env_exists() -> None:
     env_path = (
         Path(__file__).resolve().parents[4]
         / "src"
-        / "hexaqueue_dashboard"
+        / "hexaqueue_server"
         / "adapters"
         / "migrations"
         / "env.py"

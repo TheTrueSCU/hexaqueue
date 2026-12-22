@@ -1,8 +1,8 @@
 """Unit tests for InMemoryRbacPolicyAdapter."""
 
 from hexaqueue_core.domain.rbac import ApiTokenSpec, AuditLogEntry, CliSessionRecord
-from hexaqueue_dashboard.adapters.rbac_store.memory import InMemoryRbacPolicyAdapter
-from hexaqueue_dashboard.domain.rbac import ExternalIdentityLink, RbacPrincipal
+from hexaqueue_server.adapters.rbac_store.memory import InMemoryRbacPolicyAdapter
+from hexaqueue_server.domain.rbac import ExternalIdentityLink, RbacPrincipal
 
 
 def test_in_memory_rbac_adapter_full_contract() -> None:
