@@ -103,6 +103,7 @@ def create_standalone_dashboard_app(
         enable_ui=enable_ui,
     )
     app.state.controller = controller
+    app.state.controller_url = resolved_url.rstrip("/")
     return app
 
 

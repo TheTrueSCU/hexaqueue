@@ -545,3 +545,70 @@ def test_cli_workstation_sessions_and_jti_revocation(tmp_path: Path) -> None:
     assert revoke_resp.status_code == 200
     assert revoke_resp.json()["revoked"] is True
     assert client.get("/dashboard/auth/me", headers=alice_headers).status_code == 401
+
+
+def test_dashboard_login_delegates_to_controller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify /dashboard/auth/login delegates to controller /auth/login when configured."""
+    import httpx
+    from fastapi import HTTPException
+    from pydantic import SecretStr
+
+    from hexaqueue_dashboard.adapters.auth.models import LoginRequest
+    from hexaqueue_dashboard.adapters.auth.router import (
+        _delegate_login_to_controller,
+    )
+
+    payload = LoginRequest(
+        username="frank",
+        password=SecretStr("frank-pass"),
+        device_label="frank-laptop",
+        os_name="Linux",
+    )
+
+    class _FakeResp:
+        def __init__(self, status_code: int, data: dict[str, object]) -> None:
+            self.status_code = status_code
+            self._data = data
+            self.text = str(data)
+
+        def json(self) -> dict[str, object]:
+            return self._data
+
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda *_a, **_kw: _FakeResp(
+            200,
+            {
+                "user_id": "frank",
+                "roles": ["user"],
+                "effective_roles": ["user", "viewer"],
+                "role_mask": 3,
+                "permissions": [],
+                "is_admin": False,
+                "access_token": "delegated-jwt-token",
+            },
+        ),
+    )
+    delegated = _delegate_login_to_controller("http://controller:8000", payload)
+    assert delegated is not None
+    assert delegated.user_id == "frank"
+    assert delegated.access_token == "delegated-jwt-token"
+
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda *_a, **_kw: _FakeResp(401, {"detail": "Bad credentials"}),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        _delegate_login_to_controller("http://controller:8000", payload)
+    assert exc_info.value.status_code == 401
+
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda *_a, **_kw: _FakeResp(404, {"detail": "Not found"}),
+    )
+    assert _delegate_login_to_controller("http://controller:8000", payload) is None
