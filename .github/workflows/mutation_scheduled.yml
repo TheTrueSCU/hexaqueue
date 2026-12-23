@@ -45,7 +45,7 @@ jobs:
 
       - name: Plan LPT-Ordered Package Matrix
         id: plan
-        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@fbaf899b296b526cf14a87486be726f1da5cf744 # v0.14.1
+        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@6c89c7e0ee55a38ffa91281bb485a997c58c5f09 # v0.17.0
         with:
           mode: all
 
