@@ -457,6 +457,7 @@ def _render_console_header(
     on_role_change: Any = None,
     show_csp_details: bool = False,
     on_csp_toggle: Any = None,
+    nodes_getter: Any = None,
     feature_flags: HexaqueueFeatureFlags | None = None,
 ) -> None:
     """Render top navigation header with live badge, role switcher, CSP toggle, refresh, and sign-out."""
@@ -520,10 +521,14 @@ def _render_console_header(
             if auth_manager is not None:
                 ui.button(
                     "Profile",
-                    on_click=lambda: open_profile_dialog(auth_manager, identity),
+                    on_click=lambda: open_profile_dialog(
+                        auth_manager,
+                        identity,
+                        nodes=nodes_getter() if callable(nodes_getter) else (),
+                    ),
                     icon="account_circle",
                 ).props('aria-label="Open operator profile"').tooltip(
-                    "GitHub link, password, and sign out"
+                    "GitHub link, password, workstations, and sign out"
                 )
             else:
 

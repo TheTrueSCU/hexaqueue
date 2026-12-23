@@ -62,12 +62,35 @@ def _resolve_static_dir() -> Path | None:
     return fallback if fallback.is_dir() else None
 
 
+def _resolve_lead_team_owners(
+    identity: Identity,
+    rbac_store: object | None,
+) -> frozenset[str] | None:
+    """Return allowed owner IDs when a non-admin caller holds ``lead_teams``."""
+    if rbac_store is None or not hasattr(rbac_store, "list_team_members"):
+        return None
+    claims = getattr(identity, "claims", None) or {}
+    raw_lead_teams = claims.get("lead_teams") if isinstance(claims, dict) else ()
+    lead_teams = [str(t).strip() for t in (raw_lead_teams or ()) if str(t).strip()]
+    if not lead_teams:
+        return None
+    allowed: set[str] = {identity.user_id}
+    list_members = getattr(rbac_store, "list_team_members", None)
+    if not callable(list_members):
+        return None
+    for team_id in lead_teams:
+        for membership in list_members(team_id):
+            allowed.add(str(membership.principal_id))
+    return frozenset(allowed)
+
+
 async def _fetch_cluster_snapshot(
     pipeline: ExecutionPipeline,
     identity: Identity,
     *,
     elevate_admin: bool | None = None,
     ui_state: ConsoleUIState | None = None,
+    rbac_store: object | None = None,
 ) -> tuple[
     ClusterStatsReport,
     list[NodeTelemetryPulse],
@@ -82,6 +105,7 @@ async def _fetch_cluster_snapshot(
         identity: Verified caller Identity.
         elevate_admin: Optional view-role override bounded by ``identity.roles``.
         ui_state: Optional ConsoleUIState updated with latest ClusterScalingSnapshot.
+        rbac_store: Optional RBAC store used to expand ``team_lead`` visibility.
 
     Returns:
         Tuple of ``(stats, nodes, jobs, runs, fingerprint)``.
@@ -103,12 +127,19 @@ async def _fetch_cluster_snapshot(
         scaling = None
     if ui_state is not None:
         ui_state.latest_scaling = scaling
+    lead_allowed_owners = (
+        None if is_admin else _resolve_lead_team_owners(identity, rbac_store)
+    )
+    fetch_elevated = is_admin or lead_allowed_owners is not None
     jobs: list[JobSpec] = await dispatch_query(
-        pipeline, ListJobsQuery(user_id=identity.user_id, elevate=is_admin)
+        pipeline, ListJobsQuery(user_id=identity.user_id, elevate=fetch_elevated)
     )
     runs: list[RunStatusReport] = await dispatch_query(
-        pipeline, ListRunsQuery(user_id=identity.user_id, elevate=is_admin)
+        pipeline, ListRunsQuery(user_id=identity.user_id, elevate=fetch_elevated)
     )
+    if lead_allowed_owners is not None:
+        jobs = [j for j in jobs if j.owner in lead_allowed_owners]
+        runs = [r for r in runs if r.owner in lead_allowed_owners]
     scaling_fp = (
         {
             "status": scaling.scaling_status,
