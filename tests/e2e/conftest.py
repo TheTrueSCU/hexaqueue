@@ -201,6 +201,7 @@ os.environ["HEXAQUEUE_ADMIN_TOKEN"] = "e2e-prod-admin-token"
 os.environ["HEXAQUEUE_JOIN_TOKEN"] = "e2e-prod-join-token"
 os.environ["HEXAQUEUE_DATABASE_URL"] = "{database_url}"
 os.environ["HEXAQUEUE_RBAC_DB_PATH"] = "{db_path}"
+os.environ["HEXAQUEUE_JWT_SECRET"] = "e2e-two-process-secret-key-0123456789abcdef"
 
 app = create_server_app()
 uvicorn.run(app, host="127.0.0.1", port={port}, log_level="warning")

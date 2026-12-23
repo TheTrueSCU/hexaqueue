@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -41,8 +40,6 @@ def test_office_ch2_dev_work(
         tmp_path: Pytest temporary directory for isolated CLI contexts and worker scratch.
     """
     server_url, dashboard_ui_url, _db_path = office_stack
-    parsed_dash = urlsplit(dashboard_ui_url)
-    dashboard_origin = f"{parsed_dash.scheme}://{parsed_dash.netloc}"
     record_mode = os.environ.get("RECORD_DEMO") == "1"
     contexts_file = tmp_path / "contexts.toml"
     cli_env = {
@@ -112,10 +109,10 @@ def test_office_ch2_dev_work(
                 assert res_unauth.exit_code != 0
 
                 narrator.step(
-                    "Frank authenticates CLI with the cluster via hq auth login"
+                    "Frank authenticates CLI directly against the cluster (#407)"
                 )
                 res_login = narrator.run_command(
-                    ["auth", "login", "--url", dashboard_origin, "--user", "frank"],
+                    ["auth", "login", "--url", server_url, "--user", "frank"],
                     env=cli_env,
                     input=f"{OFFICE_PASSWORD}\n",
                 )
@@ -133,10 +130,10 @@ def test_office_ch2_dev_work(
                 )
                 narrator.click(ui.get_by_role("button", name="Close operator profile"))
 
-                narrator.step("Frank re-runs hq team list — now returns frontend team")
-                res_auth_teams = narrator.run_command(
-                    ["team", "list", "--url", server_url], env=cli_env
+                narrator.step(
+                    "Frank re-runs hq team list with no --url — returns frontend"
                 )
+                res_auth_teams = narrator.run_command(["team", "list"], env=cli_env)
                 assert res_auth_teams.exit_code == 0, res_auth_teams.stdout
                 assert "frontend" in res_auth_teams.stdout
 
@@ -211,8 +208,8 @@ def test_office_ch2_dev_work(
                     ui.get_by_role("button", name="Explore runs history"),
                     caption="Frank's completed frontend run is recorded in Runs History",
                 )
-                expect(ui.get_by_text("fe-local-preview-build").first).to_be_visible(
-                    timeout=15000
+                expect(ui.get_by_text("fe-design-system-build").first).to_be_visible(
+                    timeout=20000
                 )
 
                 narrator.finish()

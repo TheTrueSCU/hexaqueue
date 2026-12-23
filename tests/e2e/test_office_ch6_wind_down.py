@@ -103,7 +103,16 @@ def test_office_ch6_wind_down(
                     "Bob confirms active cluster status via CLI before maintenance"
                 )
                 res_nodes = narrator.run_command(
-                    ["nodes", "--url", server_url, "--user", "bob", "--admin"],
+                    [
+                        "nodes",
+                        "--url",
+                        server_url,
+                        "--user",
+                        "bob",
+                        "--admin",
+                        "--format",
+                        "json",
+                    ],
                     env=cli_env,
                 )
                 assert res_nodes.exit_code == 0

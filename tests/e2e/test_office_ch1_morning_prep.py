@@ -80,7 +80,16 @@ def test_office_ch1_morning_prep(
                 narrator.open()
                 narrator.step("Morning prep: Bob checks baseline cluster nodes")
                 res_before = narrator.run_command(
-                    ["nodes", "--url", server_url, "--user", "bob", "--admin"],
+                    [
+                        "nodes",
+                        "--url",
+                        server_url,
+                        "--user",
+                        "bob",
+                        "--admin",
+                        "--format",
+                        "json",
+                    ],
                     env=cli_env,
                 )
                 assert res_before.exit_code == 0
@@ -104,7 +113,16 @@ def test_office_ch1_morning_prep(
                 wait_for_node(server_url, "fe-pool-01")
 
                 res_after = narrator.run_command(
-                    ["nodes", "--url", server_url, "--user", "bob", "--admin"],
+                    [
+                        "nodes",
+                        "--url",
+                        server_url,
+                        "--user",
+                        "bob",
+                        "--admin",
+                        "--format",
+                        "json",
+                    ],
                     env=cli_env,
                 )
                 assert res_after.exit_code == 0
