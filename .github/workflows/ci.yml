@@ -98,7 +98,7 @@ jobs:
         run: cargo install jscpd --locked
 
       - name: Run Quality Gate via Hexaqual
-        uses: TheTrueSCU/hexaqual@fbaf899b296b526cf14a87486be726f1da5cf744 # v0.14.1
+        uses: TheTrueSCU/hexaqual@6c89c7e0ee55a38ffa91281bb485a997c58c5f09 # v0.17.0
         with:
           sync-args: "--locked --all-packages --all-extras --all-groups"
 
@@ -402,7 +402,7 @@ jobs:
 
       - name: Plan AST-Weighted Changed Mutation Slices
         id: plan
-        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@fbaf899b296b526cf14a87486be726f1da5cf744 # v0.14.1
+        uses: TheTrueSCU/hexaqual/.github/actions/mutate-plan@6c89c7e0ee55a38ffa91281bb485a997c58c5f09 # v0.17.0
         with:
           mode: changed-slices
           base-ref: ${{ github.base_ref }}
