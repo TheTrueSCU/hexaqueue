@@ -36,6 +36,7 @@ from hexaqueue_core.domain.settings import SettingNamespace, SettingSource
 from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_server.adapters.api.auth import create_github_oidc_adapter_from_env
+from hexaqueue_server.adapters.api.auth_routes import create_server_auth_router
 from hexaqueue_server.adapters.api.budget import create_budget_router
 from hexaqueue_server.adapters.api.cluster import create_cluster_router
 from hexaqueue_server.adapters.api.jobs import create_jobs_router
@@ -247,6 +248,7 @@ def create_server_app(
     api_router = create_server_api_router(server_cfg.interfaces)
     app.include_router(api_router)
     app.include_router(api_router, prefix="/api")
+    app.include_router(create_server_auth_router())
     if server_cfg.interfaces.worker_pool:
         app.include_router(create_worker_pool_router())
     if server_cfg.interfaces.mcp and server_cfg.mcp.enabled:

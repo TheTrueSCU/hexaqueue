@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import uuid4
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 from hexastack_auth.domain.models import Identity
@@ -51,6 +53,56 @@ from hexaqueue_server.domain.rbac import (
 from hexaqueue_server.ports.rbac import ExternalIdentityProviderPort
 
 
+def _delegate_login_to_controller(
+    controller_url: str,
+    payload: LoginRequest,
+) -> AuthStatusResponse | None:
+    """Delegate credential login to ``hexaqueue-server`` ``POST /auth/login`` (#407).
+
+    Args:
+        controller_url: Base URL of the central controller process.
+        payload: Login credentials and optional workstation metadata.
+
+    Returns:
+        ``AuthStatusResponse`` from the controller on HTTP 200, or ``None`` to
+        fall back to local verification when the controller returns 404/503.
+
+    Raises:
+        HTTPException: Propagates HTTP 401 when the controller rejects credentials.
+    """
+    body: dict[str, str] = {
+        "username": payload.username,
+        "password": payload.password.get_secret_value(),
+    }
+    if payload.device_label:
+        body["device_label"] = payload.device_label
+    if payload.os_name:
+        body["os_name"] = payload.os_name
+    try:
+        resp = httpx.post(
+            f"{controller_url.rstrip('/')}/auth/login",
+            json=body,
+            timeout=10.0,
+        )
+    except httpx.HTTPError:
+        return None
+    if resp.status_code == 200:
+        return AuthStatusResponse.model_validate(resp.json())
+    if resp.status_code == 401:
+        detail = "Invalid username or password."
+        with contextlib.suppress(ValueError):
+            err_body = resp.json()
+            if isinstance(err_body, dict) and err_body.get("detail"):
+                detail = str(err_body["detail"])
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+    if resp.status_code in (404, 503):
+        return None
+    raise HTTPException(
+        status_code=resp.status_code,
+        detail=resp.text[:200] or "Controller authentication failed.",
+    )
+
+
 def create_auth_router(
     *,
     identity_providers: (
@@ -85,6 +137,20 @@ def create_auth_router(
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
     ) -> AuthStatusResponse:
         enforce_https_transport(request)
+        controller_url = getattr(request.app.state, "controller_url", None)
+        if isinstance(controller_url, str) and controller_url.strip():
+            delegated = _delegate_login_to_controller(controller_url.strip(), payload)
+            if delegated is not None and delegated.access_token:
+                response.set_cookie(
+                    key=SESSION_COOKIE_NAME,
+                    value=delegated.access_token,
+                    httponly=True,
+                    secure=is_https_request(request),
+                    samesite="lax",
+                    max_age=3600,
+                    path="/",
+                )
+                return delegated
         identity = manager.authenticate_user(
             payload.username, payload.password.get_secret_value()
         )
