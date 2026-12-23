@@ -1,0 +1,45 @@
+WEBVTT
+
+1
+00:00:00.328 --> 00:00:09.904
+Signing into Dashboard as frank
+
+2
+00:00:09.904 --> 00:00:09.929
+Frank has no access to admin Active Nodes & Topology view
+
+3
+00:00:09.929 --> 00:00:14.813
+Frank checks Profile — no active CLI sessions yet
+
+4
+00:00:14.813 --> 00:00:14.906
+Unauthenticated CLI request fails before login
+
+5
+00:00:14.906 --> 00:00:15.090
+Frank authenticates CLI with the cluster via hq auth login
+
+6
+00:00:15.090 --> 00:00:19.913
+Profile now shows Frank's live authenticated CLI session
+
+7
+00:00:19.913 --> 00:00:20.001
+Frank re-runs hq team list — now returns frontend team
+
+8
+00:00:20.001 --> 00:00:20.066
+Frank attaches frank-laptop as a PERSONAL worker (0 cost)
+
+9
+00:00:20.066 --> 00:00:20.465
+Frank submits a frontend job; Grace submits a backend job
+
+10
+00:00:20.465 --> 00:00:22.863
+Checking completed runs in History Explorer
+
+11
+00:00:22.863 --> 00:00:25.333
+Frank's completed frontend run is recorded in Runs History

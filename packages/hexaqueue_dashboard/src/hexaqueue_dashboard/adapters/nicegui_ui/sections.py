@@ -156,9 +156,15 @@ def _resolve_authz_for_ui(
 ) -> AuthzContext:
     """Resolve compiled AuthzContext for dashboard tab and KPI visibility."""
     if identity is not None:
+        claims = getattr(identity, "claims", None) or {}
+        raw_teams = claims.get("teams") if isinstance(claims, dict) else ()
+        raw_lead_teams = claims.get("lead_teams") if isinstance(claims, dict) else ()
         return AuthzContext.from_roles(
             identity.user_id,
             identity.roles or {"user"},
+            explicit_permissions=identity.permissions,
+            project_ids=[str(t) for t in (raw_teams or ()) if str(t).strip()],
+            lead_team_ids=[str(t) for t in (raw_lead_teams or ()) if str(t).strip()],
             active_role=active_role,
         )
     return AuthzContext.from_roles("default", ["admin"] if is_admin_view else ["user"])

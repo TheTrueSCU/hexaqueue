@@ -1,0 +1,29 @@
+WEBVTT
+
+1
+00:00:00.306 --> 00:00:09.926
+Signing into Dashboard as carol
+
+2
+00:00:09.926 --> 00:00:12.396
+Carol audits History Explorer — Gantt timeline & flow metrics
+
+3
+00:00:12.396 --> 00:00:14.826
+Inspecting office activity Gantt timeline
+
+4
+00:00:14.826 --> 00:00:17.248
+Checking queue wait and worker flow metrics
+
+5
+00:00:17.248 --> 00:00:19.654
+Verifying Carol has no Create Team mutation control
+
+6
+00:00:19.654 --> 00:00:19.844
+Carol checks budget strategy and verifies CLI is read-only
+
+7
+00:00:19.844 --> 00:00:19.923
+RBAC check: Carol is denied creating a team via CLI

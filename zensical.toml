@@ -6,6 +6,7 @@ site_url = "https://dopplereffect.us/hexaqueue/"
 nav = [
     { "Overview" = "index.md" },
     { "Interactive Demos" = "demos.md" },
+    { "A Day in the Office" = "office-demo.md" },
     { "Guides" = [
         "guides/server-topologies.md",
         "guides/workload-submission.md",

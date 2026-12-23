@@ -1,4 +1,4 @@
-"""User Journey HXQ-04: Distributed Hexaflow DAG Orchestration on Compute Nodes.
+"""User Journey HXQ-07: Distributed Hexaflow DAG Orchestration on Compute Nodes.
 
 Notes/Architectural Intent:
     Demonstrates submitting a multi-stage distributed Hexaflow workflow DAG to Hexaqueue.
