@@ -76,10 +76,10 @@ def test_logs_tailing_and_presigned_flow(hermetic_api_client: TestClient) -> Non
     ],
 )
 def test_log_download_url_rbac_roles(
-    hermetic_api_client: TestClient, role: str, expected_status: int
+    hermetic_api_client_module: TestClient, role: str, expected_status: int
 ) -> None:
     """Verify GET /v1/jobs/{id}/logs/download-url enforces LOGS_READ_* across all 8 RBAC roles."""
-    resp = hermetic_api_client.get(
+    resp = hermetic_api_client_module.get(
         "/v1/jobs/job-api-1/logs/download-url",
         headers={"X-Hexaqueue-User": "alice", "X-Hexaqueue-Roles": role},
     )
