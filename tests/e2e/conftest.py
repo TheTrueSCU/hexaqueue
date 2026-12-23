@@ -41,21 +41,6 @@ from tests.e2e.office_seed import seed_office_sqlite_database
 E2E_ADMIN_TOKEN = "e2e-prod-admin-token"
 E2E_JOIN_TOKEN = "e2e-prod-join-token"
 
-_SERVER_APP_CODE = """
-import os
-import uvicorn
-from hexaqueue_server.adapters.api.app import create_server_app
-
-os.environ["HEXAQUEUE_REQUIRE_HTTPS"] = "0"
-os.environ["HEXAQUEUE_ALLOW_ANONYMOUS_ADMIN"] = "0"
-os.environ["HEXAQUEUE_ADMIN_TOKEN"] = "e2e-prod-admin-token"
-os.environ["HEXAQUEUE_JOIN_TOKEN"] = "e2e-prod-join-token"
-os.environ["HEXAQUEUE_DATABASE_URL"] = "{database_url}"
-
-app = create_server_app()
-uvicorn.run(app, host="127.0.0.1", port={port}, log_level="warning")
-"""
-
 _DASHBOARD_APP_CODE = """
 import os
 import uvicorn
