@@ -86,6 +86,7 @@ async def _render_console_panel(
             identity,
             elevate_admin=_resolve_is_admin_view(identity, ui_state.active_role),
             ui_state=ui_state,
+            rbac_store=getattr(auth_manager, "rbac_store", None),
         )
     ]
 
@@ -97,6 +98,7 @@ async def _render_console_panel(
         )
 
     refresh_lock = asyncio.Lock()
+    _bg_tasks: set[asyncio.Task[None]] = set()
 
     def _refresh_views() -> None:
         _kpi_and_tabs.refresh()
@@ -110,6 +112,7 @@ async def _render_console_panel(
                 identity,
                 elevate_admin=_resolve_is_admin_view(identity, ui_state.active_role),
                 ui_state=ui_state,
+                rbac_store=getattr(auth_manager, "rbac_store", None),
             )
             any_changed, refresh_kpi, refresh_body = _selective_refresh_needed(
                 ui_state.tab, prev_fp, next_data[4], force=force
@@ -160,6 +163,9 @@ async def _render_console_panel(
             if status_select is not None:
                 status_select.value = status_filter
         _refresh_views()
+        task = asyncio.create_task(_refresh_now())
+        _bg_tasks.add(task)
+        task.add_done_callback(_bg_tasks.discard)
 
     def _clear_filters() -> None:
         _reset_filter_controls(ui_state)
@@ -206,6 +212,7 @@ async def _render_console_panel(
         on_role_change=_on_role_change,
         show_csp_details=ui_state.show_csp_details,
         on_csp_toggle=_on_csp_toggle,
+        nodes_getter=lambda: snapshot_box[0][1],
     )
 
     _kpi_and_tabs()

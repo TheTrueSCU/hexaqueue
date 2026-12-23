@@ -45,3 +45,14 @@ Full 2-process production stack walkthrough (`SQLite` + live `API` + `WorkerAgen
 <video controls autoplay loop muted playsinline width="100%" style="border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.4);">
   <source src="assets/demos/hexaqueue-operator-console.webm" type="video/webm">
 </video>
+
+---
+
+## 5. CLI Authentication & Session Lifecycle (`SplitViewNarrator`)
+
+Focused onboarding walkthrough showing an unauthenticated CLI request failing, an empty **Operator Profile** session list, `hq auth login` against the cluster controller, the live CLI session appearing in **Profile**, and subsequent CLI commands returning results with no `--url` flag.
+
+<video controls autoplay loop muted playsinline width="100%" style="border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.4);">
+  <source src="assets/demos/hexaqueue-cli-auth-lifecycle.webm" type="video/webm">
+  <track label="English" kind="subtitles" srclang="en" src="assets/demos/hexaqueue-cli-auth-lifecycle.vtt" default>
+</video>

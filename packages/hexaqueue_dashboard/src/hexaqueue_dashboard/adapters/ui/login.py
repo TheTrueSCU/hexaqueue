@@ -7,6 +7,7 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,9 +18,13 @@ from nicegui import ui
 from pydantic import SecretStr
 
 from hexaqueue_core.domain.rbac import AuthzContext, Permission
+from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.ui.status import render_live_status_widget
+from hexaqueue_dashboard.adapters.ui.workstations_view import (
+    render_my_workstations_section,
+)
 from hexaqueue_server.domain.rbac import ExternalIdentityLink
 
 
@@ -267,6 +272,7 @@ def open_profile_dialog(
     identity: Identity,
     *,
     github_client: GitHubDeviceFlowClient | None = None,
+    nodes: Sequence[NodeTelemetryPulse] = (),
 ) -> None:
     """Open an accessible Operator Profile modal housing account controls.
 
@@ -274,6 +280,7 @@ def open_profile_dialog(
         auth_manager: DashboardAuthManager managing RBAC links and passwords.
         identity: Verified caller Identity for the current session.
         github_client: Optional GitHubDeviceFlowClient override for testing.
+        nodes: Current cluster node telemetry pulses for role-scoped workstation visibility.
 
     Notes/Architectural Intent:
         Consolidates GitHub identity linking (Device Flow), Change Password,
@@ -381,6 +388,8 @@ def open_profile_dialog(
 
         ui.separator()
         _render_workstation_sessions_section(dialog, auth_manager, identity, authz_ctx)
+        ui.separator()
+        render_my_workstations_section(nodes, authz_ctx)
         ui.separator()
 
         def _open_password() -> None:

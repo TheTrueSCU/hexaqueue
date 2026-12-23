@@ -1,0 +1,25 @@
+WEBVTT
+
+1
+00:00:00.046 --> 00:00:00.580
+1. Unauthenticated CLI command fails before login
+
+2
+00:00:00.580 --> 00:00:11.044
+Signing into Dashboard as frank
+
+3
+00:00:11.044 --> 00:00:15.988
+2. Dashboard Profile shows no active CLI sessions yet
+
+4
+00:00:15.988 --> 00:00:16.902
+3. Authenticate CLI directly against the cluster
+
+5
+00:00:16.902 --> 00:00:21.825
+4. New active CLI session appears in Dashboard Profile
+
+6
+00:00:21.825 --> 00:00:21.954
+5. Re-run CLI command with no --url flag — returns results
