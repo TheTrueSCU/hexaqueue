@@ -1,0 +1,21 @@
+WEBVTT
+
+1
+00:00:00.041 --> 00:00:00.402
+Morning prep: Bob checks baseline cluster nodes
+
+2
+00:00:00.402 --> 00:00:09.835
+Signing into Dashboard as bob
+
+3
+00:00:09.835 --> 00:00:12.333
+Opening Active Nodes & Topology before joining fe-pool-01
+
+4
+00:00:12.333 --> 00:00:14.463
+Bob brings the frontend TEAM worker fe-pool-01 online
+
+5
+00:00:14.463 --> 00:00:16.923
+Checking overnight quarantined bundle in Collateral & Quarantine

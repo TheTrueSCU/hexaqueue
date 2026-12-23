@@ -1,6 +1,7 @@
 # Feature Demos & Walkthroughs
 
 > Visual, narrated walkthroughs recorded automatically via our test suites using `RECORD_DEMO=1`.
+> Looking for the multi-role teams, RBAC, and trust-tier series? See **[A Day in the Office](office-demo.md)**.
 
 ---
 

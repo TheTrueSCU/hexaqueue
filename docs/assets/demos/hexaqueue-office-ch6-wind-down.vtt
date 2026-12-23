@@ -1,0 +1,17 @@
+WEBVTT
+
+1
+00:00:00.293 --> 00:00:09.842
+Signing into Dashboard as bob
+
+2
+00:00:09.842 --> 00:00:12.307
+All office nodes are online before end-of-day wind-down
+
+3
+00:00:12.307 --> 00:00:12.696
+Frank disconnects frank-laptop for the evening
+
+4
+00:00:12.696 --> 00:00:12.900
+Bob confirms active cluster status via CLI before maintenance

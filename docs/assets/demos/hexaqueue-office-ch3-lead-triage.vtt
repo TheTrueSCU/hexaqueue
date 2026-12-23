@@ -1,0 +1,33 @@
+WEBVTT
+
+1
+00:00:00.256 --> 00:00:09.729
+Signing into Dashboard as dave
+
+2
+00:00:09.729 --> 00:00:12.216
+Dave checks History Explorer for last night's frontend runs
+
+3
+00:00:12.216 --> 00:00:12.515
+Dave logs in via CLI and confirms frontend-only scope
+
+4
+00:00:12.515 --> 00:00:12.579
+Cross-team boundary: Dave is denied access to backend
+
+5
+00:00:12.579 --> 00:00:12.650
+Dave cancels a noisy frontend preview job
+
+6
+00:00:12.650 --> 00:00:15.070
+Cancelled frontend preview run appears in Runs & DAG view
+
+7
+00:00:15.070 --> 00:00:15.312
+Eve logs in via CLI and checks backend-only scope
+
+8
+00:00:15.312 --> 00:00:15.379
+Eve is denied access to frontend team details
