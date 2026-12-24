@@ -35,11 +35,11 @@ from hexaqueue_core.domain.cqrs import (
 )
 from hexaqueue_core.domain.explainability import SchedulingDecisionReport
 from hexaqueue_core.domain.job import JobSpec
-from hexaqueue_core.domain.lifecycle import JobState
 from hexaqueue_core.domain.rbac import AuthzContext
 from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_server.adapters.api.auth import get_auth_context, get_authz_context
 from hexaqueue_server.adapters.api.common import _dispatch
+from hexaqueue_server.domain.fairshare import rank_pending_jobs_by_fairshare
 from hexaqueue_server.domain.memento import PlacementSimulationReport
 from hexaqueue_server.domain.models import (
     TaskQueueCompleteRequest,
@@ -140,27 +140,30 @@ def create_jobs_router() -> APIRouter:
         pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
         auth: Annotated[tuple[str, bool], Depends(get_auth_context)],
     ) -> TaskRecordResponse | Response:
-        """Lease the next highest priority available job for a worker daemon."""
+        """Lease the next highest fair-share-adjusted priority available job."""
         user_id, is_elevated = auth
         qry = ListJobsQuery(user_id=user_id, elevate=is_elevated)
         jobs: list[JobSpec] = _dispatch(pipeline, qry)
 
         now_ts = datetime.now(UTC).timestamp()
-        for j in jobs:
-            if j.status.state == JobState.PENDING:
-                if req.task_names and j.name not in req.task_names:
-                    continue
-                return TaskRecordResponse(
-                    id=j.id,
-                    task_name=j.name,
-                    payload={},
-                    state="RUNNING",
-                    priority=j.priority,
-                    attempts=1,
-                    lease_owner=req.worker_id,
-                    lease_expires_at=now_ts + req.lease_duration_seconds,
-                    created_at=j.created_at.timestamp(),
-                )
+        ranked = rank_pending_jobs_by_fairshare(
+            jobs,
+            now=now_ts,
+            task_names=req.task_names or None,
+        )
+        if ranked:
+            j = ranked[0]
+            return TaskRecordResponse(
+                id=j.id,
+                task_name=j.name,
+                payload={},
+                state="RUNNING",
+                priority=j.priority,
+                attempts=1,
+                lease_owner=req.worker_id,
+                lease_expires_at=now_ts + req.lease_duration_seconds,
+                created_at=j.created_at.timestamp(),
+            )
 
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
