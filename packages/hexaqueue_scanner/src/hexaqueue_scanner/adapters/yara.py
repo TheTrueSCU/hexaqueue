@@ -124,10 +124,15 @@ class YaraRuleScannerAdapter(MalwareScannerEnginePort):
                     threat_name=threat_id,
                 )
 
-        # 2. Inline regex patterns from config if any
-        for inline in self._config.inline_rules:
+        # 2. Inline rules and rule_paths literal string tokens
+        rule_sources = list(self._config.inline_rules)
+        for path_str in self._config.rule_paths:
+            rule_path = Path(path_str)
+            if rule_path.is_file():
+                rule_sources.append(rule_path.read_text(encoding="utf-8"))
+        for source in rule_sources:
             # Extract quoted string literal tokens inside rule body if present
-            regex_matches = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', inline)
+            regex_matches = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', source)
             for raw_pattern in regex_matches:
                 if raw_pattern.encode("utf-8") in content:
                     return SecurityScanResult(
