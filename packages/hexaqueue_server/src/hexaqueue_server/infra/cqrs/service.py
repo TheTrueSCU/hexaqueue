@@ -9,7 +9,6 @@ from typing import Any
 
 from hexaqueue_collateral.adapters.local import LocalCollateralServiceAdapter
 from hexaqueue_collateral.ports.service import CollateralServicePort
-from hexaqueue_core.adapters.security.noop import NoOpSecurityQuarantineAdapter
 from hexaqueue_core.adapters.storage.presigned import InMemoryPresignedStorageAdapter
 from hexaqueue_core.ports.budget import BudgetAccountingPort
 from hexaqueue_core.ports.logging import LogChunk
@@ -23,6 +22,7 @@ from hexaqueue_server.infra.cqrs.jobs import JobsCqrsMixin
 from hexaqueue_server.infra.cqrs.logs import LogsCqrsMixin
 from hexaqueue_server.infra.cqrs.nodes import NodesCqrsMixin
 from hexaqueue_server.infra.cqrs.runs import RunsCqrsMixin
+from hexaqueue_server.infra.security import build_default_security_port
 from hexaqueue_server.ports.controller import SchedulerControllerPort
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
@@ -63,7 +63,7 @@ class HexaqueueCqrsService(
         self.nodes = nodes if nodes is not None else []
         self.storage_port = storage_port or InMemoryPresignedStorageAdapter()
         self.collateral_service = collateral_service or LocalCollateralServiceAdapter(
-            security_port=NoOpSecurityQuarantineAdapter(),
+            security_port=build_default_security_port(),
             storage_port=self.storage_port,
         )
         self.budget_port = budget_port or InMemoryBudgetLedgerAdapter()

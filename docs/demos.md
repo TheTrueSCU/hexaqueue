@@ -56,3 +56,7 @@ Focused onboarding walkthrough showing an unauthenticated CLI request failing, a
   <source src="assets/demos/hexaqueue-cli-auth-lifecycle.webm" type="video/webm">
   <track label="English" kind="subtitles" srclang="en" src="assets/demos/hexaqueue-cli-auth-lifecycle.vtt" default>
 </video>
+
+```python
+--8<-- "tests/e2e/test_cli_auth_lifecycle_demo.py:cli-auth-demo"
+```
