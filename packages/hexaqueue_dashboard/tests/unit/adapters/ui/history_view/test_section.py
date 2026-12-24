@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import nicegui
 import pytest
 from hexastack_auth.domain.models import Identity
 
@@ -12,7 +13,10 @@ from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import JobState, JobStatus, TerminalOutcome
 from hexaqueue_core.domain.run import RunSpec
+from hexaqueue_dashboard.adapters.ui import flow_metrics_view as _fm_view
+from hexaqueue_dashboard.adapters.ui import history_timeline as _hist_tl
 from hexaqueue_dashboard.adapters.ui import inspection_drawer as drawer_mod
+from hexaqueue_dashboard.adapters.ui import logs_view as _logs_view
 from hexaqueue_dashboard.adapters.ui.history_view import analytics as hist_analytics
 from hexaqueue_dashboard.adapters.ui.history_view import section as hist_section
 from hexaqueue_dashboard.adapters.ui.history_view import tables as hist_tables
@@ -65,6 +69,10 @@ async def test_history_explorer_pagination_and_drawers(
         notify=lambda *_a, **_k: None,
         navigate=SimpleNamespace(reload=lambda: None),
     )
+    monkeypatch.setattr(nicegui, "ui", fake_ui)
+    monkeypatch.setattr(_fm_view, "ui", fake_ui)
+    monkeypatch.setattr(_hist_tl, "ui", fake_ui)
+    monkeypatch.setattr(_logs_view, "ui", fake_ui)
     monkeypatch.setattr(hist_analytics, "ui", fake_ui)
     monkeypatch.setattr(hist_tables, "ui", fake_ui)
     monkeypatch.setattr(hist_section, "ui", fake_ui)

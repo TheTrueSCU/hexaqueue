@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import nicegui
 import pytest
 from hexastack_auth.domain.models import Identity
 
@@ -34,6 +35,7 @@ def test_login_session_resolution_and_panel(
         navigate=SimpleNamespace(reload=lambda: None),
     )
     monkeypatch.setattr(login_mod, "ui", fake_ui)
+    monkeypatch.setattr(nicegui, "ui", fake_ui)
     monkeypatch.setattr(status_mod, "ui", fake_ui)
 
     manager = DashboardAuthManager(jwt_secret="test-secret-for-login-panel-32bytes")
@@ -114,6 +116,7 @@ def test_open_profile_dialog_github_link_and_unlink(
         navigate=SimpleNamespace(reload=lambda: None),
     )
     monkeypatch.setattr(login_mod, "ui", fake_ui)
+    monkeypatch.setattr(nicegui, "ui", fake_ui)
 
     def _fake_post(url: str, _data: dict[str, str]) -> dict[str, Any]:
         if url.endswith("/login/device/code"):
