@@ -69,6 +69,7 @@ def test_cli_auth_lifecycle_demo(
             record_mode=record_mode,
         )
         try:
+            # --8<-- [start:cli-auth-demo]
             narrator.open()
             ui = narrator.ui_frame
 
@@ -112,6 +113,7 @@ def test_cli_auth_lifecycle_demo(
             assert "frontend" in res_teams.stdout
 
             narrator.finish()
+            # --8<-- [end:cli-auth-demo]
         finally:
             context.close()
             browser.close()
