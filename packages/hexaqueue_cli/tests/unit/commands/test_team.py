@@ -103,3 +103,61 @@ def test_team_cli_crud_commands() -> None:
             ).exit_code
             == 0
         )
+
+
+def test_team_cli_context_headers_and_error_paths() -> None:
+    """Cover active context headers, missing URL, description, and HTTP error exits."""
+    from pydantic import SecretStr
+
+    from hexaqueue_cli.domain.contexts import ClusterContext
+
+    ctx = ClusterContext(
+        name="prod",
+        controller_url="http://prod-ctrl:8000",
+        user_id="alice",
+        token=SecretStr("tok-123"),
+    )
+    with patch("hexaqueue_cli.commands.team.resolve_active_context", return_value=None):
+        no_url = runner.invoke(app, ["team", "list"])
+        assert no_url.exit_code == 1
+        assert "No controller URL resolved" in no_url.output
+
+    with (
+        patch("hexaqueue_cli.commands.team.resolve_active_context", return_value=ctx),
+        patch("httpx.get") as mock_get,
+        patch("httpx.post") as mock_post,
+        patch("httpx.put") as mock_put,
+        patch("httpx.delete") as mock_delete,
+    ):
+        mock_get.return_value = _mock_response(
+            {
+                "team": {
+                    "team_id": "platform",
+                    "name": "Platform",
+                    "description": "Core infra",
+                },
+                "members": [],
+            }
+        )
+        res_show = runner.invoke(app, ["team", "show", "platform", "--admin"])
+        assert res_show.exit_code == 0
+        assert "Core infra" in res_show.output
+        sent_headers = mock_get.call_args.kwargs["headers"]
+        assert sent_headers["X-Hexaqueue-User"] == "alice"
+        assert sent_headers["Authorization"] == "Bearer tok-123"
+        assert sent_headers["X-Hexaqueue-Elevate"] == "true"
+
+        err_resp = _mock_response({"detail": "denied"}, status_code=403)
+        mock_get.return_value = err_resp
+        mock_post.return_value = err_resp
+        mock_put.return_value = err_resp
+        mock_delete.return_value = err_resp
+
+        assert runner.invoke(app, ["team", "list"]).exit_code == 1
+        assert runner.invoke(app, ["team", "show", "platform"]).exit_code == 1
+        assert (
+            runner.invoke(app, ["team", "create", "ml", "--name", "ML"]).exit_code == 1
+        )
+        assert runner.invoke(app, ["team", "delete", "ml"]).exit_code == 1
+        assert runner.invoke(app, ["team", "add-member", "ml", "bob"]).exit_code == 1
+        assert runner.invoke(app, ["team", "remove-member", "ml", "bob"]).exit_code == 1
