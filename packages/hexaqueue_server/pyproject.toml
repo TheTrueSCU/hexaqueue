@@ -13,6 +13,7 @@ dependencies = [
     "hexaqueue-collateral",
     "hexaqueue-core",
     "hexaqueue-monitor",
+    "hexaqueue-scanner",
     "hexastack-auth>=0.14.4",
     "hexastack-core>=0.11.0",
     "hexastack-cqrs>=0.11.0",
@@ -52,3 +53,4 @@ hexaqueue-collateral = { workspace = true }
 hexaqueue-core = { workspace = true }
 hexaqueue-github-runner = { workspace = true }
 hexaqueue-monitor = { workspace = true }
+hexaqueue-scanner = { workspace = true }

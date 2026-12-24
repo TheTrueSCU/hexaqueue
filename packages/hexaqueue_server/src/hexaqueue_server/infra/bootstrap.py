@@ -20,7 +20,6 @@ from hexastack_logging.adapters.logger import StructuredLogger
 from hexaqueue_collateral.adapters.local import LocalCollateralServiceAdapter
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.adapters.queue.in_memory import InMemoryJobQueueAdapter
-from hexaqueue_core.adapters.security.noop import NoOpSecurityQuarantineAdapter
 from hexaqueue_core.adapters.settings import (
     InMemoryClusterSettingsAdapter,
     JsonFileClusterSettingsAdapter,
@@ -57,6 +56,7 @@ from hexaqueue_server.infra.callbacks import GitHubCallbackDispatcher
 from hexaqueue_server.infra.cqrs.pipeline import (
     create_hexaqueue_execution_pipeline,
 )
+from hexaqueue_server.infra.security import build_default_security_port
 from hexaqueue_server.ports.callbacks import CallbackOutboxPort, GitHubCallbackPort
 from hexaqueue_server.ports.controller import SchedulerControllerPort
 from hexaqueue_server.ports.lease_store import LeaseCoordinatorStorePort
@@ -310,7 +310,7 @@ def bootstrap_server_container(
     )
     if collateral_service is None:
         collateral_service = LocalCollateralServiceAdapter(
-            security_port=NoOpSecurityQuarantineAdapter(),
+            security_port=build_default_security_port(),
             storage_port=storage_port,
             metadata_store=scheduler_storage,
         )
