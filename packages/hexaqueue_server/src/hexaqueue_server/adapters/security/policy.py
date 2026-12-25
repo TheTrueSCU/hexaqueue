@@ -42,9 +42,13 @@ def identity_to_authz_context(
         Frozen ``AuthzContext`` with bitmask roles and effective permissions.
     """
     claims = identity.claims or {}
-    project_ids = claims.get("project_ids", ())
-    if isinstance(project_ids, str):
-        project_ids = (project_ids,)
+    raw_project_ids = claims.get("project_ids", ())
+    if isinstance(raw_project_ids, str):
+        project_ids: tuple[str, ...] = (raw_project_ids,)
+    elif isinstance(raw_project_ids, (list, tuple, set, frozenset)):
+        project_ids = tuple(str(p) for p in raw_project_ids)
+    else:
+        project_ids = ()
     allowed_queues = claims.get("allowed_queues")
     allowed_templates = claims.get("allowed_templates")
     max_conc = claims.get("max_concurrency")
@@ -67,14 +71,21 @@ def identity_to_authz_context(
             update={
                 "token_id": claims.get("token_id"),
                 "allowed_queues": (
-                    frozenset(allowed_queues) if allowed_queues is not None else None
-                ),
-                "allowed_templates": (
-                    frozenset(allowed_templates)
-                    if allowed_templates is not None
+                    frozenset(str(q) for q in allowed_queues)
+                    if isinstance(allowed_queues, (list, tuple, set, frozenset))
                     else None
                 ),
-                "max_concurrency": int(max_conc) if max_conc is not None else None,
+                "allowed_templates": (
+                    frozenset(str(t) for t in allowed_templates)
+                    if isinstance(allowed_templates, (list, tuple, set, frozenset))
+                    else None
+                ),
+                "max_concurrency": (
+                    int(max_conc)
+                    if isinstance(max_conc, (int, float, str))
+                    and not isinstance(max_conc, bool)
+                    else None
+                ),
             }
         )
     return ctx
