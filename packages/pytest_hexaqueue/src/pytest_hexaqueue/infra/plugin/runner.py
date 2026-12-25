@@ -88,7 +88,12 @@ def _notify_session_reports(
     else:
         session.exitstatus = pytest.ExitCode.OK
 
-    items_by_nodeid = {item.nodeid: item for item in session.items}
+    from pytest_hexaqueue.infra.plugin.options import _normalize_nodeid_for_cwd
+
+    items_by_nodeid: dict[str, pytest.Item] = {}
+    for item in session.items:
+        items_by_nodeid[item.nodeid] = item
+        items_by_nodeid[_normalize_nodeid_for_cwd(item)] = item
     for rep in reports:
         for out in rep.outcomes:
             tr = _build_test_report_item(out, items_by_nodeid.get(out.nodeid))

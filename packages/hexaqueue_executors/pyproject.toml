@@ -51,6 +51,3 @@ layers = [
     "ports",
     "domain",
 ]
-
-[tool.pytest.ini_options]
-testpaths = ["tests/unit"]
