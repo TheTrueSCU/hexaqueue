@@ -39,7 +39,6 @@ from hexaqueue_core.domain.explainability import (
     FairShareTreeReport,
     SchedulerExplainabilityEngine,
 )
-from hexaqueue_core.domain.fairshare import FairShareNode, FairShareTree
 from hexaqueue_core.domain.lifecycle import JobState, TerminalOutcome
 from hexaqueue_core.domain.notification import (
     NotificationAlertCategory,
@@ -55,8 +54,12 @@ from hexaqueue_core.domain.settings import (
 )
 from hexaqueue_server.adapters.db.analytics import ColumnarAnalyticsAdapter
 from hexaqueue_server.domain.config import CollateralGcConfig
+from hexaqueue_server.domain.fairshare import (
+    build_pool_scoped_fairshare_tree,
+    ensure_fairshare_node,
+)
 from hexaqueue_server.infra.cqrs.cluster.collateral import _CollateralCqrsMixin
-from hexaqueue_server.infra.cqrs.common import BaseCqrsService, _extract_job_owner
+from hexaqueue_server.infra.cqrs.common import BaseCqrsService
 
 
 class ClusterCqrsMixin(_CollateralCqrsMixin, BaseCqrsService):
@@ -106,31 +109,6 @@ class ClusterCqrsMixin(_CollateralCqrsMixin, BaseCqrsService):
                     return val
         return None
 
-    @staticmethod
-    def _ensure_fairshare_node(
-        tree: FairShareTree, raw_owner: str | None, *, parent_id: str = "root"
-    ) -> str:
-        """Ensure owner (and optional parent team node) exists in ``tree``."""
-        owner = (raw_owner or "default").strip() or "default"
-        if owner == "root":
-            owner = "default"
-        node_id = owner if parent_id == "root" else f"{parent_id}:{owner}"
-        if parent_id != "root" and tree.get_node(parent_id) is None:
-            tree.add_node(FairShareNode(id=parent_id, parent_id="root", shares=1.0))
-        if tree.get_node(node_id) is None:
-            tree.add_node(FairShareNode(id=node_id, parent_id=parent_id, shares=1.0))
-        return node_id
-
-    @classmethod
-    def _fairshare_usage_timestamp(cls, job: object, now: float) -> float:
-        """Return bounded timestamp for recording job usage in fair-share tree."""
-        state = getattr(getattr(job, "status", None), "state", None)
-        if state in (JobState.DONE, JobState.CLEANUP):
-            updated_at = getattr(job, "updated_at", None)
-            if updated_at is not None and hasattr(updated_at, "timestamp"):
-                return min(float(updated_at.timestamp()), now)
-        return now
-
     async def handle_get_fairshare_tree(
         self, qry: GetFairShareTreeQuery
     ) -> FairShareTreeReport:
@@ -146,37 +124,13 @@ class ClusterCqrsMixin(_CollateralCqrsMixin, BaseCqrsService):
             and ``SHARED`` jobs attach directly under ``root``.
         """
         now = time.time()
-        tree = FairShareTree()
-        tree.add_node(FairShareNode(id="default", parent_id="root", shares=1.0))
-
         jobs = await self.controller.list_jobs()
-        for job in jobs:
-            tier = (
-                self._extract_tag_value(job, "trust_tier:")
-                or str(getattr(job, "trust_tier", "") or "")
-            ).upper()
-            if tier == "PERSONAL":
-                continue
-
-            team_id = self._extract_tag_value(job, "team:") or (
-                str(getattr(job, "team_id", "") or "").strip() or None
-            )
-            parent_id = f"team:{team_id}" if team_id else "root"
-            account_id = self._ensure_fairshare_node(
-                tree, _extract_job_owner(job), parent_id=parent_id
-            )
-            cpus = max(
-                float(getattr(getattr(job, "resources", None), "cpus", 1.0) or 1.0),
-                1.0,
-            )
-            tree.record_usage(
-                account_id, cpus, self._fairshare_usage_timestamp(job, now)
-            )
+        tree = build_pool_scoped_fairshare_tree(jobs, now=now)
 
         list_runs = getattr(self.controller, "list_runs", None)
         if callable(list_runs):
             for run in await list_runs():
-                self._ensure_fairshare_node(tree, getattr(run, "owner", None))
+                ensure_fairshare_node(tree, getattr(run, "owner", None))
 
         engine = SchedulerExplainabilityEngine(fairshare_tree=tree)
         return engine.explain_fairshare(current_timestamp=now)

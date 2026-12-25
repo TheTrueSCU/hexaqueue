@@ -1,6 +1,9 @@
 """Unit tests for logs and presigned storage CQRS handlers."""
 
+import asyncio
 from typing import Any
+
+import pytest
 
 from hexaqueue_core.domain.cqrs import (
     GetJobLogDownloadUrlQuery,
@@ -8,8 +11,12 @@ from hexaqueue_core.domain.cqrs import (
     NotifyLogUploadCompleteCommand,
     RequestLogUploadUrlCommand,
 )
+from hexaqueue_core.domain.exceptions import PermissionDeniedError
+from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.retention import LogRetentionTier
+from hexaqueue_core.domain.run import RunSpec
+from hexaqueue_server.domain.models import RunSubmission
 
 
 def test_get_logs_query(hermetic_cqrs_pipeline: tuple[Any, Any]) -> None:
@@ -104,3 +111,88 @@ def test_notify_log_upload_permissions(hermetic_cqrs_pipeline: tuple[Any, Any]) 
     assert "Permission denied: Job 'job-log-1' not found in active registry" in str(
         exc_tenant.value
     )
+
+
+def test_logs_permission_and_fallback_paths(
+    hermetic_cqrs_pipeline: tuple[Any, Any],
+) -> None:
+    """Cover non-elevated permission checks and missing-job fallbacks across log handlers."""
+    _, pipeline = hermetic_cqrs_pipeline
+
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            GetLogsQuery(job_id="missing-job", user_id="mallory", elevate=False)
+        )
+
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            RequestLogUploadUrlCommand(
+                job_id="missing-job",
+                outcome=TerminalOutcome.COMPLETED,
+                size_bytes=128,
+                user_id="mallory",
+                elevate=False,
+            )
+        )
+
+    with pytest.raises(PermissionDeniedError):
+        pipeline.execute(
+            GetJobLogDownloadUrlQuery(
+                job_id="missing-job", user_id="mallory", elevate=False
+            )
+        )
+
+    empty_logs = pipeline.execute(GetLogsQuery(job_id="missing-job", elevate=True))
+    assert empty_logs == []
+
+
+def test_logs_cross_tenant_denied_for_owned_job(
+    hermetic_cqrs_pipeline: tuple[Any, Any],
+) -> None:
+    """Non-elevated non-owners are denied across all four log CQRS handlers."""
+    controller, pipeline = hermetic_cqrs_pipeline
+    job = JobSpec(
+        id="job-owned-alice",
+        run_id="run-owned-alice",
+        name="owned",
+        command="echo hi",
+        owner="alice",
+    )
+    asyncio.run(
+        controller.submit_run(
+            RunSubmission(
+                run_spec=RunSpec(id="run-owned-alice", name="owned", owner="alice"),
+                jobs=[job],
+            )
+        )
+    )
+
+    with pytest.raises(PermissionDeniedError, match="not the owner"):
+        pipeline.execute(
+            GetLogsQuery(job_id="job-owned-alice", user_id="mallory", elevate=False)
+        )
+    with pytest.raises(PermissionDeniedError, match="not the owner"):
+        pipeline.execute(
+            RequestLogUploadUrlCommand(
+                job_id="job-owned-alice",
+                outcome=TerminalOutcome.COMPLETED,
+                size_bytes=64,
+                user_id="mallory",
+                elevate=False,
+            )
+        )
+    with pytest.raises(PermissionDeniedError, match="not the owner"):
+        pipeline.execute(
+            NotifyLogUploadCompleteCommand(
+                job_id="job-owned-alice",
+                storage_key="logs/job-owned-alice/out.log",
+                user_id="mallory",
+                elevate=False,
+            )
+        )
+    with pytest.raises(PermissionDeniedError, match="not the owner"):
+        pipeline.execute(
+            GetJobLogDownloadUrlQuery(
+                job_id="job-owned-alice", user_id="mallory", elevate=False
+            )
+        )
