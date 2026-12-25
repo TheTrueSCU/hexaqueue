@@ -21,7 +21,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from hexaqueue_cli.main import app
 from tests.e2e.conftest import E2E_ADMIN_TOKEN
-from tests.e2e.office_helpers import login_as
+from tests.e2e.dashboard_helpers import login_as
 from tests.e2e.office_seed import OFFICE_PASSWORD
 
 _DEMO_OUTPUT_DIR = Path("docs/assets/demos")
