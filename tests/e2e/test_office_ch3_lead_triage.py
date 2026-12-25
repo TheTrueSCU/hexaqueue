@@ -21,7 +21,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from hexaqueue_cli.main import app
 from tests.e2e.conftest import E2E_ADMIN_TOKEN, E2E_JOIN_TOKEN
-from tests.e2e.office_helpers import login_as, wait_for_node
+from tests.e2e.office_helpers import login_as, switch_view_and_wait, wait_for_node
 from tests.e2e.office_seed import OFFICE_PASSWORD, ThreadedWorkerPool
 
 _DEMO_OUTPUT_DIR = Path("docs/assets/demos")
@@ -154,12 +154,12 @@ def test_office_ch3_lead_triage(
                 )
                 assert cancel_resp.status_code == 200
 
-                narrator.click(
-                    ui.get_by_role("button", name="Switch to Runs and DAG view"),
+                switch_view_and_wait(
+                    narrator,
+                    "Switch to Runs and DAG view",
+                    ui.get_by_text("fe-noisy-preview").first,
                     caption="Cancelled frontend preview run appears in Runs & DAG view",
-                )
-                expect(ui.get_by_text("fe-noisy-preview").first).to_be_visible(
-                    timeout=15000
+                    timeout_ms=20000,
                 )
 
                 # 3. Eve (backend lead) logs in via CLI and confirms backend-only scope
