@@ -93,7 +93,8 @@ async def test_yara_inline_rule_match(tmp_path: Path) -> None:
     assert clean is False
     threat = res.threat_name
     assert threat is not None
-    has_marker = "CUSTOM_MALWARE_MARKER" in threat
+    # Native yara-x reports the rule identifier; heuristic fallback reports the pattern.
+    has_marker = "CUSTOM_MALWARE_MARKER" in threat or threat == "YaraRuleMatch: custom"
     assert has_marker is True
 
 

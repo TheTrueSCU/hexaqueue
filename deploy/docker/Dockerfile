@@ -10,10 +10,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --frozen --no-install-project --no-dev
 
-# Copy entire source workspace and sync all workspace members
+# Copy entire source workspace and sync all workspace members (including native yara-x bindings)
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev
+    uv sync --frozen --no-dev --all-packages --extra yara
 
 # ------------------------------------------------------------------------------
 # Runtime Base Stage
