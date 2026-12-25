@@ -427,6 +427,35 @@ def _resolve_slice_counts(
     return total_cnt, 0, total_cnt
 
 
+def _normalize_nodeid_for_cwd(item: pytest.Item) -> str:
+    """Normalize a pytest nodeid relative to the current working directory.
+
+    When a monorepo subpackage defines its own ``[tool.pytest.ini_options]``,
+    pytest selects that subpackage as ``rootdir`` and emits nodeids relative to
+    the subpackage (e.g. ``tests/unit/test_foo.py::test_bar``) even when invoked
+    from the workspace root. Remote workers unpack collateral at the workspace
+    root, so nodeids must be normalized relative to ``cwd``.
+
+    Args:
+        item: Collected pytest test item.
+
+    Returns:
+        Node ID normalized relative to ``Path.cwd()`` when possible, otherwise
+        the original ``item.nodeid``.
+    """
+    from pathlib import Path
+
+    item_path = getattr(item, "path", None)
+    if item_path is None:
+        return item.nodeid
+    try:
+        rel_path = Path(item_path).resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        return item.nodeid
+    _, sep, suffix = item.nodeid.partition("::")
+    return f"{rel_path.as_posix()}{sep}{suffix}" if sep else rel_path.as_posix()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_finish(session: pytest.Session) -> None:
     """Intercept test collection, extract item metadata, and partition into slices."""
@@ -440,7 +469,7 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         markers = [m.name for m in item.iter_markers()]
         items.append(
             TestItemInfo(
-                nodeid=item.nodeid,
+                nodeid=_normalize_nodeid_for_cwd(item),
                 file_path=str(item.fspath if hasattr(item, "fspath") else item.path),
                 markers=markers,
             )

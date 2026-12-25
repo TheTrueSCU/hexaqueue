@@ -29,8 +29,17 @@ hq = "hexaqueue_cli.main:app"
 hexaqueue = "hexaqueue_cli.main:app"
 
 [project.optional-dependencies]
+all = [
+    "hexaqueue-executors[all]",
+]
 dotenv = [
     "hexaqueue-core[dotenv]",
+]
+duckdb = [
+    "hexaqueue-executors[duckdb]",
+]
+executors = [
+    "hexaqueue-executors>=0.16.1",
 ]
 gcp = [
     "hexaqueue-server[gcp]",
@@ -38,12 +47,21 @@ gcp = [
 github = [
     "hexaqueue-server[github]",
 ]
+joblib = [
+    "hexaqueue-executors[joblib]",
+]
 oci = [
     "hexaqueue-core[oci]",
     "hexaqueue-server[oci]",
 ]
+optuna = [
+    "hexaqueue-executors[optuna]",
+]
 oracle = [
     "hexaqueue-server[oracle]",
+]
+polars = [
+    "hexaqueue-executors[polars]",
 ]
 pytest = [
     "pytest-hexaqueue",
@@ -64,6 +82,7 @@ hexaqueue-cli = { workspace = true }
 hexaqueue-collateral = { workspace = true }
 hexaqueue-core = { workspace = true }
 hexaqueue-dashboard = { workspace = true }
+hexaqueue-executors = { workspace = true }
 hexaqueue-github-runner = { workspace = true }
 hexaqueue-gitlab-runner = { workspace = true }
 hexaqueue-kueue = { workspace = true }
