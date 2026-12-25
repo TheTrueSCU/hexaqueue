@@ -128,3 +128,101 @@ def test_rotate_password_offline_requires_store(
             SecretStr("old"),
             SecretStr("new"),
         )
+
+
+def test_rotate_password_online_non_json_error() -> None:
+    """Non-JSON error bodies fall back to raw response text."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="Internal Server Failure")
+
+    with pytest.raises(ValueError, match="Internal Server Failure"):
+        rotate_password_online(
+            "http://127.0.0.1:8080",
+            "rjdw",
+            SecretStr("old"),
+            SecretStr("new"),
+            transport=httpx.MockTransport(handler),
+        )
+
+
+def test_rotate_password_offline_sqlite_missing_principal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Offline SQLite rotation rejects missing principals."""
+    monkeypatch.delenv("HEXAQUEUE_ORACLE_ADB_DSN", raising=False)
+    db_path = tmp_path / "rbac.db"
+    _init_sqlite_rbac(db_path, "alice", "secret")
+    with pytest.raises(ValueError, match="not found or inactive"):
+        rotate_password_offline(
+            "ghost",
+            SecretStr("secret"),
+            SecretStr("new-secret"),
+            sqlite_path=str(db_path),
+        )
+
+
+def test_rotate_password_offline_oracle_branches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover Oracle ADB connect, missing driver, success, bad secret, and missing user."""
+    from hexaqueue_cli.adapters import auth_rotation
+
+    monkeypatch.setenv("HEXAQUEUE_ORACLE_ADB_DSN", "mock_dsn")
+    monkeypatch.setenv("HEXAQUEUE_ORACLE_ADB_USER", "ADMIN")
+    monkeypatch.setenv("HEXAQUEUE_ORACLE_ADB_PASSWORD", "pw")
+    monkeypatch.setenv("HEXAQUEUE_ORACLE_ADB_WALLET_DIR", "/tmp/wallet")
+    monkeypatch.setenv("HEXAQUEUE_ORACLE_ADB_WALLET_PASSWORD", "wpw")
+
+    # Missing driver branch
+    monkeypatch.setattr(auth_rotation, "oracledb", None)
+    with pytest.raises(RuntimeError, match="oracledb is not installed"):
+        rotate_dashboard_password(
+            "rjdw", SecretStr("old"), SecretStr("new"), offline=True
+        )
+
+    hasher = Pbkdf2PasswordHasher()
+    stored_hash = hasher.hash_password("current-pw")
+    state: dict[str, object] = {"row": (stored_hash, 1), "updated": None}
+
+    class _FakeCursor:
+        def execute(self, sql: str, params: tuple[object, ...]) -> None:
+            if "UPDATE" in sql:
+                state["updated"] = params
+
+        def fetchone(self) -> object:
+            return state["row"]
+
+        def close(self) -> None:
+            return None
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def commit(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class _FakeOracle:
+        @staticmethod
+        def connect(**kwargs: object) -> _FakeConn:
+            assert kwargs["dsn"] == "mock_dsn"
+            assert kwargs["wallet_location"] == "/tmp/wallet"
+            return _FakeConn()
+
+    monkeypatch.setattr(auth_rotation, "oracledb", _FakeOracle)
+
+    msg = rotate_password_offline("rjdw", SecretStr("current-pw"), SecretStr("next-pw"))
+    assert "Oracle ADB" in msg
+    assert state["updated"] is not None
+
+    with pytest.raises(ValueError, match="Current password verification failed"):
+        rotate_password_offline("rjdw", SecretStr("wrong-pw"), SecretStr("next-pw"))
+
+    state["row"] = None
+    with pytest.raises(ValueError, match="not found or inactive"):
+        rotate_password_offline("ghost", SecretStr("current-pw"), SecretStr("next-pw"))

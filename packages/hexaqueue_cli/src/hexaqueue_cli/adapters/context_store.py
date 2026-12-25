@@ -26,7 +26,7 @@ from hexaqueue_cli.ports.contexts import ContextStorePort
 
 def _toml_quote(value: str) -> str:
     """Escape a string value as a valid TOML basic string."""
-    return json.dumps(value)
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _serialize_contexts_toml(config: ContextsConfig) -> str:
