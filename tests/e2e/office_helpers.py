@@ -111,8 +111,45 @@ def wait_for_run_done(
     raise AssertionError(msg)
 
 
+def switch_view_and_wait(
+    narrator: SplitViewNarrator,
+    switch_button_name: str,
+    ready_locator: Any,
+    *,
+    caption: str | None = None,
+    timeout_ms: int = 20000,
+) -> None:
+    """Click a dashboard view tab and wait reliably for its target element.
+
+    Retries the tab click once if NiceGUI's background websocket re-render
+    swallows the initial click before the panel swaps.
+
+    Args:
+        narrator: Active ``SplitViewNarrator`` attached to the dashboard iframe.
+        switch_button_name: Accessible name of the view-switcher button.
+        ready_locator: Playwright locator expected to be visible after switching.
+        caption: Optional narration caption for the tab switch.
+        timeout_ms: Maximum wait time in milliseconds for ``ready_locator``.
+    """
+    ui = narrator.ui_frame
+    switch_btn = ui.get_by_role("button", name=switch_button_name)
+    if caption is not None:
+        narrator.click(switch_btn, caption=caption)
+    else:
+        narrator.click(switch_btn)
+
+    half_timeout = max(timeout_ms // 2, 3000)
+    try:
+        expect(ready_locator).to_be_visible(timeout=half_timeout)
+    except AssertionError:
+        # Retry once in case a background refresh swapped the button mid-click.
+        switch_btn.click()
+        expect(ready_locator).to_be_visible(timeout=timeout_ms)
+
+
 __all__ = [
     "login_as",
+    "switch_view_and_wait",
     "wait_for_node",
     "wait_for_run_done",
 ]

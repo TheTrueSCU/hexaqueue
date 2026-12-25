@@ -21,7 +21,12 @@ from playwright.sync_api import expect, sync_playwright
 
 from hexaqueue_cli.main import app
 from tests.e2e.conftest import E2E_ADMIN_TOKEN, E2E_JOIN_TOKEN
-from tests.e2e.office_helpers import login_as, wait_for_node, wait_for_run_done
+from tests.e2e.office_helpers import (
+    login_as,
+    switch_view_and_wait,
+    wait_for_node,
+    wait_for_run_done,
+)
 from tests.e2e.office_seed import OFFICE_PASSWORD, ThreadedWorkerPool
 
 _DEMO_OUTPUT_DIR = Path("docs/assets/demos")
@@ -200,12 +205,17 @@ def test_office_ch2_dev_work(
                 assert fe_final["completed_jobs"] == 1
                 assert be_final["completed_jobs"] == 1
 
-                narrator.click(
-                    ui.get_by_role("button", name="Switch to History Explorer view"),
+                runs_history_btn = ui.get_by_role(
+                    "button", name="Explore runs history"
+                ).first
+                switch_view_and_wait(
+                    narrator,
+                    "Switch to History Explorer view",
+                    runs_history_btn,
                     caption="Checking completed runs in History Explorer",
                 )
                 narrator.click(
-                    ui.get_by_role("button", name="Explore runs history"),
+                    runs_history_btn,
                     caption="Frank's completed frontend run is recorded in Runs History",
                 )
                 expect(ui.get_by_text("fe-design-system-build").first).to_be_visible(
