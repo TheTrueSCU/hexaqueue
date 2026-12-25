@@ -18,9 +18,9 @@ Many widely used Python libraries already delegate parallelism to a standard exe
 |---|---|---|---|---|
 | **Stdlib** (`concurrent.futures`), `asyncio` (`loop.run_in_executor`), **tqdm** (`contrib.concurrent`), **fsspec**, **Zarr**, **hexastack-flow** fan-out | `concurrent.futures.Executor` (PEP 3148: `submit`, `map`, `shutdown`) | `HexaqueueExecutor` | `hexaqueue-executors` *(core)* | **Available** |
 | **scikit-learn** (`GridSearchCV`, `RandomizedSearchCV`, `cross_val_score`, `n_jobs=-1`), **imbalanced-learn**, **sktime**, **MNE-Python**, **statsmodels** | `joblib.parallel.ParallelBackendBase` (`joblib.parallel_backend`) | `HexaqueueJoblibBackend` | `hexaqueue-executors[joblib]` | **Available** (`#126`) |
-| **Optuna** (`Study.optimize`), HPO sweeps for **XGBoost / LightGBM / PyTorch** | Trial runner (`n_jobs` / distributed study) | `HexaqueueOptunaRunner` | `hexaqueue-executors[optuna]` | Planned (`#127`) |
-| **DuckDB** (Parquet/CSV/Arrow SQL analytics), **dbt-duckdb** batch transforms | Partitioned SQL map-reduce (zero-GIL C++) | `HexaqueueDuckDBExecutor` | `hexaqueue-executors[duckdb]` | Planned (`#128`) |
-| **Polars** (`LazyFrame.collect`), Arrow/Parquet ETL pipelines | Partitioned `LazyFrame` over Arrow IPC (zero-GIL Rust) | `HexaqueuePolarsExecutor` | `hexaqueue-executors[polars]` | Planned (`#129`) |
+| **Optuna** (`Study.optimize`), HPO sweeps for **XGBoost / LightGBM / PyTorch** | Trial runner (`n_jobs` / distributed study) | `HexaqueueStudyRunner` | `hexaqueue-executors[optuna]` | **Available** (`#127`) |
+| **DuckDB** (Parquet/CSV/Arrow SQL analytics), **dbt-duckdb** batch transforms | Partitioned SQL map-reduce (zero-GIL C++) | `HexaqueueDuckDBExecutor` | `hexaqueue-executors[duckdb]` | **Available** (`#128`) |
+| **Polars** (`LazyFrame.collect`), Arrow/Parquet ETL pipelines | Partitioned `LazyFrame` over Arrow IPC (zero-GIL Rust) | `HexaqueuePolarsExecutor` | `hexaqueue-executors[polars]` | **Available** (`#129`) |
 
 ---
 
@@ -79,27 +79,47 @@ with joblib.parallel_backend("hexaqueue", cluster_url="http://localhost:8000"):
     GridSearchCV(estimator, param_grid, n_jobs=-1).fit(X, y)
 ```
 
-### `DuckDB` partitioned SQL *(planned, `#128`)*
+### `DuckDB` partitioned SQL *(available with `[duckdb]`, `#128`)*
 
 ```python
-from hexaqueue_executors.duckdb import HexaqueueDuckDBExecutor
+from hexaqueue_executors import HexaqueueDuckDBExecutor
 
 executor = HexaqueueDuckDBExecutor(cluster_url="http://localhost:8000")
-df = executor.query(
-    sql="SELECT country, SUM(amount) FROM read_parquet('s3://bucket/tx/*.parquet') GROUP BY country",
-    partitions=32,
+rows = executor.query(
+    sql="SELECT country, SUM(amount) AS total FROM read_parquet(?) GROUP BY country",
+    sources=["part-0.parquet", "part-1.parquet"],
+    partitions=2,
 )
 ```
 
-### `Polars` partitioned `LazyFrame` *(planned, `#129`)*
+### `Polars` partitioned `LazyFrame` *(available with `[polars]`, `#129`)*
 
 ```python
 import polars as pl
-from hexaqueue_executors.polars import HexaqueuePolarsExecutor
+from hexaqueue_executors import HexaqueuePolarsExecutor
 
-lf = pl.scan_parquet("s3://bucket/telemetry/*.parquet").filter(pl.col("status") == 200)
-df = HexaqueuePolarsExecutor(cluster_url="http://localhost:8000").collect(
-    lf, partitions=64
+executor = HexaqueuePolarsExecutor(cluster_url="http://localhost:8000")
+df = executor.collect_partitions(
+    sources=["part-0.parquet", "part-1.parquet"],
+    plan_builder=lambda files: pl.scan_parquet(list(files)).filter(
+        pl.col("status") == 200
+    ),
+    partitions=2,
+)
+```
+
+### `Optuna` distributed HPO *(available with `[optuna]`, `#127`)*
+
+```python
+import optuna
+from hexaqueue_executors import HexaqueueStudyRunner
+
+study = optuna.create_study(direction="minimize")
+runner = HexaqueueStudyRunner(study, cluster_url="http://localhost:8000")
+runner.optimize(
+    lambda trial: (trial.suggest_float("x", -5.0, 5.0) - 2.0) ** 2,
+    n_trials=20,
+    n_jobs=4,
 )
 ```
 

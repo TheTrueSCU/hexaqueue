@@ -60,6 +60,7 @@ class HexaqueueExecutor(Executor):
         max_workers: int | None = None,
         poll_interval_seconds: float = 0.05,
         transport: ExecutorTransportPort | None = None,
+        close_transport: bool = True,
     ) -> None:
         """Initialize the executor.
 
@@ -70,6 +71,7 @@ class HexaqueueExecutor(Executor):
             max_workers: Optional concurrency hint.
             poll_interval_seconds: Polling cadence for remote task status.
             transport: Optional custom ``ExecutorTransportPort`` (defaults to HTTP).
+            close_transport: Whether ``shutdown()`` should close the transport.
         """
         self._config = ExecutorConfig(
             cluster_url=cluster_url,
@@ -79,6 +81,7 @@ class HexaqueueExecutor(Executor):
             poll_interval_seconds=poll_interval_seconds,
         )
         self._transport = transport or HttpExecutorTransport(self._config)
+        self._close_transport = close_transport
         self._lock = threading.Lock()
         self._shutdown = False
         self._pollers: list[threading.Thread] = []
@@ -109,7 +112,10 @@ class HexaqueueExecutor(Executor):
                 raise RuntimeError("cannot schedule new futures after shutdown")
 
             task_id = f"hqx-{uuid.uuid4().hex[:12]}"
-            payload_json = json.dumps({"args": args, "kwargs": kwargs}).encode("utf-8")
+            payload_json = json.dumps(
+                {"args": args, "kwargs": kwargs},
+                default=repr,
+            ).encode("utf-8")
             callable_name = f"{getattr(fn, '__module__', '')}.{getattr(fn, '__qualname__', repr(fn))}".strip(
                 "."
             )
@@ -196,7 +202,8 @@ class HexaqueueExecutor(Executor):
                 if fut.cancel():
                     self._transport.cancel_task(task_id)
 
-        self._transport.close(wait=wait, cancel_pending=cancel_futures)
+        if self._close_transport:
+            self._transport.close(wait=wait, cancel_pending=cancel_futures)
         if wait:
             for thread in pollers:
                 thread.join()
