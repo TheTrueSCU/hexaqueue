@@ -13,6 +13,9 @@ from typing import Any
 
 import httpx
 from hexaqual.adapters.testing import SplitViewNarrator
+from hexastack_ui.adapters.e2e import (
+    switch_view_and_wait as _switch_view_and_wait,
+)
 from playwright.sync_api import expect
 
 from tests.e2e.conftest import E2E_ADMIN_TOKEN
@@ -121,8 +124,8 @@ def switch_view_and_wait(
 ) -> None:
     """Click a dashboard view tab and wait reliably for its target element.
 
-    Retries the tab click once if NiceGUI's background websocket re-render
-    swallows the initial click before the panel swaps.
+    Delegates to ``hexastack_ui.adapters.e2e.switch_view_and_wait`` so the
+    retry-once-on-rerender contract is shared across Hexa repositories.
 
     Args:
         narrator: Active ``SplitViewNarrator`` attached to the dashboard iframe.
@@ -131,20 +134,15 @@ def switch_view_and_wait(
         caption: Optional narration caption for the tab switch.
         timeout_ms: Maximum wait time in milliseconds for ``ready_locator``.
     """
-    ui = narrator.ui_frame
-    switch_btn = ui.get_by_role("button", name=switch_button_name)
-    if caption is not None:
-        narrator.click(switch_btn, caption=caption)
-    else:
-        narrator.click(switch_btn)
-
-    half_timeout = max(timeout_ms // 2, 3000)
-    try:
-        expect(ready_locator).to_be_visible(timeout=half_timeout)
-    except AssertionError:
-        # Retry once in case a background refresh swapped the button mid-click.
-        switch_btn.click()
-        expect(ready_locator).to_be_visible(timeout=timeout_ms)
+    switch_btn = narrator.ui_frame.get_by_role("button", name=switch_button_name)
+    _switch_view_and_wait(
+        switch_btn,
+        ready_locator,
+        narrator=narrator,
+        caption=caption,
+        expect_fn=expect,
+        timeout_ms=timeout_ms,
+    )
 
 
 __all__ = [

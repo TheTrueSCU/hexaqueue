@@ -102,14 +102,20 @@ def _build_auth_status(
 ) -> ServerAuthStatusResponse:
     """Compile ``ServerAuthStatusResponse`` from an authenticated ``Identity``."""
     claims = identity.claims if isinstance(identity.claims, dict) else {}
-    raw_teams = claims.get("teams") or ()
-    raw_leads = claims.get("lead_teams") or ()
+    raw_teams = claims.get("teams")
+    raw_leads = claims.get("lead_teams")
+    team_items = (
+        raw_teams if isinstance(raw_teams, (list, tuple, set, frozenset)) else ()
+    )
+    lead_items = (
+        raw_leads if isinstance(raw_leads, (list, tuple, set, frozenset)) else ()
+    )
     authz = AuthzContext.from_roles(
         identity.user_id,
         identity.roles,
         explicit_permissions=identity.permissions,
-        project_ids=[str(t) for t in raw_teams if str(t).strip()],
-        lead_team_ids=[str(t) for t in raw_leads if str(t).strip()],
+        project_ids=[str(t) for t in team_items if str(t).strip()],
+        lead_team_ids=[str(t) for t in lead_items if str(t).strip()],
     )
     return ServerAuthStatusResponse(
         user_id=identity.user_id,
