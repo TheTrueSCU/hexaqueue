@@ -1,0 +1,56 @@
+[project]
+name = "hexaqueue-executors"
+version = "0.16.1"
+description = "Drop-in distributed executors (concurrent.futures, joblib, DuckDB, Polars, Optuna) backed by Hexaqueue"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    { name = "Richard West", email = "dopplereffect.us@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "hexaqueue-core>=0.16.1",
+]
+
+[project.optional-dependencies]
+all = [
+    "duckdb>=1.0.0",
+    "joblib>=1.3.0",
+    "optuna>=3.6.0",
+    "polars>=1.0.0",
+]
+duckdb = [
+    "duckdb>=1.0.0",
+]
+joblib = [
+    "joblib>=1.3.0",
+]
+optuna = [
+    "optuna>=3.6.0",
+]
+polars = [
+    "polars>=1.0.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+hexaqueue-core = { workspace = true }
+
+[tool.importlinter]
+root_packages = ["hexaqueue_executors"]
+
+[[tool.importlinter.contracts]]
+name = "Hexagonal architecture layer hierarchy"
+type = "layers"
+containers = ["hexaqueue_executors"]
+layers = [
+    "adapters",
+    "ports",
+    "domain",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]

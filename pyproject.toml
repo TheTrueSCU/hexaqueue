@@ -26,6 +26,7 @@ hexaqueue-cli = { workspace = true }
 hexaqueue-collateral = { workspace = true }
 hexaqueue-core = { workspace = true }
 hexaqueue-dashboard = { workspace = true }
+hexaqueue-executors = { workspace = true }
 hexaqueue-github-runner = { workspace = true }
 hexaqueue-gitlab-runner = { workspace = true }
 hexaqueue-kueue = { workspace = true }
@@ -205,6 +206,7 @@ known-first-party = [
     "hexaqueue_collateral",
     "hexaqueue_core",
     "hexaqueue_dashboard",
+    "hexaqueue_executors",
     "hexaqueue_github_runner",
     "hexaqueue_gitlab_runner",
     "hexaqueue_kueue",

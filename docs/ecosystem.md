@@ -88,6 +88,7 @@ flowchart TB
         end
 
         subgraph hq_runners["Runners & CI Drivers"]
+            hexaqueue_executors["-executors"]:::runner
             hexaqueue_github_runner["-github-runner"]:::runner
             hexaqueue_gitlab_runner["-gitlab-runner"]:::runner
             hexaqueue_kueue["-kueue"]:::runner
