@@ -8,6 +8,8 @@ Notes/Architectural Intent:
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.freetier import (
     CspFreeTierProfile,
@@ -19,6 +21,7 @@ from hexaqueue_core.domain.freetier import (
 from hexaqueue_core.domain.job import JobSpec
 
 
+@single_adapter_only
 class FreeTierGovernorPort(ABC):
     """Abstract port interface for Free-Tier quota governance."""
 
@@ -83,6 +86,7 @@ class FreeTierGovernorPort(ABC):
         raise NotImplementedError
 
 
+@single_adapter_only
 class FederatedFreeTierGovernorPort(ABC):
     """Abstract port interface for Multi-CSP Free-Tier mesh quota governance.
 

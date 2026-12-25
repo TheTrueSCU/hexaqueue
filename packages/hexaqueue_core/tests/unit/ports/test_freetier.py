@@ -8,6 +8,8 @@ Notes/Architectural Intent:
 import inspect
 from collections.abc import Sequence
 
+from hexastack_core.ports.composite import is_single_adapter_only
+
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.freetier import (
     LOCAL_FREE_TIER_PROFILE,
@@ -103,3 +105,9 @@ def test_federated_free_tier_governor_port_is_abstract() -> None:
 
     with pytest.raises(TypeError):
         FederatedFreeTierGovernorPort()  # ty: ignore[abstract-class-instantiation] # type: ignore[abstract]
+
+
+def test_freetier_governor_ports_are_single_adapter_only() -> None:
+    """Verify FreeTierGovernorPort and FederatedFreeTierGovernorPort forbid compositing."""
+    assert is_single_adapter_only(FreeTierGovernorPort) is True
+    assert is_single_adapter_only(FederatedFreeTierGovernorPort) is True

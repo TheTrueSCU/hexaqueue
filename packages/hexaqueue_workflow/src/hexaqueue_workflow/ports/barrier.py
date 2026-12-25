@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_workflow.domain.barrier import (
     BarrierPartition,
     BarrierResolutionSummary,
@@ -20,6 +22,7 @@ __all__ = [
 ]
 
 
+@single_adapter_only
 class SplitJoinBarrierPort(ABC):
     """Abstract port for dispatching partitions and awaiting join barrier synchronization."""
 

@@ -3,6 +3,7 @@
 import inspect
 
 import pytest
+from hexastack_core.ports.composite import is_single_adapter_only
 
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.ports.budget import (
@@ -60,3 +61,8 @@ def test_budget_accounting_port_abstract_methods() -> None:
     abstracts = BudgetAccountingPort.__abstractmethods__
     diff = expected.difference(abstracts)
     assert len(diff) == 0
+
+
+def test_budget_accounting_port_is_single_adapter_only() -> None:
+    """Verify BudgetAccountingPort forbids compositing."""
+    assert is_single_adapter_only(BudgetAccountingPort) is True

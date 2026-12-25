@@ -4,6 +4,11 @@ import inspect
 from collections.abc import AsyncIterator
 
 import pytest
+from hexastack_core.ports.composite import (
+    get_consolidator,
+    get_fail_fast,
+    ignore_results,
+)
 
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_worker.ports.telemetry import TelemetryEmitterPort
@@ -61,3 +66,9 @@ def test_telemetry_emitter_port_abstract_methods() -> None:
     abstracts = TelemetryEmitterPort.__abstractmethods__
     diff = expected.difference(abstracts)
     assert len(diff) == 0
+
+
+def test_telemetry_emitter_port_consolidators() -> None:
+    """Verify TelemetryEmitterPort declares resilient ignore_results on emit_pulse."""
+    assert get_consolidator(TelemetryEmitterPort, "emit_pulse") is ignore_results
+    assert get_fail_fast(TelemetryEmitterPort, "emit_pulse") is False
