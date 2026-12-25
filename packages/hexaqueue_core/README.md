@@ -56,4 +56,9 @@ graph TD
 ## 🔑 Key Responsibilities
 - **Domain Entities**: `JobSpec`, `TaskSpec`, `RunSpec`, `CollateralBundle`, `ResourceRequirements`, `WorkerRegistration`, `SliceReportPayload`.
 - **Lifecycle State Machines**: `JobState` (`SUBMITTED`, `BLOCKED`, `PENDING`, `PROVISIONING`, `RUNNING`, `CLEANUP`, `DONE`) and aggregated `RunState` roll-up.
-- **Hexagonal Ports & Adapters**: `ComputeResourcePort`, `PresignedStoragePort` (`OciPresignedStorageAdapter`), `StorageVolumePort`, `ExecutionRuntimePort`, `BudgetAccountingPort`, `CostRateModelPort`, `BastionAccessPort`.
+- **Hexagonal Ports & Adapters**: `ComputeResourcePort`, `PresignedStoragePort` (`OciPresignedStorageAdapter`), `StorageVolumePort`, `ExecutionRuntimePort`, `BudgetAccountingPort`, `CostRateModelPort`, `BastionAccessPort`, `PayloadCodecPort`.
+- **Safe Binary Payload Codecs & Negotiation** *(zero network `pickle`)*:
+  - `PayloadContentType` (`application/json`, `application/msgpack`, `application/vnd.apache.arrow.stream`, `application/octet-stream`), `ContentEncoding` (`identity`, `gzip`, `zstd`, `lz4`), and RFC 9110 `negotiate_content_type()` / `negotiate_content_encoding()` with transparent JSON fallback.
+  - `JsonPayloadCodec`, `MsgpackPayloadCodec` (with typed control-plane structs `WorkerHeartbeatStruct`, `SliceResultStruct`, `WorkerRegisterStruct`), and `ArrowIpcPayloadCodec`.
+  - Compression framing (`compress_payload`, `decompress_payload`, `is_encoding_available`) with a 512-byte threshold gate (`DEFAULT_COMPRESSION_THRESHOLD_BYTES`); optional `zstandard` and `lz4.frame` codecs are loaded via `optional_dependency` / `require_dependency`.
+  - `CodecRegistry` for header-driven `encode_for_accept()` / `decode_request()` dispatch.
