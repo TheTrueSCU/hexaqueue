@@ -14,6 +14,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_core.domain.settings import (
     ClusterSettingRecord,
     ResolvedNamespaceSettings,
@@ -29,6 +31,7 @@ __all__ = [
 ]
 
 
+@single_adapter_only
 class ClusterSettingsPort(ABC):
     """Abstract port for durable, precedence-aware cluster settings storage.
 

@@ -8,9 +8,12 @@ Notes/Architectural Intent:
 
 from abc import ABC, abstractmethod
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_cli.domain.contexts import ClusterContext, ContextsConfig
 
 
+@single_adapter_only
 class ContextStorePort(ABC):
     """Abstract port for loading and saving workstation cluster contexts."""
 

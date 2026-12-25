@@ -10,11 +10,14 @@ Notes/Architectural Intent:
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_core.domain.coordination import LeaderLease
 
 LeaderLifecycleCallback = Callable[[str], None]
 
 
+@single_adapter_only
 class LeaderElectionPort(ABC):
     """Abstract port for distributed leader election and lease coordination.
 

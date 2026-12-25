@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from hexastack_core.ports.composite import is_single_adapter_only
 
 from hexaqueue_core.adapters.settings.in_memory import InMemoryClusterSettingsAdapter
 from hexaqueue_core.domain.settings import (
@@ -10,6 +11,7 @@ from hexaqueue_core.domain.settings import (
     SettingSource,
     SettingsPrecedenceMode,
 )
+from hexaqueue_core.ports.settings import ClusterSettingsPort
 
 
 @pytest.mark.asyncio
@@ -63,3 +65,8 @@ async def test_cluster_settings_port_save_resolve_and_reset(
     after_reset = await port.resolve_namespace("intake", env_defaults)
     assert after_reset.has_persisted_override is False
     assert after_reset.source == SettingSource.ENV
+
+
+def test_cluster_settings_port_is_single_adapter_only() -> None:
+    """Verify ClusterSettingsPort forbids compositing."""
+    assert is_single_adapter_only(ClusterSettingsPort) is True

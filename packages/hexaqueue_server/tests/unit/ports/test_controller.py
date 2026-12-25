@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import pytest
+from hexastack_core.ports.composite import is_single_adapter_only
 
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import (
@@ -225,3 +226,8 @@ async def test_scheduler_controller_port_concrete_implementation() -> None:
     rewind = await controller.rewind_run("r1", ["j1"])
     rewound_cnt = len(rewind.rewound_job_ids)
     assert rewound_cnt == 1
+
+
+def test_scheduler_controller_port_is_single_adapter_only() -> None:
+    """Verify SchedulerControllerPort forbids compositing."""
+    assert is_single_adapter_only(SchedulerControllerPort) is True

@@ -3,6 +3,8 @@
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.lifecycle import TerminalOutcome
 from hexaqueue_core.domain.node import ComputeNodeProfile
@@ -17,6 +19,7 @@ from hexaqueue_server.domain.models import RunStatusReport, RunSubmission
 from hexaqueue_server.domain.placement import PlacementDecision
 
 
+@single_adapter_only
 class SchedulerControllerPort(ABC):
     """Abstract port for pipeline submission, scheduling coordination, and status reporting."""
 

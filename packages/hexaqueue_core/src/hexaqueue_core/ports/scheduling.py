@@ -10,10 +10,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.scheduling import SchedulingDecision
 
 
+@single_adapter_only
 class BatchSchedulerPort(ABC):
     """Abstract port interface for batch scheduler implementations."""
 

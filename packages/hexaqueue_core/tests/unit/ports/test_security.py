@@ -3,6 +3,13 @@
 import inspect
 
 import pytest
+from hexastack_core.ports.composite import (
+    concat_lists,
+    get_consolidator,
+    get_fail_fast,
+    ignore_results,
+    is_single_adapter_only,
+)
 
 from hexaqueue_core.ports.security import (
     BoundaryAuditLoggerPort,
@@ -82,3 +89,15 @@ def test_boundary_audit_logger_port_abstract_methods() -> None:
     abstracts = BoundaryAuditLoggerPort.__abstractmethods__
     diff = expected.difference(abstracts)
     assert len(diff) == 0
+
+
+def test_security_port_composite_contracts() -> None:
+    """Verify single-adapter and consolidator contracts on security ports."""
+    assert is_single_adapter_only(WorkloadIdentityPort) is True
+    assert is_single_adapter_only(EnvelopeEncryptionPort) is True
+    assert get_consolidator(BoundaryAuditLoggerPort, "log_access") is ignore_results
+    assert get_fail_fast(BoundaryAuditLoggerPort, "log_access") is False
+    assert (
+        get_consolidator(BoundaryAuditLoggerPort, "get_recent_records") is concat_lists
+    )
+    assert get_fail_fast(BoundaryAuditLoggerPort, "get_recent_records") is False

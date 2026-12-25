@@ -3,6 +3,7 @@
 import inspect
 
 import pytest
+from hexastack_core.ports.composite import is_single_adapter_only
 
 from hexaqueue_core.domain.coordination import LeaderLease
 from hexaqueue_core.ports.coordination import LeaderElectionPort
@@ -69,3 +70,8 @@ async def test_leader_election_port_renew_lease_and_callbacks() -> None:
         ("sync_elected", "node-1"),
         ("sync_deposed", "node-1"),
     ]
+
+
+def test_leader_election_port_is_single_adapter_only() -> None:
+    """Verify LeaderElectionPort forbids compositing."""
+    assert is_single_adapter_only(LeaderElectionPort) is True

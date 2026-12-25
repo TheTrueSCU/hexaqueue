@@ -8,6 +8,8 @@ Notes/Architectural Intent:
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
+from hexastack_core.ports.composite import consolidate, ignore_results
+
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
 
@@ -15,6 +17,7 @@ class TelemetryEmitterPort(ABC):
     """Abstract port for collecting and broadcasting worker node telemetry."""
 
     @abstractmethod
+    @consolidate(ignore_results, fail_fast=False)
     async def emit_pulse(self, pulse: NodeTelemetryPulse) -> None:
         """Publish a telemetry pulse.
 

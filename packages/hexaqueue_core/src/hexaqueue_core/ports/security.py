@@ -9,6 +9,12 @@ Notes/Architectural Intent:
 from abc import ABC, abstractmethod
 from typing import Self
 
+from hexastack_core.ports.composite import (
+    concat_lists,
+    consolidate,
+    ignore_results,
+    single_adapter_only,
+)
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hexaqueue_core.domain.collateral import CollateralBundle, CollateralState
@@ -66,6 +72,7 @@ class SecurityQuarantinePort(ABC):
         """
 
 
+@single_adapter_only
 class WorkloadIdentityPort(ABC):
     """Port interface for SPIFFE / SPIRE workload identity attestation."""
 
@@ -123,6 +130,7 @@ class SpiffeAuthorizerPort(ABC):
         """
 
 
+@single_adapter_only
 class EnvelopeEncryptionPort(ABC):
     """Port interface for envelope encryption with Data Encryption Keys (DEKs)."""
 
@@ -160,6 +168,7 @@ class BoundaryAuditLoggerPort(ABC):
     """Port interface for immutable boundary access audit logging."""
 
     @abstractmethod
+    @consolidate(ignore_results, fail_fast=False)
     async def log_access(self, record: BoundaryAuditRecord) -> None:
         """Record an immutable access event for security audit and SIEM forwarding.
 
@@ -168,6 +177,7 @@ class BoundaryAuditLoggerPort(ABC):
         """
 
     @abstractmethod
+    @consolidate(concat_lists, fail_fast=False)
     async def get_recent_records(self, limit: int = 100) -> list[BoundaryAuditRecord]:
         """Retrieve recent audit access records for diagnostic query and audit trail verification.
 

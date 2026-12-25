@@ -10,6 +10,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from datetime import datetime
 
+from hexastack_core.ports.composite import single_adapter_only
+
 from hexaqueue_server.domain.callbacks import (
     CallbackDeliveryResult,
     CallbackOutboxRecord,
@@ -17,6 +19,7 @@ from hexaqueue_server.domain.callbacks import (
 )
 
 
+@single_adapter_only
 class CallbackOutboxPort(ABC):
     """Persistent outbox and PR correlation registry for async CI callbacks."""
 

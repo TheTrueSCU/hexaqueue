@@ -8,6 +8,7 @@ Notes/Architectural Intent:
 
 from abc import ABC, abstractmethod
 
+from hexastack_core.ports.composite import single_adapter_only
 from pydantic import BaseModel, ConfigDict, Field
 
 from hexaqueue_core.domain.budget import TenantAccount
@@ -75,6 +76,7 @@ class CostRateModelPort(ABC):
         """
 
 
+@single_adapter_only
 class BudgetAccountingPort(ABC):
     """Abstract port interface for two-phase budget reservations and credit balance tracking."""
 
