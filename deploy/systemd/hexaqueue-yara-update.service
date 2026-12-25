@@ -1,0 +1,11 @@
+[Unit]
+Description=Update YARA-Forge core rules for Hexaqueue
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Environment=HEXAQUEUE_YARA_RULES_DIR=/home/ubuntu/.config/hexaqueue/yara-rules
+Environment=HEXAQUEUE_REPO_DIR=/home/ubuntu/hexaqueue
+ExecStart=/bin/bash /home/ubuntu/hexaqueue/deploy/scripts/update_yara_rules.sh
