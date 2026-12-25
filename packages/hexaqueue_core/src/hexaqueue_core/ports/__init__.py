@@ -11,6 +11,9 @@ from hexaqueue_core.ports.budget import (
     CostRate,
     CostRateModelPort,
 )
+from hexaqueue_core.ports.codec import (
+    PayloadCodecPort,
+)
 from hexaqueue_core.ports.coordination import (
     LeaderElectionPort,
     LeaderLifecycleCallback,
@@ -88,6 +91,7 @@ __all__ = [
     "LogChunk",
     "LogStreamPort",
     "NodeCapacity",
+    "PayloadCodecPort",
     "PresignedStoragePort",
     "ProcessExecutionResult",
     "SchedulerExplainabilityPort",
