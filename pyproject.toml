@@ -23,6 +23,7 @@ members = [
 [tool.uv.sources]
 hexaqueue = { workspace = true }
 hexaqueue-cli = { workspace = true }
+hexaqueue-client = { workspace = true }
 hexaqueue-collateral = { workspace = true }
 hexaqueue-core = { workspace = true }
 hexaqueue-dashboard = { workspace = true }
@@ -203,6 +204,7 @@ ignore = [
 known-first-party = [
     "hexaqueue",
     "hexaqueue_cli",
+    "hexaqueue_client",
     "hexaqueue_collateral",
     "hexaqueue_core",
     "hexaqueue_dashboard",
