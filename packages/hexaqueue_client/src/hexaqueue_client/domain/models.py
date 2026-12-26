@@ -35,6 +35,8 @@ class ClientConfig:
 
     base_url: str = "http://localhost:8000"
     api_token: str | None = None
+    user_id: str | None = None
+    elevate: bool = False
     timeout_seconds: float = 30.0
     prefer_msgpack: bool = False
     enable_compression: bool = False

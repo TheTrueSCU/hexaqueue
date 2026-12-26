@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import httpx
 import typer
 from rich.console import Console
 from rich.table import Table
 
 from hexaqueue_cli.domain.session import resolve_active_context
+from hexaqueue_client import (
+    ClientConfig,
+    ClientResponseError,
+    HexaqueueClientError,
+    HttpHexaqueueClient,
+)
 
 app = typer.Typer(
     name="team",
@@ -17,10 +22,10 @@ app = typer.Typer(
 console = Console()
 
 
-def _client_config(
+def _build_client(
     context: str | None, url: str | None, admin: bool
-) -> tuple[str, dict[str, str]]:
-    """Resolve base URL and auth headers from active CLI context."""
+) -> HttpHexaqueueClient:
+    """Construct a configured ``HttpHexaqueueClient`` from active CLI context."""
     active_ctx = resolve_active_context(context)
     resolved_url = (
         url.rstrip("/")
@@ -32,15 +37,30 @@ def _client_config(
             "[bold red]Error:[/] No controller URL resolved. Run 'hq auth login' or pass --url."
         )
         raise typer.Exit(code=1)
-    headers: dict[str, str] = {}
-    if active_ctx is not None:
-        if active_ctx.user_id:
-            headers["X-Hexaqueue-User"] = active_ctx.user_id
-        if active_ctx.token is not None:
-            headers["Authorization"] = f"Bearer {active_ctx.token.get_secret_value()}"
-    if admin:
-        headers["X-Hexaqueue-Elevate"] = "true"
-    return resolved_url, headers
+    token = (
+        active_ctx.token.get_secret_value()
+        if active_ctx is not None and active_ctx.token is not None
+        else None
+    )
+    user_id = active_ctx.user_id if active_ctx is not None else None
+    return HttpHexaqueueClient(
+        ClientConfig(
+            base_url=resolved_url,
+            api_token=token,
+            user_id=user_id,
+            elevate=admin,
+            timeout_seconds=15.0,
+        )
+    )
+
+
+def _handle_client_error(exc: HexaqueueClientError) -> None:
+    """Render a client error consistently and exit non-zero."""
+    if isinstance(exc, ClientResponseError):
+        console.print(f"[bold red]Error {exc.status_code}:[/] {exc.message}")
+    else:
+        console.print(f"[bold red]Error:[/] {exc}")
+    raise typer.Exit(code=1)
 
 
 @app.command("list")
@@ -50,12 +70,12 @@ def list_teams_cmd(
     admin: bool = typer.Option(False, "--admin"),
 ) -> None:
     """List teams accessible to the current user (all teams with --admin)."""
-    base_url, headers = _client_config(context, url, admin)
-    resp = httpx.get(f"{base_url}/v1/teams", headers=headers, timeout=15.0)
-    if resp.is_error:
-        console.print(f"[bold red]Error {resp.status_code}:[/] {resp.text}")
-        raise typer.Exit(code=1)
-    teams = resp.json()
+    try:
+        with _build_client(context, url, admin) as client:
+            teams = client.list_teams()
+    except HexaqueueClientError as exc:
+        _handle_client_error(exc)
+        return
     table = Table(title="Teams")
     table.add_column("Team ID", style="cyan")
     table.add_column("Name")
@@ -77,14 +97,16 @@ def show_team_cmd(
     admin: bool = typer.Option(False, "--admin"),
 ) -> None:
     """Show team metadata and member list."""
-    base_url, headers = _client_config(context, url, admin)
-    resp = httpx.get(f"{base_url}/v1/teams/{team_id}", headers=headers, timeout=15.0)
-    if resp.is_error:
-        console.print(f"[bold red]Error {resp.status_code}:[/] {resp.text}")
-        raise typer.Exit(code=1)
-    data = resp.json()
-    team = data.get("team", {})
-    members = data.get("members", [])
+    try:
+        with _build_client(context, url, admin) as client:
+            data = client.get_team(team_id)
+    except HexaqueueClientError as exc:
+        _handle_client_error(exc)
+        return
+    team_raw = data.get("team", {})
+    team = team_raw if isinstance(team_raw, dict) else {}
+    members_raw = data.get("members", [])
+    members = members_raw if isinstance(members_raw, list) else []
     console.print(f"[bold cyan]{team.get('team_id')}[/] — {team.get('name')}")
     if team.get("description"):
         console.print(f"[dim]{team['description']}[/dim]")
@@ -92,7 +114,11 @@ def show_team_cmd(
     table.add_column("Principal", style="green")
     table.add_column("Role")
     for member in members:
-        table.add_row(str(member.get("principal_id", "")), str(member.get("role", "")))
+        if isinstance(member, dict):
+            table.add_row(
+                str(member.get("principal_id", "")),
+                str(member.get("role", "")),
+            )
     console.print(table)
 
 
@@ -105,16 +131,12 @@ def create_team_cmd(
     url: str | None = typer.Option(None, "--url", "-u"),
 ) -> None:
     """Create a team (requires admin/operator privileges)."""
-    base_url, headers = _client_config(context, url, admin=True)
-    resp = httpx.post(
-        f"{base_url}/v1/teams",
-        json={"team_id": team_id, "name": name, "description": description},
-        headers=headers,
-        timeout=15.0,
-    )
-    if resp.is_error:
-        console.print(f"[bold red]Error {resp.status_code}:[/] {resp.text}")
-        raise typer.Exit(code=1)
+    try:
+        with _build_client(context, url, admin=True) as client:
+            client.create_team(team_id, name=name, description=description)
+    except HexaqueueClientError as exc:
+        _handle_client_error(exc)
+        return
     console.print(f"[bold green]✓[/] Created team [cyan]{team_id}[/] ({name}).")
 
 
@@ -125,11 +147,12 @@ def delete_team_cmd(
     url: str | None = typer.Option(None, "--url", "-u"),
 ) -> None:
     """Delete a team and its memberships (requires admin/operator privileges)."""
-    base_url, headers = _client_config(context, url, admin=True)
-    resp = httpx.delete(f"{base_url}/v1/teams/{team_id}", headers=headers, timeout=15.0)
-    if resp.is_error:
-        console.print(f"[bold red]Error {resp.status_code}:[/] {resp.text}")
-        raise typer.Exit(code=1)
+    try:
+        with _build_client(context, url, admin=True) as client:
+            client.delete_team(team_id)
+    except HexaqueueClientError as exc:
+        _handle_client_error(exc)
+        return
     console.print(f"[bold green]✓[/] Deleted team [cyan]{team_id}[/].")
 
 
@@ -149,16 +172,12 @@ def add_member_cmd(
     if norm_role not in {"lead", "member"}:
         console.print("[bold red]Error:[/] --role must be 'lead' or 'member'.")
         raise typer.Exit(code=1)
-    base_url, headers = _client_config(context, url, admin)
-    resp = httpx.put(
-        f"{base_url}/v1/teams/{team_id}/members/{principal_id}",
-        json={"role": norm_role},
-        headers=headers,
-        timeout=15.0,
-    )
-    if resp.is_error:
-        console.print(f"[bold red]Error {resp.status_code}:[/] {resp.text}")
-        raise typer.Exit(code=1)
+    try:
+        with _build_client(context, url, admin) as client:
+            client.set_team_member(team_id, principal_id, role=norm_role)
+    except HexaqueueClientError as exc:
+        _handle_client_error(exc)
+        return
     console.print(
         f"[bold green]✓[/] Set [cyan]{principal_id}[/] as [bold]{norm_role}[/] in team [cyan]{team_id}[/]."
     )
@@ -173,15 +192,12 @@ def remove_member_cmd(
     admin: bool = typer.Option(False, "--admin"),
 ) -> None:
     """Remove a member from a team."""
-    base_url, headers = _client_config(context, url, admin)
-    resp = httpx.delete(
-        f"{base_url}/v1/teams/{team_id}/members/{principal_id}",
-        headers=headers,
-        timeout=15.0,
-    )
-    if resp.is_error:
-        console.print(f"[bold red]Error {resp.status_code}:[/] {resp.text}")
-        raise typer.Exit(code=1)
+    try:
+        with _build_client(context, url, admin) as client:
+            client.remove_team_member(team_id, principal_id)
+    except HexaqueueClientError as exc:
+        _handle_client_error(exc)
+        return
     console.print(
         f"[bold green]✓[/] Removed [cyan]{principal_id}[/] from team [cyan]{team_id}[/]."
     )

@@ -101,3 +101,75 @@ def test_http_client_msgpack_and_connection_error() -> None:
         err_client.get_job("x")
     err_httpx.close()
     assert json.loads(b'{"a": 1}') == {"a": 1}
+
+
+def test_http_client_cqrs_and_team_crud() -> None:
+    """HttpHexaqueueClient dispatches CQRS queries/commands and team CRUD endpoints."""
+    from hexaqueue_core.domain.cqrs import (
+        CancelJobCommand,
+        CancelRunCommand,
+        GetJobQuery,
+        GetRunStatusQuery,
+        ListJobsQuery,
+        ListRunsQuery,
+    )
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/jobs/remote-123" and request.method == "GET":
+            return httpx.Response(
+                200, json={"job_id": "remote-123", "state": "COMPLETED"}
+            )
+        if path == "/v1/jobs/remote-123/cancel" and request.method == "POST":
+            return httpx.Response(200, json={"cancelled": True})
+        if path == "/v1/jobs" and request.method == "GET":
+            return httpx.Response(200, json=[{"job_id": "remote-123"}])
+        if path == "/v1/runs/run-99" and request.method == "GET":
+            return httpx.Response(200, json={"run_id": "run-99", "state": "RUNNING"})
+        if path == "/v1/runs/run-99/cancel" and request.method == "POST":
+            return httpx.Response(200, json={"cancelled": True})
+        if path == "/v1/runs" and request.method == "GET":
+            return httpx.Response(200, json=[{"run_id": "run-99"}])
+        if path == "/v1/teams" and request.method == "POST":
+            return httpx.Response(201, json={"team_id": "ml"})
+        if path == "/v1/teams/ml" and request.method == "GET":
+            return httpx.Response(200, json={"team": {"team_id": "ml"}, "members": []})
+        if path == "/v1/teams/ml/members/alice" and request.method == "PUT":
+            return httpx.Response(200, json={"role": "lead"})
+        if path == "/v1/teams/ml/members/alice" and request.method == "DELETE":
+            return httpx.Response(200, json={"removed": True})
+        if path == "/v1/teams/ml" and request.method == "DELETE":
+            return httpx.Response(200, json={"deleted": True})
+        return httpx.Response(404, text=path)
+
+    from typing import Any
+
+    httpx_client = httpx.Client(transport=httpx.MockTransport(_handler))
+    client = HttpHexaqueueClient(
+        ClientConfig(base_url="http://hq.local:8000", user_id="admin", elevate=True),
+        client=httpx_client,
+    )
+    job_res: Any = client.execute_query(GetJobQuery(job_id="remote-123"))
+    run_res: Any = client.execute_query(GetRunStatusQuery(run_id="run-99"))
+    assert job_res.state == "COMPLETED"
+    assert run_res.state == "RUNNING"
+    assert client.execute_query(ListJobsQuery(run_id="run-99")) == [
+        {"job_id": "remote-123"}
+    ]
+    assert client.execute_query(ListRunsQuery()) == [{"run_id": "run-99"}]
+    assert client.execute_command(CancelJobCommand(job_id="remote-123")) is True
+    assert client.execute_command(CancelRunCommand(run_id="run-99")) == {
+        "cancelled": True
+    }
+
+    with pytest.raises(TypeError, match="Unsupported CQRS query"):
+        client.execute_query(object())
+    with pytest.raises(TypeError, match="Unsupported CQRS command"):
+        client.execute_command(object())
+
+    assert client.create_team("ml", name="ML")["team_id"] == "ml"
+    assert client.get_team("ml")["team"] == {"team_id": "ml"}
+    assert client.set_team_member("ml", "alice", role="lead")["role"] == "lead"
+    assert client.remove_team_member("ml", "alice")["removed"] is True
+    assert client.delete_team("ml")["deleted"] is True
+    httpx_client.close()

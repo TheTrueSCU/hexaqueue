@@ -19,6 +19,14 @@ from hexaqueue_client.domain.models import (
 from hexaqueue_client.ports.client import HexaqueueClientPort
 from hexaqueue_core.adapters.codec import CodecRegistry
 from hexaqueue_core.domain.codec import ContentEncoding, PayloadContentType
+from hexaqueue_core.domain.cqrs import (
+    CancelJobCommand,
+    CancelRunCommand,
+    GetJobQuery,
+    GetRunStatusQuery,
+    ListJobsQuery,
+    ListRunsQuery,
+)
 
 
 class HttpHexaqueueClient(HexaqueueClientPort):
@@ -51,6 +59,10 @@ class HttpHexaqueueClient(HexaqueueClientPort):
         default_headers: dict[str, str] = {"User-Agent": "hexaqueue-client"}
         if self._config.api_token:
             default_headers["Authorization"] = f"Bearer {self._config.api_token}"
+        if self._config.user_id:
+            default_headers["X-Hexaqueue-User"] = self._config.user_id
+        if self._config.elevate:
+            default_headers["X-Hexaqueue-Elevate"] = "true"
         self._client = client or httpx.Client(
             base_url=self._base_url,
             timeout=self._config.timeout_seconds,
@@ -183,6 +195,100 @@ class HttpHexaqueueClient(HexaqueueClientPort):
         if isinstance(data, dict) and isinstance(data.get("teams"), list):
             return [item for item in data["teams"] if isinstance(item, dict)]
         return []
+
+    def get_team(self, team_id: str) -> dict[str, object]:
+        """Fetch team metadata and members via ``GET /v1/teams/{team_id}``."""
+        data = self._request("GET", f"/v1/teams/{team_id}")
+        return data if isinstance(data, dict) else {}
+
+    def create_team(
+        self,
+        team_id: str,
+        *,
+        name: str,
+        description: str = "",
+    ) -> dict[str, object]:
+        """Create a team via ``POST /v1/teams``."""
+        data = self._request(
+            "POST",
+            "/v1/teams",
+            payload={"team_id": team_id, "name": name, "description": description},
+        )
+        return data if isinstance(data, dict) else {}
+
+    def delete_team(self, team_id: str) -> dict[str, object]:
+        """Delete a team via ``DELETE /v1/teams/{team_id}``."""
+        data = self._request("DELETE", f"/v1/teams/{team_id}")
+        return data if isinstance(data, dict) else {}
+
+    def set_team_member(
+        self,
+        team_id: str,
+        principal_id: str,
+        *,
+        role: str = "member",
+    ) -> dict[str, object]:
+        """Add or update a team member via ``PUT /v1/teams/{team_id}/members/{principal_id}``."""
+        data = self._request(
+            "PUT",
+            f"/v1/teams/{team_id}/members/{principal_id}",
+            payload={"role": role},
+        )
+        return data if isinstance(data, dict) else {}
+
+    def remove_team_member(
+        self,
+        team_id: str,
+        principal_id: str,
+    ) -> dict[str, object]:
+        """Remove a team member via ``DELETE /v1/teams/{team_id}/members/{principal_id}``."""
+        data = self._request(
+            "DELETE",
+            f"/v1/teams/{team_id}/members/{principal_id}",
+        )
+        return data if isinstance(data, dict) else {}
+
+    def execute_query(self, query: object) -> object:
+        """Dispatch a canonical ``hexaqueue_core.domain.cqrs`` query over HTTP.
+
+        Args:
+            query: Instance of ``GetJobQuery``, ``GetRunStatusQuery``,
+                ``ListJobsQuery``, or ``ListRunsQuery``.
+
+        Returns:
+            Typed status DTO or raw JSON/MessagePack list response.
+
+        Raises:
+            TypeError: If ``query`` is not a supported CQRS query model.
+        """
+        if isinstance(query, GetJobQuery):
+            return self.get_job(query.job_id)
+        if isinstance(query, GetRunStatusQuery):
+            return self.get_run(query.run_id)
+        if isinstance(query, ListJobsQuery):
+            path = f"/v1/jobs?run_id={query.run_id}" if query.run_id else "/v1/jobs"
+            return self._request("GET", path)
+        if isinstance(query, ListRunsQuery):
+            return self._request("GET", "/v1/runs")
+        raise TypeError(f"Unsupported CQRS query type: {type(query).__name__}")
+
+    def execute_command(self, command: object) -> object:
+        """Dispatch a canonical ``hexaqueue_core.domain.cqrs`` command over HTTP.
+
+        Args:
+            command: Instance of ``CancelJobCommand`` or ``CancelRunCommand``.
+
+        Returns:
+            Boolean cancellation outcome or controller response dictionary.
+
+        Raises:
+            TypeError: If ``command`` is not a supported CQRS command model.
+        """
+        if isinstance(command, CancelJobCommand):
+            return self.cancel_job(command.job_id)
+        if isinstance(command, CancelRunCommand):
+            return self._request("POST", f"/v1/runs/{command.run_id}/cancel")
+        raise TypeError(f"Unsupported CQRS command type: {type(command).__name__}")
 
     def close(self) -> None:
         """Close the underlying ``httpx.Client`` if owned by this instance."""
