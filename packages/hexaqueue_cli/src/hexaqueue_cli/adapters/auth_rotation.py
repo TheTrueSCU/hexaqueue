@@ -16,6 +16,13 @@ import httpx
 from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 from pydantic import SecretStr
 
+from hexaqueue_client import (
+    ClientConfig,
+    ClientConnectionError,
+    ClientResponseError,
+    HttpHexaqueueClient,
+)
+
 try:
     import oracledb
 except ImportError:
@@ -61,28 +68,37 @@ def rotate_password_online(
         ValueError: If the dashboard rejects the credentials or request.
     """
     base_url = dashboard_url.rstrip("/")
+    httpx_client = httpx.Client(
+        base_url=base_url,
+        timeout=timeout,
+        transport=transport,
+    )
     try:
-        with httpx.Client(
-            base_url=base_url,
-            timeout=timeout,
-            transport=transport,
-        ) as client:
-            response = client.post(
-                "/dashboard/auth/rotate-password",
-                json={
-                    "username": username,
-                    "current_secret": current_secret.get_secret_value(),
-                    "new_secret": new_secret.get_secret_value(),
-                },
+        with httpx_client:
+            sdk = HttpHexaqueueClient(
+                ClientConfig(base_url=base_url, timeout_seconds=timeout),
+                client=httpx_client,
             )
-    except httpx.HTTPError as exc:
+            sdk.rotate_password(
+                username,
+                current_secret.get_secret_value(),
+                new_secret.get_secret_value(),
+            )
+    except ClientConnectionError as exc:
         raise ConnectionError(f"Dashboard unreachable at {base_url}: {exc}") from exc
+    except ClientResponseError as exc:
+        detail = exc.message
+        try:
+            import json
 
-    if response.is_error:
-        detail = _extract_error_detail(response)
+            parsed = json.loads(exc.message)
+            if isinstance(parsed, dict) and "detail" in parsed:
+                detail = str(parsed["detail"])
+        except ValueError:
+            pass
         raise ValueError(
-            f"Dashboard rejected password rotation (HTTP {response.status_code}): {detail}"
-        )
+            f"Dashboard rejected password rotation (HTTP {exc.status_code}): {detail}"
+        ) from exc
     return f"Rotated password for '{username}' via {base_url}"
 
 
