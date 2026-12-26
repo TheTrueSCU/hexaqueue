@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## v0.18.0 (2026-12-26)
+
+### `hexaqueue-client` SDK (Sync + Async), Full Workspace Realignment & HTTP Codec Negotiation
+
+* **Typed Python Client SDK (`hexaqueue_client`, `#431`, `#432`, `#434`)**:
+  * Introduced `hexaqueue-client` with `ClientConfig`, typed DTOs, `HexaqueueClientPort`, `InMemoryHexaqueueClient`, and `CodecRegistry` / CQRS (`execute_query`, `execute_command`) integration.
+  * Extracted shared non-I/O protocol logic into `HttpClientCore` (`adapters/http_base.py`) so `HttpHexaqueueClient` (sync) and `AsyncHttpHexaqueueClient` (async) stay strictly aligned on headers, framing, error mapping, and DTO parsing.
+  * Added `login()`, `auth_me()`, and `rotate_password()` to `HttpHexaqueueClient` (`#432`) and exposed the `hexaqueue[client]` umbrella extra.
+* **Workspace-Wide Client Realignment (`#431`, `#432`, `#433`, `#436`)**:
+  * Migrated `hexaqueue-executors` (`HttpExecutorTransport`), `hexaqueue-cli` (team commands, `auth_rotation.py`, `commands/auth.py`), `pytest-hexaqueue` (`cancel_run_sync()` + async dispatch methods; raw tarball upload stays streaming), and `hexaqueue-dashboard` (`_delegate_login_to_controller()`) onto `hexaqueue-client`.
+  * Added pure-stdlib PEP 562 lazy re-export helper (`pytest_hexaqueue._lazy`) so loading the `pytest11` entry point defers `hexaqueue_core`/`hexastack_core` imports until needed (`#433`).
+* **Server/Worker Codec Negotiation & CI Stability (`#430`, `#435`)**:
+  * Added HTTP codec negotiation helpers for `hexaqueue-server` (`codec_negotiation.py`) and `hexaqueue-worker` (`codec_client.py`) (`#430`).
+  * Fixed the `ci-finalize` timeout race in `.github/actions/finalize-async/action.yml` (`poll-timeout-seconds: 1200`) and `.github/workflows/ci.yml` so slow `E2E` runs no longer deadlock `ci-success` (`#435`).
+
 ## v0.17.0 (2026-12-25)
 
 ### `hexaqueue-executors`, Binary Payload Codecs, ClamAV + YARA-X Scanning & Office Demos
