@@ -1,6 +1,6 @@
 [project]
 name = "hexaqueue-executors"
-version = "0.16.1"
+version = "0.17.0"
 description = "Drop-in distributed executors (concurrent.futures, joblib, DuckDB, Polars, Optuna) backed by Hexaqueue"
 readme = "README.md"
 license = "Apache-2.0"
@@ -9,7 +9,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "hexaqueue-core>=0.16.1",
+    "hexaqueue-core>=0.17.0",
 ]
 
 [project.optional-dependencies]

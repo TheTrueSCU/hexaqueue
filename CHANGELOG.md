@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v0.17.0 (2026-12-25)
+
+### `hexaqueue-executors`, Binary Payload Codecs, ClamAV + YARA-X Scanning & Office Demos
+
+* **Drop-In Distributed Executors (`hexaqueue_executors`, `#125`–`#129`, `#427`, `#428`)**:
+  * Introduced `hexaqueue-executors` (zero heavy core dependencies) with `HexaqueueExecutor` (PEP 3148 `concurrent.futures.Executor`), `HttpExecutorTransport` (stdlib `urllib.request`), and hermetic `InMemoryExecutorTransport`.
+  * Added optional lazy-loaded adapters via `require_dependency(...)`: `HexaqueueJoblibBackend` / `register_backend()` (`[joblib]`), `HexaqueueStudyRunner` (`[optuna]`), `HexaqueueDuckDBExecutor` (`[duckdb]`), and `HexaqueuePolarsExecutor` (`[polars]`).
+  * Added umbrella extras (`hexaqueue[executors]`, `joblib`, `optuna`, `duckdb`, `polars`, `all`), compatibility matrix & drop-in examples in `packages/hexaqueue_executors/README.md`, and mirrored `docs/ecosystem.md`.
+* **Negotiated Binary Payload Codecs (`hexaqueue_core`, `#231`, `#426`)**:
+  * Added `PayloadCodecPort`, `PayloadContentType` (`application/json`, `application/msgpack`, `application/vnd.apache.arrow.stream`), RFC 9110 `negotiate_content_type()` / `negotiate_content_encoding()` with JSON fallback, `JsonPayloadCodec`, `MsgpackPayloadCodec` (typed control-plane structs, zero network `pickle`), `ArrowIpcPayloadCodec`, threshold-gated compression framing (`gzip`, optional `zstd`/`lz4`), and `CodecRegistry`.
+  * Removed nested `[tool.pytest.ini_options]` from `hexaqueue_core` and `hexaqueue_executors` and added `_normalize_nodeid_for_cwd()` in `pytest-hexaqueue` (`#427`) so single-package cloud slices always emit repo-relative node IDs.
+* **Security Scanning, Pool-Scoped Fair-Share & Cluster Auth (`hexaqueue_scanner`, `hexaqueue_server`, `hexaqueue_dashboard`, `#407`–`#425`)**:
+  * Paired ClamAV daemon with YARA-X in the default security port (`#417`, `#419`, `#422`) and added weekly YARA-Forge rules update script and timer (`#425`).
+  * Enforced pool-scoped fair-share in job leasing with benchmarks (`#418`), adopted `@single_adapter_only` / `@consolidate` port contracts (`#424`), and bumped `hexastack` to `0.15.0` (`#423`) and `hexaqual` to `0.17.1` (`#406`, `#410`).
+  * Mounted `/auth` routes directly on `hexaqueue-server` with Dashboard delegation (`#407`, `#411`), added workstation self-service & `#408`/`#409` fixes (`#412`), shipped **"A Day in the Office"** Ch 0–6 split-view demos (`#410`, `#414`), 2×2 cross-surface E2E parity matrix (`#413`), and expanded Hypothesis property tests (`#415`, `#416`).
+
 ## v0.16.1 (2026-12-22)
 
 ### Teams Dashboard Tab, Collateral Hydration Hygiene & Stabilization
