@@ -173,3 +173,28 @@ def test_http_client_cqrs_and_team_crud() -> None:
     assert client.remove_team_member("ml", "alice")["removed"] is True
     assert client.delete_team("ml")["deleted"] is True
     httpx_client.close()
+
+
+def test_http_client_auth_endpoints() -> None:
+    """HttpHexaqueueClient supports login, auth_me, and rotate_password."""
+
+    def _auth_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/auth/login" and request.method == "POST":
+            return httpx.Response(200, json={"token": "jwt-123", "user_id": "alice"})
+        if path == "/auth/me" and request.method == "GET":
+            return httpx.Response(200, json={"user_id": "alice", "roles": ["admin"]})
+        if path == "/dashboard/auth/rotate-password" and request.method == "POST":
+            return httpx.Response(200, json={"rotated": True})
+        return httpx.Response(404, text=path)
+
+    httpx_client = httpx.Client(transport=httpx.MockTransport(_auth_handler))
+    client = HttpHexaqueueClient(
+        ClientConfig(base_url="http://hq.local:8000", api_token="jwt-123"),
+        client=httpx_client,
+    )
+    login_res = client.login("alice", "pw", device_label="laptop", os_name="linux")
+    assert login_res["token"] == "jwt-123"
+    assert client.auth_me()["user_id"] == "alice"
+    assert client.rotate_password("alice", "old", "new")["rotated"] is True
+    httpx_client.close()

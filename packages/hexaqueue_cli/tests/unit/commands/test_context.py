@@ -93,6 +93,20 @@ def test_auth_login_password_and_fail_closed(
         def __exit__(self, *args: object) -> None:
             pass
 
+        def close(self) -> None:
+            pass
+
+        def request(self, method: str, url: str, **kwargs: object) -> httpx.Response:
+            import json as _json
+
+            raw = kwargs.get("content")
+            payload = (
+                _json.loads(raw.decode("utf-8"))
+                if isinstance(raw, bytes)
+                else (kwargs.get("json") or {})
+            )
+            return self.post(url, json=payload)
+
         def post(self, url: str, **kwargs: object) -> httpx.Response:
             payload = kwargs.get("json") or {}
             if (

@@ -290,6 +290,46 @@ class HttpHexaqueueClient(HexaqueueClientPort):
             return self._request("POST", f"/v1/runs/{command.run_id}/cancel")
         raise TypeError(f"Unsupported CQRS command type: {type(command).__name__}")
 
+    def login(
+        self,
+        username: str,
+        password: str,
+        *,
+        device_label: str | None = None,
+        os_name: str | None = None,
+    ) -> dict[str, object]:
+        """Authenticate against ``POST /auth/login`` (or ``/dashboard/auth/login``)."""
+        body: dict[str, object] = {"username": username, "password": password}
+        if device_label:
+            body["device_label"] = device_label
+        if os_name:
+            body["os_name"] = os_name
+        data = self._request("POST", "/auth/login", payload=body)
+        return data if isinstance(data, dict) else {}
+
+    def auth_me(self) -> dict[str, object]:
+        """Inspect the currently authenticated principal via ``GET /auth/me``."""
+        data = self._request("GET", "/auth/me")
+        return data if isinstance(data, dict) else {}
+
+    def rotate_password(
+        self,
+        username: str,
+        current_secret: str,
+        new_secret: str,
+    ) -> dict[str, object]:
+        """Rotate a principal password via ``POST /dashboard/auth/rotate-password``."""
+        data = self._request(
+            "POST",
+            "/dashboard/auth/rotate-password",
+            payload={
+                "username": username,
+                "current_secret": current_secret,
+                "new_secret": new_secret,
+            },
+        )
+        return data if isinstance(data, dict) else {}
+
     def close(self) -> None:
         """Close the underlying ``httpx.Client`` if owned by this instance."""
         if self._owns_client:
