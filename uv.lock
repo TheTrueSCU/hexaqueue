@@ -1538,7 +1538,7 @@ wheels = [
 
 [[package]]
 name = "hexaqual"
-version = "0.17.1"
+version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "complexipy" },
@@ -1556,9 +1556,9 @@ dependencies = [
     { name = "rich" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/87/fd/2f00959a1bfb1368f57acc2b865801e2835b4e2a64f6fb873bdb6ce83141/hexaqual-0.17.1.tar.gz", hash = "sha256:3f7716c0ba8f4b91cd9c36dacfada4d1bab9e4e79a847670834bb40adde48406", size = 7614435, upload-time = "2026-12-23T07:42:35.274Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/78/9e/8a720e937fe3441b73a001c5e79b799317ee8535c0ddc5374cb71e55f82d/hexaqual-0.18.0.tar.gz", hash = "sha256:ade4b8b030e8d15fdbb67531632776ba12d92dc65adcf2358fab34cbc0be4bb5", size = 7616377, upload-time = "2026-12-26T21:39:39.394Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/41/aa1fe93d7dc691314a6c80cf0cca475dd96179fd428439df5f5aba83771c/hexaqual-0.17.1-py3-none-any.whl", hash = "sha256:e84cfa9bdc52819391a9d82b6d176bf75d21d360eaea7e4e8963a06ea9629e07", size = 407143, upload-time = "2026-12-23T07:42:32.967Z" },
+    { url = "https://files.pythonhosted.org/packages/65/08/4dcd1198aafd100a0a9048fb9a1a0b1969dec10da3df92d255bd81400f58/hexaqual-0.18.0-py3-none-any.whl", hash = "sha256:a4d2cb438e4bcac2e87c879ac2a3dda5263128a6e1203fd725e7544441c0617b", size = 408818, upload-time = "2026-12-26T21:39:38.312Z" },
 ]
 
 [package.optional-dependencies]
@@ -2138,7 +2138,7 @@ dev = [
     { name = "detect-secrets", specifier = ">=1.5.0" },
     { name = "diagrams", specifier = ">=0.23.0" },
     { name = "faker", specifier = ">=33.0.0" },
-    { name = "hexaqual", extras = ["all"], specifier = ">=0.17.0" },
+    { name = "hexaqual", extras = ["all"], specifier = ">=0.18.0" },
     { name = "hexastack-cli", specifier = ">=0.11.0" },
     { name = "hypothesis", specifier = ">=6.120.0" },
     { name = "import-linter", specifier = ">=2.13" },
@@ -4365,6 +4365,7 @@ name = "pytest-hexaqueue"
 version = "0.18.0"
 source = { editable = "packages/pytest_hexaqueue" }
 dependencies = [
+    { name = "hexaqual" },
     { name = "hexaqueue-client" },
     { name = "hexaqueue-collateral" },
     { name = "hexaqueue-core" },
@@ -4375,6 +4376,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "hexaqual", specifier = ">=0.18.0" },
     { name = "hexaqueue-client", editable = "packages/hexaqueue_client" },
     { name = "hexaqueue-collateral", editable = "packages/hexaqueue_collateral" },
     { name = "hexaqueue-core", editable = "packages/hexaqueue_core" },
