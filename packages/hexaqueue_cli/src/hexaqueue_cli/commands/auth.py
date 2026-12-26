@@ -13,7 +13,6 @@ import platform
 import socket
 from typing import Annotated, Any
 
-import httpx
 import typer
 from hexastack_core.adapters.logging import get_logger
 from pydantic import SecretStr
@@ -22,6 +21,12 @@ from rich.console import Console
 from hexaqueue_cli.adapters.auth_rotation import rotate_dashboard_password
 from hexaqueue_cli.adapters.context_store import get_default_context_store
 from hexaqueue_cli.domain.contexts import ClusterContext
+from hexaqueue_client import (
+    ClientConfig,
+    ClientResponseError,
+    HexaqueueClientError,
+    HttpHexaqueueClient,
+)
 from hexaqueue_core.domain.rbac import AuthzContext
 
 app = typer.Typer(
@@ -93,28 +98,29 @@ def _verify_token_against_server(
 ) -> str:
     """Verify a bearer/admin token against /dashboard/auth/me, /auth/me, or /v1/stats."""
     auth_base = _normalize_auth_base_url(base_url)
-    with httpx.Client(timeout=10.0) as client:
-        for me_path in ("/dashboard/auth/me", "/auth/me"):
-            me_resp = client.get(
-                f"{auth_base}{me_path}",
-                headers={"Authorization": f"Bearer {token}"},
-            )
-            if me_resp.status_code == 200:
-                data = me_resp.json()
-                if isinstance(data, dict) and data.get("user_id"):
-                    return str(data["user_id"])
-                return user_id
-
-        stats_resp = client.get(
-            f"{auth_base}/v1/stats",
-            headers={
-                "X-Hexaqueue-Admin-Token": token,
-                "X-Hexaqueue-Elevate": "true",
-                "X-Hexaqueue-User": user_id,
-            },
+    with HttpHexaqueueClient(
+        ClientConfig(
+            base_url=auth_base,
+            api_token=token,
+            user_id=user_id,
+            elevate=True,
+            timeout_seconds=10.0,
         )
-        if stats_resp.status_code == 200:
+    ) as client:
+        for me_path in ("/dashboard/auth/me", "/auth/me"):
+            try:
+                data = client._request("GET", me_path)
+            except ClientResponseError:
+                continue
+            if isinstance(data, dict) and data.get("user_id"):
+                return str(data["user_id"])
             return user_id
+
+        try:
+            client._request("GET", "/v1/stats")
+            return user_id
+        except ClientResponseError:
+            pass
 
     msg = f"Authentication rejected by server at {auth_base}."
     raise RuntimeError(msg)
@@ -128,38 +134,40 @@ def _authenticate_with_password(
     device_label: str | None = None,
     os_name: str | None = None,
 ) -> tuple[str, str]:
-    """Authenticate username/password against Dashboard /dashboard/auth/login."""
+    """Authenticate username/password against Dashboard /dashboard/auth/login or /auth/login."""
     auth_base = _normalize_auth_base_url(base_url)
-    payload_body: dict[str, str] = {"username": username, "password": password}
+    payload_body: dict[str, object] = {"username": username, "password": password}
     if device_label:
         payload_body["device_label"] = device_label
     if os_name:
         payload_body["os_name"] = os_name
-    resp: httpx.Response | None = None
-    with httpx.Client(timeout=10.0) as client:
+    data: Any = None
+    last_error: ClientResponseError | None = None
+    with HttpHexaqueueClient(
+        ClientConfig(base_url=auth_base, timeout_seconds=10.0)
+    ) as client:
         for login_path in ("/dashboard/auth/login", "/auth/login"):
-            candidate = client.post(
-                f"{auth_base}{login_path}",
-                json=payload_body,
-            )
-            resp = candidate
-            if candidate.status_code != 404:
+            try:
+                data = client._request("POST", login_path, payload=payload_body)
+                last_error = None
                 break
-    if resp is None:
-        msg = f"No response from server at {auth_base}."
-        raise RuntimeError(msg)
-    if resp.status_code != 200:
-        detail = resp.text[:200]
+            except ClientResponseError as exc:
+                last_error = exc
+                if exc.status_code != 404:
+                    break
+    if last_error is not None:
+        detail = last_error.message[:200]
         try:
-            payload = resp.json()
+            payload = json.loads(last_error.message)
             if isinstance(payload, dict) and "detail" in payload:
                 detail = str(payload["detail"])
         except ValueError:
-            # Non-JSON error body (e.g. HTML 404); keep truncated resp.text.
-            detail = resp.text[:200]
-        msg = f"Login failed (HTTP {resp.status_code}): {detail}"
+            detail = last_error.message[:200]
+        msg = f"Login failed (HTTP {last_error.status_code}): {detail}"
+        raise RuntimeError(msg) from last_error
+    if data is None:
+        msg = f"No response from server at {auth_base}."
         raise RuntimeError(msg)
-    data = resp.json()
     access_token = (
         str(data.get("access_token") or "").strip() if isinstance(data, dict) else ""
     )
@@ -261,7 +269,7 @@ def login_cmd(
                 verified_user = _verify_token_against_server(
                     normalized_base, raw_tok, user
                 )
-            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            except (HexaqueueClientError, RuntimeError, ValueError) as exc:
                 console.print(f"[red]Error:[/red] {exc}")
                 raise typer.Exit(code=1) from exc
         effective_token = SecretStr(raw_tok)
@@ -281,7 +289,7 @@ def login_cmd(
                 device_label=device_label,
                 os_name=os_name,
             )
-        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        except (HexaqueueClientError, RuntimeError, ValueError) as exc:
             console.print(f"[red]Error:[/red] {exc}")
             raise typer.Exit(code=1) from exc
         effective_token = SecretStr(jwt_token)
@@ -406,54 +414,50 @@ def _resolve_remote_whoami(
 ) -> dict[str, Any]:
     """Query controller /v1/auth/whoami or /dashboard/auth/me, with local fallback."""
     base = ctx.controller_url.rstrip("/")
-    headers: dict[str, str] = {"X-Hexaqueue-User": ctx.user_id}
-    if role:
-        headers["X-Hexaqueue-Active-Role"] = role
     token_val = ctx.token.get_secret_value() if ctx.token is not None else None
-    if token_val:
-        if "." in token_val and token_val.startswith("hxq_"):
-            headers["X-Hexaqueue-Token"] = token_val
-        else:
-            headers["Authorization"] = f"Bearer {token_val}"
-
     try:
-        with httpx.Client(timeout=5.0) as client:
-            if not hasattr(client, "get"):
-                raise httpx.HTTPError("Mock client does not support GET")
+        with HttpHexaqueueClient(
+            ClientConfig(
+                base_url=base,
+                api_token=token_val,
+                user_id=ctx.user_id,
+                timeout_seconds=5.0,
+            )
+        ) as client:
             if token_val and not token_val.startswith("hxq_"):
-                me_resp = client.get(f"{base}/dashboard/auth/me", headers=headers)
-                if me_resp.status_code == 200:
-                    data = me_resp.json()
-                    raw_roles = (
-                        data.get("effective_roles") or data.get("roles") or ["user"]
-                    )
-                    if role or not data.get("permissions"):
-                        scoped = AuthzContext.from_roles(
-                            ctx.user_id, raw_roles, active_role=role
+                try:
+                    data = client._request("GET", "/dashboard/auth/me")
+                    if isinstance(data, dict):
+                        raw_roles = (
+                            data.get("effective_roles") or data.get("roles") or ["user"]
                         )
+                        if role or not data.get("permissions"):
+                            scoped = AuthzContext.from_roles(
+                                ctx.user_id, raw_roles, active_role=role
+                            )
+                            return {
+                                "roles": sorted(scoped.roles),
+                                "role_mask": scoped.role_mask,
+                                "permissions": sorted(scoped.permissions),
+                            }
                         return {
-                            "roles": sorted(scoped.roles),
-                            "role_mask": scoped.role_mask,
-                            "permissions": sorted(scoped.permissions),
+                            "roles": raw_roles,
+                            "role_mask": data.get("role_mask", 0),
+                            "permissions": data.get("permissions", []),
                         }
-                    return {
-                        "roles": raw_roles,
-                        "role_mask": data.get("role_mask", 0),
-                        "permissions": data.get("permissions", []),
-                    }
-                if me_resp.status_code == 401:
-                    console.print(
-                        "[yellow]Warning:[/yellow] Stored session token expired or rejected; run `hq auth login`."
-                    )
-            resp = client.get(f"{base}/v1/auth/whoami", headers=headers)
-            if resp.status_code == 200:
-                data = resp.json()
+                except ClientResponseError as exc:
+                    if exc.status_code == 401:
+                        console.print(
+                            "[yellow]Warning:[/yellow] Stored session token expired or rejected; run `hq auth login`."
+                        )
+            data = client._request("GET", "/v1/auth/whoami")
+            if isinstance(data, dict):
                 return {
                     "roles": data.get("roles", []),
                     "role_mask": data.get("role_mask", 0),
                     "permissions": data.get("permissions", []),
                 }
-    except httpx.HTTPError as exc:
+    except HexaqueueClientError as exc:
         # Offline / unreachable controller: fall back to local normalized user permissions.
         get_logger(__name__).debug(
             f"Remote whoami lookup failed ({exc}); using local fallback."
