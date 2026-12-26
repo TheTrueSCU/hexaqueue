@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
-from pytest_hexaqueue._lazy import get_lazy_dir, resolve_lazy_export
+from hexaqual.utils.lazy_exports import get_lazy_dir, resolve_lazy_export
 
 if TYPE_CHECKING:
     from pytest_hexaqueue.adapters.archiver import create_workspace_archiver
