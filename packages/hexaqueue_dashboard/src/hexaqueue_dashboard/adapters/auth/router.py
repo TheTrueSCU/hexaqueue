@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import uuid4
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from hexastack_auth.adapters.password import Pbkdf2PasswordHasher
 from hexastack_auth.domain.models import Identity
 
+from hexaqueue_client import (
+    ClientConfig,
+    ClientConnectionError,
+    ClientResponseError,
+    HttpHexaqueueClient,
+)
 from hexaqueue_core.domain.rbac import (
     ApiTokenSpec,
     AuditLogEntry,
@@ -70,37 +76,36 @@ def _delegate_login_to_controller(
     Raises:
         HTTPException: Propagates HTTP 401 when the controller rejects credentials.
     """
-    body: dict[str, str] = {
-        "username": payload.username,
-        "password": payload.password.get_secret_value(),
-    }
-    if payload.device_label:
-        body["device_label"] = payload.device_label
-    if payload.os_name:
-        body["os_name"] = payload.os_name
     try:
-        resp = httpx.post(
-            f"{controller_url.rstrip('/')}/auth/login",
-            json=body,
-            timeout=10.0,
-        )
-    except httpx.HTTPError:
+        with HttpHexaqueueClient(
+            ClientConfig(base_url=controller_url, timeout_seconds=10.0)
+        ) as sdk:
+            data = sdk.login(
+                payload.username,
+                payload.password.get_secret_value(),
+                device_label=payload.device_label,
+                os_name=payload.os_name,
+            )
+    except ClientConnectionError:
         return None
-    if resp.status_code == 200:
-        return AuthStatusResponse.model_validate(resp.json())
-    if resp.status_code == 401:
-        detail = "Invalid username or password."
-        with contextlib.suppress(ValueError):
-            err_body = resp.json()
-            if isinstance(err_body, dict) and err_body.get("detail"):
-                detail = str(err_body["detail"])
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
-    if resp.status_code in (404, 503):
-        return None
-    raise HTTPException(
-        status_code=resp.status_code,
-        detail=resp.text[:200] or "Controller authentication failed.",
-    )
+    except ClientResponseError as exc:
+        if exc.status_code == 401:
+            detail = "Invalid username or password."
+            with contextlib.suppress(ValueError):
+                # Non-JSON error bodies intentionally fall back to default text.
+                err_body = json.loads(exc.message)
+                if isinstance(err_body, dict) and err_body.get("detail"):
+                    detail = str(err_body["detail"])
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail=detail
+            ) from exc
+        if exc.status_code in (404, 503):
+            return None
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message[:200] or "Controller authentication failed.",
+        ) from exc
+    return AuthStatusResponse.model_validate(data)
 
 
 def create_auth_router(

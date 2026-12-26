@@ -11,7 +11,13 @@ from typing import Any
 
 import httpx
 
-from hexaqueue_client import ClientConfig, HexaqueueClientError, HttpHexaqueueClient
+from hexaqueue_client import (
+    AsyncHttpHexaqueueClient,
+    ClientConfig,
+    ClientResponseError,
+    HexaqueueClientError,
+    HttpHexaqueueClient,
+)
 from pytest_hexaqueue.adapters.github_oidc import fetch_github_oidc_token
 from pytest_hexaqueue.domain.delta import WorkspaceDeltaBundle
 from pytest_hexaqueue.domain.outcome import (
@@ -75,36 +81,49 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
                 headers["X-Hexaqueue-GitHub-OIDC"] = oidc_token
         return headers
 
+    def _async_sdk(
+        self,
+        http_client: httpx.AsyncClient,
+        timeout: float,
+    ) -> AsyncHttpHexaqueueClient:
+        """Build an ``AsyncHttpHexaqueueClient`` bound to ``http_client``."""
+        return AsyncHttpHexaqueueClient(
+            ClientConfig(
+                base_url=self.server_url,
+                api_token=self.api_token,
+                timeout_seconds=timeout,
+            ),
+            client=http_client,
+        )
+
     async def health_check(self) -> bool:
         """Query cluster controller health status endpoint."""
+        timeout = min(10.0, self.timeout_seconds)
         try:
             async with httpx.AsyncClient(
-                timeout=min(10.0, self.timeout_seconds), headers=self._headers()
+                timeout=timeout, headers=self._headers()
             ) as client:
-                resp = await client.get(f"{self.server_url}/health")
-                return resp.status_code == 200
-        except (httpx.HTTPError, OSError):
+                sdk = self._async_sdk(client, timeout)
+                await sdk._request("GET", "/health")
+                return True
+        except (HexaqueueClientError, httpx.HTTPError, OSError):
             return False
 
     async def find_collateral_by_checksum(self, sha256_checksum: str) -> str | None:
         """Query cluster CAS for an approved collateral bundle matching a SHA-256 digest."""
         clean_sha = sha256_checksum.strip().lower()
+        timeout = min(15.0, self.timeout_seconds)
         try:
             headers = await self._async_headers()
-            async with httpx.AsyncClient(
-                timeout=min(15.0, self.timeout_seconds), headers=headers
-            ) as client:
-                resp = await client.get(
-                    f"{self.server_url}/v1/collateral/checksum/{clean_sha}"
-                )
-                if resp.status_code == 200 and resp.text.strip():
-                    data = resp.json()
-                    if isinstance(data, dict) and data.get("id"):
-                        state = data.get("state")
-                        if state in ("APPROVED", "UPLOADED", "SCANNING"):
-                            return str(data["id"])
+            async with httpx.AsyncClient(timeout=timeout, headers=headers) as client:
+                sdk = self._async_sdk(client, timeout)
+                data = await sdk._request("GET", f"/v1/collateral/checksum/{clean_sha}")
+                if isinstance(data, dict) and data.get("id"):
+                    state = data.get("state")
+                    if state in ("APPROVED", "UPLOADED", "SCANNING"):
+                        return str(data["id"])
                 return None
-        except (httpx.HTTPError, OSError):
+        except (HexaqueueClientError, httpx.HTTPError, OSError):
             return None
 
     async def upload_collateral_bundle(
@@ -173,17 +192,14 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
             async with httpx.AsyncClient(
                 timeout=self.timeout_seconds, headers=headers
             ) as client:
-                resp = await client.post(
-                    f"{self.server_url}/v1/test/runs",
-                    json=payload,
-                )
-                if resp.status_code != 200:
-                    msg = f"Failed to submit test run: HTTP {resp.status_code} - {resp.text}"
-                    raise ConnectionError(msg)
-
-                raw_reports = resp.json().get("reports", [])
+                sdk = self._async_sdk(client, self.timeout_seconds)
+                data = await sdk._request("POST", "/v1/test/runs", payload=payload)
+                raw_reports = data.get("reports", []) if isinstance(data, dict) else []
                 return [SliceOutcomeReport.model_validate(r) for r in raw_reports]
-        except (httpx.HTTPError, OSError) as exc:
+        except ClientResponseError as exc:
+            msg = f"Failed to submit test run: HTTP {exc.status_code} - {exc.message}"
+            raise ConnectionError(msg) from exc
+        except (HexaqueueClientError, httpx.HTTPError, OSError) as exc:
             msg = f"Hexaqueue cluster at '{self.server_url}' is unreachable: {exc}"
             raise ConnectionError(msg) from exc
 
@@ -200,16 +216,14 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
             Called when local execution times out, catches SIGINT/SIGTERM, or aborts
             before fallback so remote workers immediately evict orphaned leases.
         """
+        timeout = min(5.0, self.timeout_seconds)
         try:
             headers = await self._async_headers()
-            async with httpx.AsyncClient(
-                timeout=min(5.0, self.timeout_seconds), headers=headers
-            ) as client:
-                resp = await client.post(
-                    f"{self.server_url}/v1/test/runs/{session_id}/cancel"
-                )
-                return resp.status_code in (200, 202, 204)
-        except (httpx.HTTPError, OSError):
+            async with httpx.AsyncClient(timeout=timeout, headers=headers) as client:
+                sdk = self._async_sdk(client, timeout)
+                await sdk._request("POST", f"/v1/test/runs/{session_id}/cancel")
+                return True
+        except (HexaqueueClientError, httpx.HTTPError, OSError):
             return False
 
     def cancel_run_sync(self, session_id: str) -> bool:
