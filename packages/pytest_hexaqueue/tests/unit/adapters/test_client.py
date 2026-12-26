@@ -333,6 +333,12 @@ async def test_client_cancel_run_async_sync_and_in_memory(
         def __exit__(self, *args: object) -> None:
             pass
 
+        def close(self) -> None:
+            pass
+
+        def request(self, method: str, url: str, **kwargs: object) -> httpx.Response:
+            return self.post(url, **kwargs)
+
         def post(self, url: str, **kwargs: object) -> httpx.Response:
             calls.append(("SYNC_POST", url))
             if "fail-sync" in url:
