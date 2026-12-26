@@ -1,4 +1,4 @@
-"""Concrete HTTP client SDK backed by httpx and Hexaqueue's CodecRegistry."""
+"""Concrete synchronous HTTP client SDK backed by httpx and Hexaqueue's CodecRegistry."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ from typing import Any
 
 import httpx
 
+from hexaqueue_client.adapters.http_base import HttpClientCore
 from hexaqueue_client.domain.models import (
     ClientConfig,
     ClientConnectionError,
-    ClientResponseError,
     JobStatusResponse,
     JobSubmitRequest,
     RunStatusResponse,
@@ -18,7 +18,6 @@ from hexaqueue_client.domain.models import (
 )
 from hexaqueue_client.ports.client import HexaqueueClientPort
 from hexaqueue_core.adapters.codec import CodecRegistry
-from hexaqueue_core.domain.codec import ContentEncoding, PayloadContentType
 from hexaqueue_core.domain.cqrs import (
     CancelJobCommand,
     CancelRunCommand,
@@ -29,13 +28,14 @@ from hexaqueue_core.domain.cqrs import (
 )
 
 
-class HttpHexaqueueClient(HexaqueueClientPort):
-    """Typed ``httpx`` client targeting a Hexaqueue controller API.
+class HttpHexaqueueClient(HttpClientCore, HexaqueueClientPort):
+    """Typed synchronous ``httpx`` client targeting a Hexaqueue controller API.
 
     Notes/Architectural Intent:
         Unifies job, run, and team REST calls behind a single typed SDK with
         optional ``CodecRegistry`` negotiation (``application/msgpack`` and
-        compression framing) while preserving JSON-only backward compatibility.
+        compression framing) while sharing protocol logic with
+        ``AsyncHttpHexaqueueClient`` via ``HttpClientCore``.
     """
 
     def __init__(
@@ -45,28 +45,19 @@ class HttpHexaqueueClient(HexaqueueClientPort):
         client: httpx.Client | None = None,
         registry: CodecRegistry | None = None,
     ) -> None:
-        """Initialize the HTTP client.
+        """Initialize the synchronous HTTP client.
 
         Args:
             config: Connection and framing settings.
             client: Optional pre-configured ``httpx.Client`` (e.g. ``MockTransport``).
             registry: Optional ``CodecRegistry`` for negotiated binary codecs.
         """
-        self._config = config or ClientConfig()
-        self._base_url = self._config.base_url.rstrip("/")
-        self._registry = registry or CodecRegistry()
+        super().__init__(config, registry=registry)
         self._owns_client = client is None
-        default_headers: dict[str, str] = {"User-Agent": "hexaqueue-client"}
-        if self._config.api_token:
-            default_headers["Authorization"] = f"Bearer {self._config.api_token}"
-        if self._config.user_id:
-            default_headers["X-Hexaqueue-User"] = self._config.user_id
-        if self._config.elevate:
-            default_headers["X-Hexaqueue-Elevate"] = "true"
         self._client = client or httpx.Client(
             base_url=self._base_url,
             timeout=self._config.timeout_seconds,
-            headers=default_headers,
+            headers=self._build_default_headers(),
         )
 
     def __enter__(self) -> HttpHexaqueueClient:
@@ -80,16 +71,6 @@ class HttpHexaqueueClient(HexaqueueClientPort):
     ) -> None:
         self.close()
 
-    def _build_accept_headers(self) -> dict[str, str]:
-        if self._config.prefer_msgpack:
-            accept = f"{PayloadContentType.MSGPACK.value}, {PayloadContentType.JSON.value};q=0.9"
-        else:
-            accept = PayloadContentType.JSON.value
-        headers = {"Accept": accept}
-        if self._config.enable_compression:
-            headers["Accept-Encoding"] = "gzip, identity;q=0.5"
-        return headers
-
     def _request(
         self,
         method: str,
@@ -97,27 +78,7 @@ class HttpHexaqueueClient(HexaqueueClientPort):
         *,
         payload: object | None = None,
     ) -> Any:
-        headers = self._build_accept_headers()
-        content: bytes | None = None
-        if payload is not None:
-            accept_enc = (
-                ContentEncoding.GZIP.value
-                if self._config.enable_compression
-                else ContentEncoding.IDENTITY.value
-            )
-            encoded = self._registry.encode_for_accept(
-                payload,
-                accept=(
-                    PayloadContentType.MSGPACK.value
-                    if self._config.prefer_msgpack
-                    else PayloadContentType.JSON.value
-                ),
-                accept_encoding=accept_enc,
-                default=PayloadContentType.JSON,
-            )
-            content = encoded.data
-            headers.update(encoded.headers())
-
+        content, headers = self._prepare_request(payload)
         try:
             response = self._client.request(
                 method,
@@ -129,77 +90,40 @@ class HttpHexaqueueClient(HexaqueueClientPort):
             raise ClientConnectionError(
                 f"Hexaqueue request failed ({method} {path}): {exc}"
             ) from exc
-
-        if response.status_code >= 400:
-            raise ClientResponseError(response.status_code, response.text)
-
-        if not response.content:
-            return {}
-        return self._registry.decode_request(
-            response.content,
-            content_type=response.headers.get("content-type"),
-            content_encoding=response.headers.get("content-encoding"),
-        )
+        return self._decode_response(response)
 
     def submit_job(self, request: JobSubmitRequest) -> str:
         """Submit a job via ``POST /v1/jobs``."""
         data = self._request("POST", "/v1/jobs", payload=request.to_dict())
-        if isinstance(data, dict):
-            return str(data.get("job_id") or data.get("task_id") or request.task_id)
-        return request.task_id
+        return self._parse_job_id(data, request.task_id)
 
     def get_job(self, job_id: str) -> JobStatusResponse:
         """Fetch job status via ``GET /v1/jobs/{job_id}``."""
         data = self._request("GET", f"/v1/jobs/{job_id}")
-        raw = data if isinstance(data, dict) else {}
-        return JobStatusResponse(
-            job_id=str(raw.get("job_id") or job_id),
-            state=str(raw.get("state", "PENDING")).upper(),
-            result=raw.get("result"),
-            error_type=str(raw["error_type"]) if raw.get("error_type") else None,
-            error_message=(
-                str(raw["error_message"]) if raw.get("error_message") else None
-            ),
-        )
+        return self._parse_job_status(job_id, data)
 
     def cancel_job(self, job_id: str) -> bool:
         """Cancel a job via ``POST /v1/jobs/{job_id}/cancel``."""
         data = self._request("POST", f"/v1/jobs/{job_id}/cancel")
-        if isinstance(data, dict):
-            return bool(data.get("cancelled", True))
-        return True
+        return self._parse_cancelled(data)
 
     def submit_run(self, request: RunSubmitRequest) -> str:
         """Submit a pipeline run via ``POST /v1/runs``."""
         data = self._request("POST", "/v1/runs", payload=request.to_dict())
-        if isinstance(data, dict):
-            return str(data.get("run_id") or request.run_id)
-        return request.run_id
+        return self._parse_run_id(data, request.run_id)
 
     def get_run(self, run_id: str) -> RunStatusResponse:
         """Fetch run status via ``GET /v1/runs/{run_id}``."""
         data = self._request("GET", f"/v1/runs/{run_id}")
-        raw = data if isinstance(data, dict) else {}
-        return RunStatusResponse(
-            run_id=str(raw.get("run_id") or run_id),
-            state=str(raw.get("state", "PENDING")).upper(),
-            outcome=str(raw["outcome"]) if raw.get("outcome") else None,
-            metadata=raw,
-        )
+        return self._parse_run_status(run_id, data)
 
     def list_teams(self) -> list[dict[str, object]]:
         """List teams via ``GET /v1/teams``."""
-        data = self._request("GET", "/v1/teams")
-        if isinstance(data, list):
-            return [item for item in data if isinstance(item, dict)]
-        if isinstance(data, dict) and isinstance(data.get("teams"), list):
-            return [item for item in data["teams"] if isinstance(item, dict)]
-        return []
+        return self._parse_teams(self._request("GET", "/v1/teams"))
 
     def get_team(self, team_id: str) -> dict[str, object]:
         """Fetch team metadata and members via ``GET /v1/teams/{team_id}``."""
-        data = self._request("GET", f"/v1/teams/{team_id}")
-        return data if isinstance(data, dict) else {}
+        return self._as_dict(self._request("GET", f"/v1/teams/{team_id}"))
 
     def create_team(
         self,
@@ -214,12 +138,11 @@ class HttpHexaqueueClient(HexaqueueClientPort):
             "/v1/teams",
             payload={"team_id": team_id, "name": name, "description": description},
         )
-        return data if isinstance(data, dict) else {}
+        return self._as_dict(data)
 
     def delete_team(self, team_id: str) -> dict[str, object]:
         """Delete a team via ``DELETE /v1/teams/{team_id}``."""
-        data = self._request("DELETE", f"/v1/teams/{team_id}")
-        return data if isinstance(data, dict) else {}
+        return self._as_dict(self._request("DELETE", f"/v1/teams/{team_id}"))
 
     def set_team_member(
         self,
@@ -234,7 +157,7 @@ class HttpHexaqueueClient(HexaqueueClientPort):
             f"/v1/teams/{team_id}/members/{principal_id}",
             payload={"role": role},
         )
-        return data if isinstance(data, dict) else {}
+        return self._as_dict(data)
 
     def remove_team_member(
         self,
@@ -242,11 +165,9 @@ class HttpHexaqueueClient(HexaqueueClientPort):
         principal_id: str,
     ) -> dict[str, object]:
         """Remove a team member via ``DELETE /v1/teams/{team_id}/members/{principal_id}``."""
-        data = self._request(
-            "DELETE",
-            f"/v1/teams/{team_id}/members/{principal_id}",
+        return self._as_dict(
+            self._request("DELETE", f"/v1/teams/{team_id}/members/{principal_id}")
         )
-        return data if isinstance(data, dict) else {}
 
     def execute_query(self, query: object) -> object:
         """Dispatch a canonical ``hexaqueue_core.domain.cqrs`` query over HTTP.
