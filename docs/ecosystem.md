@@ -79,6 +79,7 @@ flowchart TB
         direction TB
         subgraph hq_services["Services & Entrypoints"]
             hexaqueue_cli["-cli"]:::feature
+            hexaqueue_client["-client"]:::feature
             hexaqueue_dashboard["-dashboard"]:::feature
             hexaqueue_server["-server"]:::feature
             hexaqueue_worker["-worker"]:::feature
@@ -150,6 +151,7 @@ flowchart TB
     hq_runners --> hexaqueue_core
     hexaqueue_cli --> hexaqueue_server & hexaqueue_worker & hexaqueue_workflow
     hexaqueue_dashboard --> hexaqueue_collateral & hexaqueue_server & hexaqueue_worker
+    hexaqueue_executors --> hexaqueue_client
     hexaqueue_server --> hexaqueue_collateral & hexaqueue_monitor & hexaqueue_github_runner
     hexaqueue_worker --> hexaqueue_collateral
     hexaqueue_workflow --> hexaqueue_server & hexaqueue_worker

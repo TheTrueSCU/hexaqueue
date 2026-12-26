@@ -32,6 +32,9 @@ hexaqueue = "hexaqueue_cli.main:app"
 all = [
     "hexaqueue-executors[all]",
 ]
+client = [
+    "hexaqueue-client>=0.17.0",
+]
 dotenv = [
     "hexaqueue-core[dotenv]",
 ]
@@ -79,6 +82,7 @@ build-backend = "uv_build"
 
 [tool.uv.sources]
 hexaqueue-cli = { workspace = true }
+hexaqueue-client = { workspace = true }
 hexaqueue-collateral = { workspace = true }
 hexaqueue-core = { workspace = true }
 hexaqueue-dashboard = { workspace = true }

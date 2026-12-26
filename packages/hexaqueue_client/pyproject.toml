@@ -1,0 +1,34 @@
+[project]
+name = "hexaqueue-client"
+version = "0.17.0"
+description = "Typed Python HTTP client SDK for submitting and monitoring Hexaqueue jobs, runs, and teams"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    { name = "Richard West", email = "dopplereffect.us@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "hexaqueue-core>=0.17.0",
+    "httpx>=0.27.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+hexaqueue-core = { workspace = true }
+
+[tool.importlinter]
+root_packages = ["hexaqueue_client"]
+
+[[tool.importlinter.contracts]]
+name = "Hexagonal architecture layer hierarchy"
+type = "layers"
+containers = ["hexaqueue_client"]
+layers = [
+    "adapters",
+    "ports",
+    "domain",
+]

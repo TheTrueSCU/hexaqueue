@@ -40,6 +40,7 @@ hexastack-ui = false
 members = [
     "hexaqueue",
     "hexaqueue-cli",
+    "hexaqueue-client",
     "hexaqueue-collateral",
     "hexaqueue-core",
     "hexaqueue-dashboard",
@@ -1595,6 +1596,9 @@ dependencies = [
 all = [
     { name = "hexaqueue-executors", extra = ["all"] },
 ]
+client = [
+    { name = "hexaqueue-client" },
+]
 dotenv = [
     { name = "hexaqueue-core", extra = ["dotenv"] },
 ]
@@ -1639,6 +1643,7 @@ yara = [
 [package.metadata]
 requires-dist = [
     { name = "hexaqueue-cli", editable = "packages/hexaqueue_cli" },
+    { name = "hexaqueue-client", marker = "extra == 'client'", editable = "packages/hexaqueue_client" },
     { name = "hexaqueue-collateral", editable = "packages/hexaqueue_collateral" },
     { name = "hexaqueue-core", editable = "packages/hexaqueue_core" },
     { name = "hexaqueue-core", extras = ["dotenv"], marker = "extra == 'dotenv'", editable = "packages/hexaqueue_core" },
@@ -1667,7 +1672,7 @@ requires-dist = [
     { name = "pytest-hexaqueue", editable = "packages/pytest_hexaqueue" },
     { name = "pytest-hexaqueue", marker = "extra == 'pytest'", editable = "packages/pytest_hexaqueue" },
 ]
-provides-extras = ["all", "dotenv", "duckdb", "executors", "gcp", "github", "joblib", "oci", "optuna", "oracle", "polars", "pytest", "sentry", "yara"]
+provides-extras = ["all", "client", "dotenv", "duckdb", "executors", "gcp", "github", "joblib", "oci", "optuna", "oracle", "polars", "pytest", "sentry", "yara"]
 
 [[package]]
 name = "hexaqueue-cli"
@@ -1706,6 +1711,21 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "rich", specifier = ">=13.8.0" },
     { name = "typer", specifier = ">=0.15.0" },
+]
+
+[[package]]
+name = "hexaqueue-client"
+version = "0.17.0"
+source = { editable = "packages/hexaqueue_client" }
+dependencies = [
+    { name = "hexaqueue-core" },
+    { name = "httpx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "hexaqueue-core", editable = "packages/hexaqueue_core" },
+    { name = "httpx", specifier = ">=0.27.0" },
 ]
 
 [[package]]
@@ -1807,6 +1827,7 @@ name = "hexaqueue-executors"
 version = "0.17.0"
 source = { editable = "packages/hexaqueue_executors" }
 dependencies = [
+    { name = "hexaqueue-client" },
     { name = "hexaqueue-core" },
 ]
 
@@ -1834,6 +1855,7 @@ polars = [
 requires-dist = [
     { name = "duckdb", marker = "extra == 'all'", specifier = ">=1.0.0" },
     { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.0.0" },
+    { name = "hexaqueue-client", editable = "packages/hexaqueue_client" },
     { name = "hexaqueue-core", editable = "packages/hexaqueue_core" },
     { name = "joblib", marker = "extra == 'all'", specifier = ">=1.3.0" },
     { name = "joblib", marker = "extra == 'joblib'", specifier = ">=1.3.0" },
