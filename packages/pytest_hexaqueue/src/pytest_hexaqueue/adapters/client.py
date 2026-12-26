@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from hexaqueue_client import ClientConfig, HexaqueueClientError, HttpHexaqueueClient
 from pytest_hexaqueue.adapters.github_oidc import fetch_github_oidc_token
 from pytest_hexaqueue.domain.delta import WorkspaceDeltaBundle
 from pytest_hexaqueue.domain.outcome import (
@@ -220,15 +221,20 @@ class HexaqueueTestDispatchClient(HexaqueueTestDispatchPort):
         Returns:
             True if cancellation was accepted, False otherwise.
         """
+        timeout = min(5.0, self.timeout_seconds)
         try:
-            with httpx.Client(
-                timeout=min(5.0, self.timeout_seconds), headers=self._headers()
-            ) as client:
-                resp = client.post(
-                    f"{self.server_url}/v1/test/runs/{session_id}/cancel"
+            with httpx.Client(timeout=timeout, headers=self._headers()) as http_client:
+                sdk = HttpHexaqueueClient(
+                    ClientConfig(
+                        base_url=self.server_url,
+                        api_token=self.api_token,
+                        timeout_seconds=timeout,
+                    ),
+                    client=http_client,
                 )
-                return resp.status_code in (200, 202, 204)
-        except (httpx.HTTPError, OSError):
+                sdk._request("POST", f"/v1/test/runs/{session_id}/cancel")
+                return True
+        except (HexaqueueClientError, httpx.HTTPError, OSError):
             return False
 
 

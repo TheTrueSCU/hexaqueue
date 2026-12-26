@@ -4363,6 +4363,7 @@ name = "pytest-hexaqueue"
 version = "0.17.0"
 source = { editable = "packages/pytest_hexaqueue" }
 dependencies = [
+    { name = "hexaqueue-client" },
     { name = "hexaqueue-collateral" },
     { name = "hexaqueue-core" },
     { name = "httpx" },
@@ -4372,6 +4373,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "hexaqueue-client", editable = "packages/hexaqueue_client" },
     { name = "hexaqueue-collateral", editable = "packages/hexaqueue_collateral" },
     { name = "hexaqueue-core", editable = "packages/hexaqueue_core" },
     { name = "httpx", specifier = ">=0.27.0" },
