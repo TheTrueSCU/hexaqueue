@@ -1789,6 +1789,7 @@ version = "0.17.0"
 source = { editable = "packages/hexaqueue_dashboard" }
 dependencies = [
     { name = "diagrams" },
+    { name = "hexaqueue-client" },
     { name = "hexaqueue-collateral" },
     { name = "hexaqueue-core" },
     { name = "hexaqueue-server" },
@@ -1808,6 +1809,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "diagrams", specifier = ">=0.24.0" },
+    { name = "hexaqueue-client", editable = "packages/hexaqueue_client" },
     { name = "hexaqueue-collateral", editable = "packages/hexaqueue_collateral" },
     { name = "hexaqueue-core", editable = "packages/hexaqueue_core" },
     { name = "hexaqueue-server", editable = "packages/hexaqueue_server" },

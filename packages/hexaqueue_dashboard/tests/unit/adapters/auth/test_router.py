@@ -551,7 +551,6 @@ def test_dashboard_login_delegates_to_controller(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify /dashboard/auth/login delegates to controller /auth/login when configured."""
-    import httpx
     from fastapi import HTTPException
     from pydantic import SecretStr
 
@@ -567,48 +566,53 @@ def test_dashboard_login_delegates_to_controller(
         os_name="Linux",
     )
 
-    class _FakeResp:
-        def __init__(self, status_code: int, data: dict[str, object]) -> None:
-            self.status_code = status_code
-            self._data = data
-            self.text = str(data)
-
-        def json(self) -> dict[str, object]:
-            return self._data
-
-    monkeypatch.setattr(
-        httpx,
-        "post",
-        lambda *_a, **_kw: _FakeResp(
-            200,
-            {
-                "user_id": "frank",
-                "roles": ["user"],
-                "effective_roles": ["user", "viewer"],
-                "role_mask": 3,
-                "permissions": [],
-                "is_admin": False,
-                "access_token": "delegated-jwt-token",
-            },
-        ),
+    from hexaqueue_client import (
+        ClientConnectionError,
+        ClientResponseError,
+        HttpHexaqueueClient,
     )
+
+    def _ok_login(self: object, *_a: object, **_kw: object) -> dict[str, object]:
+        return {
+            "user_id": "frank",
+            "roles": ["user"],
+            "effective_roles": ["user", "viewer"],
+            "role_mask": 3,
+            "permissions": [],
+            "is_admin": False,
+            "access_token": "delegated-jwt-token",
+        }
+
+    monkeypatch.setattr(HttpHexaqueueClient, "login", _ok_login)
     delegated = _delegate_login_to_controller("http://controller:8000", payload)
     assert delegated is not None
     assert delegated.user_id == "frank"
     assert delegated.access_token == "delegated-jwt-token"
 
-    monkeypatch.setattr(
-        httpx,
-        "post",
-        lambda *_a, **_kw: _FakeResp(401, {"detail": "Bad credentials"}),
-    )
+    def _bad_login(self: object, *_a: object, **_kw: object) -> dict[str, object]:
+        raise ClientResponseError(401, '{"detail": "Bad credentials"}')
+
+    monkeypatch.setattr(HttpHexaqueueClient, "login", _bad_login)
     with pytest.raises(HTTPException) as exc_info:
         _delegate_login_to_controller("http://controller:8000", payload)
     assert exc_info.value.status_code == 401
 
-    monkeypatch.setattr(
-        httpx,
-        "post",
-        lambda *_a, **_kw: _FakeResp(404, {"detail": "Not found"}),
-    )
+    def _missing_login(self: object, *_a: object, **_kw: object) -> dict[str, object]:
+        raise ClientResponseError(404, '{"detail": "Not found"}')
+
+    monkeypatch.setattr(HttpHexaqueueClient, "login", _missing_login)
     assert _delegate_login_to_controller("http://controller:8000", payload) is None
+
+    def _down_login(self: object, *_a: object, **_kw: object) -> dict[str, object]:
+        raise ClientConnectionError("unreachable")
+
+    monkeypatch.setattr(HttpHexaqueueClient, "login", _down_login)
+    assert _delegate_login_to_controller("http://controller:8000", payload) is None
+
+    def _err_login(self: object, *_a: object, **_kw: object) -> dict[str, object]:
+        raise ClientResponseError(502, "bad gateway")
+
+    monkeypatch.setattr(HttpHexaqueueClient, "login", _err_login)
+    with pytest.raises(HTTPException) as exc_502:
+        _delegate_login_to_controller("http://controller:8000", payload)
+    assert exc_502.value.status_code == 502
