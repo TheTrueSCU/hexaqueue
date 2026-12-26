@@ -8,6 +8,8 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import sqlite3
 from typing import Any
@@ -88,14 +90,11 @@ def rotate_password_online(
         raise ConnectionError(f"Dashboard unreachable at {base_url}: {exc}") from exc
     except ClientResponseError as exc:
         detail = exc.message
-        try:
-            import json
-
+        with contextlib.suppress(ValueError):
+            # Non-JSON error bodies intentionally fall back to the raw message.
             parsed = json.loads(exc.message)
             if isinstance(parsed, dict) and "detail" in parsed:
                 detail = str(parsed["detail"])
-        except ValueError:
-            pass
         raise ValueError(
             f"Dashboard rejected password rotation (HTTP {exc.status_code}): {detail}"
         ) from exc
