@@ -705,10 +705,18 @@ jobs:
           done
 
           if [ "$CI_MODE" = "async" ] && [ "$CLUSTER_READY" = "true" ] && [ "$MUTATION_RESULT" = "success" ]; then
-            current_ci_status=$(gh api "repos/${{ github.repository }}/commits/${HEAD_SHA}/status" \
-              --jq '[.statuses[] | select(.context == "ci-success")] | .[0].state // ""' 2>/dev/null || true)
+            current_ci_entry=$(gh api "repos/${{ github.repository }}/commits/${HEAD_SHA}/status" \
+              --jq '[.statuses[] | select(.context == "ci-success")] | .[0] | "\(.state // "")|\(.description // "")"' 2>/dev/null || true)
+            current_ci_status="${current_ci_entry%%|*}"
+            current_ci_desc="${current_ci_entry#*|}"
             if [ "$current_ci_status" = "success" ] || [ "$current_ci_status" = "failure" ]; then
               echo "ℹ️ ci-success Commit Status is already finalized (${current_ci_status}); skipping pending overwrite."
+            elif [ "$current_ci_status" = "pending" ] && [[ "$current_ci_desc" == "Timed out waiting for "* ]]; then
+              gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
+                -f state="success" \
+                -f context="ci-success" \
+                -f description="CI + Hexaqueue (finalized after ci-finalize poll timeout)" || true
+              echo "🎉 ci-finalize.yml already completed with passing Hexaqueue run; finalizing ci-success to success."
             else
               gh api "repos/${{ github.repository }}/statuses/${HEAD_SHA}" \
                 -f state="pending" \

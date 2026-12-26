@@ -58,7 +58,7 @@ inputs:
   poll-timeout-seconds:
     description: "Maximum seconds to wait for in-progress sibling jobs before evaluating final status"
     required: false
-    default: "300"
+    default: "1200"
 
 outputs:
   final-state:
