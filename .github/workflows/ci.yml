@@ -501,7 +501,7 @@ jobs:
 
       - name: Plan E2E Matrix Shards
         id: plan
-        run: uv run hexaqual test plan --root tests/e2e --slices 4 --prefix e2e --github-output
+        run: uv run hexaqual test plan --root tests/e2e --slices 4 --prefix e2e --durations tests/e2e/durations.json --github-output
 
   e2e-a11y:
     name: E2E Browser & A11y (${{ matrix.name }})

@@ -42,6 +42,7 @@ from hexaqueue_server.adapters.api.cluster import create_cluster_router
 from hexaqueue_server.adapters.api.jobs import create_jobs_router
 from hexaqueue_server.adapters.api.logs import create_logs_router
 from hexaqueue_server.adapters.api.metrics import create_metrics_router
+from hexaqueue_server.adapters.api.mfa_routes import create_server_mfa_router
 from hexaqueue_server.adapters.api.middleware import ZeroTrustBoundaryMiddleware
 from hexaqueue_server.adapters.api.nodes import create_nodes_router
 from hexaqueue_server.adapters.api.runs import create_runs_router
@@ -249,6 +250,7 @@ def create_server_app(
     app.include_router(api_router)
     app.include_router(api_router, prefix="/api")
     app.include_router(create_server_auth_router())
+    app.include_router(create_server_mfa_router())
     if server_cfg.interfaces.worker_pool:
         app.include_router(create_worker_pool_router())
     if server_cfg.interfaces.mcp and server_cfg.mcp.enabled:

@@ -236,6 +236,35 @@ def _render_job_drawer_contents(
         on_filter_run=on_filter_run,
     )
     render_drawer_state_timeline(job)
+    from hexaqueue_core.domain.placement_explanation import (
+        PlacementReasonCode,
+        build_placement_explanation,
+    )
+    from hexaqueue_dashboard.adapters.ui.placement_view import (
+        render_placement_explanation_card,
+    )
+
+    _is_pending = job.status.state in (JobState.PENDING, JobState.SUBMITTED)
+    _queue_tier = next(
+        (t.split(":", 1)[1] for t in job.tags if t.startswith("queue:")),
+        "default",
+    )
+    render_placement_explanation_card(
+        ui,
+        build_placement_explanation(
+            job_id=job.id,
+            reason_code=(
+                PlacementReasonCode.WAITING_FOR_CAPACITY
+                if _is_pending
+                else PlacementReasonCode.BASELINE_AVAILABLE
+            ),
+            pool_label="baseline",
+            resource_profile=job.requires_arch or "x86",
+            queue_tier=_queue_tier,
+            is_pending=_is_pending,
+            include_native=False,
+        ),
+    )
     render_drawer_explain_and_logs(
         explain_report,
         explain_error,
