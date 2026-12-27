@@ -46,7 +46,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Triage Failed Scheduled Run
-        uses: TheTrueSCU/hexaqual/.github/actions/failure-triage@78a61ed49edf103516df0564dc9a2f5d21689e59 # main (#128)
+        uses: TheTrueSCU/hexaqual/.github/actions/failure-triage@b04c734b0d202ff17aa0f32ebdcbd2fe1f8a1870 # main (#130)
         with:
           run-id: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
           workflow-name: ${{ github.event_name == 'workflow_dispatch' && inputs.workflow_name || github.event.workflow_run.name }}
