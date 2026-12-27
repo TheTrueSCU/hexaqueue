@@ -35,7 +35,13 @@ from hexaqueue_core.domain.cqrs import (
 )
 from hexaqueue_core.domain.explainability import SchedulingDecisionReport
 from hexaqueue_core.domain.job import JobSpec
-from hexaqueue_core.domain.rbac import AuthzContext
+from hexaqueue_core.domain.lifecycle import JobState
+from hexaqueue_core.domain.placement_explanation import (
+    JobPlacementExplanation,
+    PlacementReasonCode,
+    build_placement_explanation,
+)
+from hexaqueue_core.domain.rbac import AuthzContext, Permission
 from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_server.adapters.api.auth import get_auth_context, get_authz_context
 from hexaqueue_server.adapters.api.common import _dispatch
@@ -314,6 +320,52 @@ def create_jobs_router() -> APIRouter:
             job_id=job_id, requesting_user=user_id, is_admin=is_elevated
         )
         return _dispatch(pipeline, qry)
+
+    # 10b. Submitter-facing placement explanation (#315)
+    @router.get(
+        "/jobs/{job_id}/placement",
+        response_model=JobPlacementExplanation,
+        summary="Explain where a job ran (or is waiting) and why",
+    )
+    def explain_job_placement(
+        job_id: str,
+        pipeline: Annotated[ExecutionPipeline, Depends(get_pipeline)],
+        authz: Annotated[AuthzContext, Depends(get_authz_context)],
+    ) -> JobPlacementExplanation:
+        """Return a normalized placement explanation (native CSP detail requires permission)."""
+        job: JobSpec = _dispatch(
+            pipeline,
+            GetJobQuery(
+                job_id=job_id,
+                user_id=authz.principal_id,
+                elevate=authz.is_elevated,
+            ),
+        )
+        is_pending = job.status.state in (JobState.PENDING, JobState.SUBMITTED)
+        reason_code = (
+            PlacementReasonCode.WAITING_FOR_CAPACITY
+            if is_pending
+            else PlacementReasonCode.BASELINE_AVAILABLE
+        )
+        resource_profile = job.requires_arch or "x86"
+        queue_tier = next(
+            (t.split(":", 1)[1] for t in job.tags if t.startswith("queue:")),
+            "default",
+        )
+        include_native = authz.is_elevated or authz.has_permission(
+            Permission.CSP_INSPECT_NATIVE
+        )
+        return build_placement_explanation(
+            job_id=job.id,
+            reason_code=reason_code,
+            pool_label="baseline",
+            resource_profile=resource_profile,
+            queue_tier=queue_tier,
+            preemptible=False,
+            is_pending=is_pending,
+            native_detail=None,
+            include_native=include_native,
+        )
 
     # 11. Interactive PTY Session
     @router.post(
