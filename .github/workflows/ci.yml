@@ -470,15 +470,49 @@ jobs:
 
   # =========================================================================
   # Stage 4: E2E Browser & Visual Accessibility (axe-core) Verification
-  # Runs Playwright Chromium tests and UI accessibility scans
+  # Plans LPT-balanced shards with `hexaqual test plan` and fans out
+  # Playwright Chromium tests across parallel runners
   # =========================================================================
-  e2e-a11y:
-    name: E2E Browser & A11y Verification
+  e2e-plan:
+    name: Plan E2E Test Matrix
     needs: [changes, test-suite]
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_tests: ${{ steps.plan.outputs.has_tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install hexaqual
+        run: uv sync --locked --no-dev --package pytest-hexaqueue
+
+      - name: Plan E2E Matrix Shards
+        id: plan
+        run: uv run hexaqual test plan --root tests/e2e --slices 4 --prefix e2e --github-output
+
+  e2e-a11y:
+    name: E2E Browser & A11y (${{ matrix.name }})
+    needs: [e2e-plan]
+    if: needs.e2e-plan.outputs.has_tests == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.e2e-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -506,8 +540,8 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: uv run playwright install --with-deps chromium
 
-      - name: Run E2E & Visual A11y Tests
-        run: uv run pytest tests/e2e --no-cov
+      - name: Run E2E & Visual A11y Tests (${{ matrix.name }})
+        run: uv run pytest ${{ matrix.targets }} --no-cov
 
   ci-workflow-tests:
     name: CI Blast-Radius & Action Unit Tests
