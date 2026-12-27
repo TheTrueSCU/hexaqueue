@@ -592,7 +592,7 @@ jobs:
         run: uv sync --locked --no-dev --package pytest-hexaqueue
 
       - name: Update E2E Duration Cache
-        uses: TheTrueSCU/hexaqual/.github/actions/update-durations@bb225d6a97fd2a12a54d95b8e6db00fb3d45f2bd # v0.20.0
+        uses: TheTrueSCU/hexaqual/.github/actions/update-durations@8b3db3b82809c066174516c7bad918fb1e520a41 # v0.20.1
         with:
           artifact-pattern: e2e-junit-*
           junit-dir: .cache/e2e-junit
