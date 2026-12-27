@@ -1,5 +1,5 @@
 {
-  "tests/e2e/test_hexaqual_cluster_e2e.py": 420.0,
+  "tests/e2e/test_hexaqual_cluster_e2e.py": 100.0,
   "tests/e2e/test_distributed_hexaflow.py": 60.0,
   "tests/e2e/test_office_ch2_dev_work.py": 35.0,
   "tests/e2e/test_office_ch6_wind_down.py": 30.0,

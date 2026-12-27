@@ -499,9 +499,23 @@ jobs:
       - name: Install hexaqual
         run: uv sync --locked --no-dev --package pytest-hexaqueue
 
+      - name: Restore Cached E2E Durations
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e-durations.json
+          key: e2e-durations-v1-${{ github.run_id }}
+          restore-keys: |
+            e2e-durations-v1-
+
       - name: Plan E2E Matrix Shards
         id: plan
-        run: uv run hexaqual test plan --root tests/e2e --slices 4 --prefix e2e --durations tests/e2e/durations.json --github-output
+        run: |
+          DURATIONS_FILE=".cache/e2e-durations.json"
+          if [ ! -f "$DURATIONS_FILE" ]; then
+            DURATIONS_FILE="tests/e2e/durations.json"
+          fi
+          echo "Using durations file: $DURATIONS_FILE"
+          uv run hexaqual test plan --root tests/e2e --slices 4 --prefix e2e --durations "$DURATIONS_FILE" --github-output
 
   e2e-a11y:
     name: E2E Browser & A11y (${{ matrix.name }})
@@ -541,7 +555,84 @@ jobs:
         run: uv run playwright install --with-deps chromium
 
       - name: Run E2E & Visual A11y Tests (${{ matrix.name }})
-        run: uv run pytest ${{ matrix.targets }} --no-cov
+        run: |
+          mkdir -p .cache
+          uv run pytest ${{ matrix.targets }} --no-cov --junitxml=".cache/e2e-junit-${{ matrix.name }}.xml"
+
+      - name: Upload E2E JUnit Timings (${{ matrix.name }})
+        if: success()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4
+        with:
+          name: e2e-junit-${{ matrix.name }}
+          path: .cache/e2e-junit-${{ matrix.name }}.xml
+          if-no-files-found: warn
+          retention-days: 1
+
+  e2e-durations:
+    name: Update E2E Duration Cache
+    needs: [e2e-a11y]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.e2e-a11y.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install hexaqual
+        run: uv sync --locked --no-dev --package pytest-hexaqueue
+
+      - name: Download E2E JUnit Timings
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: e2e-junit-*
+          path: .cache/e2e-junit
+          merge-multiple: true
+
+      - name: Restore Previous E2E Durations
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e-durations.json
+          key: e2e-durations-v1-${{ github.run_id }}
+          restore-keys: |
+            e2e-durations-v1-
+
+      - name: Merge E2E Durations from JUnit XML
+        run: |
+          uv run python -c '
+          import json
+          from pathlib import Path
+          from hexaqual.utils.test_slicing import load_test_durations
+
+          cache_path = Path(".cache/e2e-durations.json")
+          seed_path = Path("tests/e2e/durations.json")
+          merged = load_test_durations(cache_path) if cache_path.is_file() else load_test_durations(seed_path)
+
+          for xml_path in sorted(Path(".cache/e2e-junit").glob("*.xml")):
+              shard = load_test_durations(xml_path)
+              for key, seconds in shard.items():
+                  merged[key] = round(seconds, 2)
+
+          cache_path.parent.mkdir(parents=True, exist_ok=True)
+          ordered = dict(sorted(merged.items(), key=lambda kv: -kv[1]))
+          cache_path.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(ordered, indent=2))
+          '
+
+      - name: Save Updated E2E Durations
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e-durations.json
+          key: e2e-durations-v1-${{ github.run_id }}
 
   ci-workflow-tests:
     name: CI Blast-Radius & Action Unit Tests
