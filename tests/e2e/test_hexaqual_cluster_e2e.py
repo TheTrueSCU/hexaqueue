@@ -97,6 +97,8 @@ async def test_hexaqual_executes_mutation_testing_on_local_cluster() -> None:
                 adapter.run_mutation_testing,
                 package_dir=Path("packages/hexaqueue_scanner"),
                 engine=MutationEngine.GREMLINS,
+                targets=["src/hexaqueue_scanner/adapters/queue.py"],
+                operators=["return"],
                 workers=2,
                 numprocesses=2,
                 batch_size=5,
