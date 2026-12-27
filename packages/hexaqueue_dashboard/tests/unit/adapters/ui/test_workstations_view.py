@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
 from hexaqueue_core.domain.rbac import AuthzContext
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_dashboard.adapters.ui.workstations_view import (
     build_workstation_rows,
     filter_visible_workstations,
     format_join_parameters,
+    render_my_workstations_section,
 )
 
 
@@ -110,3 +116,45 @@ def test_format_join_parameters_surfaces_diagnostics() -> None:
     assert params["memory_mb"] == "4096"
     assert params["max_jobs"] == "2"
     assert params["ac_only"] == "true"
+
+
+def test_render_my_workstations_section_actions_and_empty_state(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: type[Any],
+) -> None:
+    """Verify render_my_workstations_section handles empty state and action buttons."""
+    import nicegui
+
+    labels: list[str] = []
+    buttons: list[tuple[str, Any]] = []
+
+    fake_ui = SimpleNamespace(
+        card=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        label=lambda text="", *_a, **_k: labels.append(str(text)) or fake_el(),
+        button=lambda text="", on_click=None, **_k: (
+            buttons.append((str(text), on_click)) or fake_el()
+        ),
+    )
+    monkeypatch.setattr(nicegui, "ui", fake_ui)
+
+    frank_ctx = AuthzContext.from_roles("frank", ["user"], project_ids=["frontend"])
+    render_my_workstations_section([], frank_ctx)
+    assert any("No connected workstations" in lbl for lbl in labels)
+
+    labels.clear()
+    actions: list[tuple[str, str]] = []
+    render_my_workstations_section(
+        _sample_nodes(),
+        frank_ctx,
+        on_action=lambda wid, act: actions.append((wid, act)),
+    )
+    assert any("frank-laptop [PERSONAL]" in lbl for lbl in labels)
+    assert [text for text, _ in buttons] == ["Pause", "Resume", "Leave"]
+    for _text, handler in buttons:
+        handler()
+    assert actions == [
+        ("frank-laptop", "pause"),
+        ("frank-laptop", "resume"),
+        ("frank-laptop", "leave"),
+    ]

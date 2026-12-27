@@ -65,7 +65,10 @@ def test_format_duration_and_resolve_window() -> None:
     assert mod._resolve_window("invalid") == FlowMetricsWindow.TWENTY_FOUR_HOURS
 
 
-def test_render_flow_metrics_tab_admin_vs_user(monkeypatch: Any) -> None:
+def test_render_flow_metrics_tab_admin_vs_user(
+    monkeypatch: Any,
+    fake_el: type[Any],
+) -> None:
     """Verify worker table renders only for admin view and window buttons wire callbacks."""
     ctx = MagicMock()
     ctx.__enter__.return_value = ctx
@@ -77,34 +80,21 @@ def test_render_flow_metrics_tab_admin_vs_user(monkeypatch: Any) -> None:
     table_calls: list[dict[str, Any]] = []
     kv_calls: list[list[tuple[str, str]]] = []
 
-    class _FakeElement:
-        def classes(self, *_a: Any, **_kw: Any) -> _FakeElement:
-            return self
-
-        def props(self, *_a: Any, **_kw: Any) -> _FakeElement:
-            return self
-
-        def __enter__(self) -> _FakeElement:
-            return self
-
-        def __exit__(self, *_a: Any) -> None:
-            return None
-
     fake_ui = MagicMock()
-    fake_ui.row.return_value = _FakeElement()
-    fake_ui.card.return_value = _FakeElement()
+    fake_ui.row.return_value = fake_el()
+    fake_ui.card.return_value = fake_el()
 
-    def _label(text: str) -> _FakeElement:
+    def _label(text: str) -> Any:
         labels.append(text)
-        return _FakeElement()
+        return fake_el()
 
-    def _button(text: str, **_kw: Any) -> _FakeElement:
+    def _button(text: str, **_kw: Any) -> Any:
         buttons.append(text)
-        return _FakeElement()
+        return fake_el()
 
-    def _html(markup: str) -> _FakeElement:
+    def _html(markup: str) -> Any:
         html_calls.append(markup)
-        return _FakeElement()
+        return fake_el()
 
     fake_ui.label.side_effect = _label
     fake_ui.button.side_effect = _button

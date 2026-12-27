@@ -191,6 +191,8 @@ async def test_node_metrics_histogram_and_bastion_drawer(
 
 def test_render_nodes_section_populates_and_clears_node_table_ref(
     monkeypatch: Any,
+    fake_el: type[Any],
+    fake_table: type[Any],
 ) -> None:
     """Verify render_nodes_section tracks live table handle and clears when empty."""
     from datetime import UTC, datetime
@@ -201,32 +203,12 @@ def test_render_nodes_section_populates_and_clears_node_table_ref(
     from hexaqueue_dashboard.adapters.ui.nodes_view import board as _board_mod
     from hexaqueue_dashboard.adapters.ui.nodes_view import notifications as _notif_mod
 
-    class _FakeTable:
-        def classes(self, *_a: object, **_k: object) -> _FakeTable:
-            return self
-
-        def add_slot(self, *_a: object, **_k: object) -> None:
-            return None
-
-        def on(self, *_a: object, **_k: object) -> None:
-            return None
-
-    class _FakeEl:
-        def classes(self, *_a: object, **_k: object) -> _FakeEl:
-            return self
-
-        def __enter__(self) -> _FakeEl:
-            return self
-
-        def __exit__(self, *_a: object) -> None:
-            return None
-
     fake_ui = SimpleNamespace(
-        label=lambda *_a, **_k: _FakeEl(),
-        table=lambda *_a, **_k: _FakeTable(),
-        html=lambda *_a, **_k: _FakeEl(),
-        row=lambda *_a, **_k: _FakeEl(),
-        card=lambda *_a, **_k: _FakeEl(),
+        label=lambda *_a, **_k: fake_el(),
+        table=lambda *_a, **_k: fake_table(),
+        html=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        card=lambda *_a, **_k: fake_el(),
     )
     monkeypatch.setattr(nodes_mod, "ui", fake_ui)
     monkeypatch.setattr(_board_mod, "ui", fake_ui)
@@ -688,3 +670,119 @@ def test_format_infra_logs_plain_text() -> None:
     )
     assert "worker-a1-1" in populated_res
     assert "Lease acquired" in populated_res
+
+    empty_res = nodes_mod._format_infra_logs_plain_text(
+        InfraLogQueryResult(enabled=True, provider="oci", entries=())
+    )
+    assert "No infrastructure log entries" in empty_res
+
+
+@pytest.mark.asyncio
+async def test_render_infra_logs_panel_rbac_and_load(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: type[Any],
+) -> None:
+    """Verify _render_infra_logs_panel enforces RBAC and loads/handles errors."""
+    from types import SimpleNamespace
+
+    from hexastack_auth.domain.models import Identity
+
+    from hexaqueue_core.domain.infra_logs import InfraLogQueryResult
+    from hexaqueue_dashboard.adapters.ui.nodes_view import board as board_mod
+
+    created: list[str] = []
+    buttons: dict[str, Any] = {}
+    code_el = fake_el()
+
+    fake_ui = SimpleNamespace(
+        expansion=lambda label="", **_k: created.append(str(label)) or fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        select=lambda value="all", **_k: fake_el(value=str(value)),
+        input=lambda **_k: fake_el(value=""),
+        code=lambda *_a, **_k: code_el,
+        button=lambda label="", on_click=None, **_k: (
+            buttons.__setitem__(str(label), on_click) or fake_el()
+        ),
+    )
+    monkeypatch.setattr(board_mod, "ui", fake_ui)
+
+    # No pipeline / non-admin early returns
+    board_mod._render_infra_logs_panel(pipeline=None, identity=None)
+    assert created == []
+
+    class _FakePipe:
+        def __init__(self, *, fail: bool = False) -> None:
+            self.fail = fail
+
+        async def get_infra_logs(self, **_k: object) -> InfraLogQueryResult:
+            if self.fail:
+                raise RuntimeError("boom")
+            return InfraLogQueryResult(enabled=True, provider="oci", entries=())
+
+    user_ident = Identity(user_id="frank", roles=frozenset({"user"}))
+    board_mod._render_infra_logs_panel(pipeline=_FakePipe(), identity=user_ident)
+    assert created == []
+
+    admin_ident = Identity(user_id="alice", roles=frozenset({"admin"}))
+    board_mod._render_infra_logs_panel(pipeline=_FakePipe(), identity=admin_ident)
+    assert len(created) == 1
+    await buttons["Load Infra Logs"]()
+    assert "No infrastructure log entries" in code_el.content
+
+    board_mod._render_infra_logs_panel(
+        pipeline=_FakePipe(fail=True), identity=admin_ident
+    )
+    await buttons["Load Infra Logs"]()
+    assert "Failed to query infrastructure logs: boom" in code_el.content
+
+
+@pytest.mark.asyncio
+async def test_render_active_nodes_table_row_events(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_el: type[Any],
+    fake_table: type[Any],
+) -> None:
+    """Verify node table row click, inspect, and bastion events dispatch drawer."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
+    from hexaqueue_dashboard.adapters.ui.nodes_view import board as board_mod
+    from hexaqueue_dashboard.adapters.ui.state import DrawerUIState
+
+    opened: list[tuple[str, bool]] = []
+    tbl = fake_table()
+
+    async def _fake_open(pulse: NodeTelemetryPulse, *_a: object, **kw: object) -> None:
+        opened.append((pulse.worker_id, bool(kw.get("auto_launch_bastion"))))
+
+    fake_ui = SimpleNamespace(
+        table=lambda *_a, **_k: tbl,
+        label=lambda *_a, **_k: fake_el(),
+    )
+    monkeypatch.setattr(board_mod, "ui", fake_ui)
+    monkeypatch.setattr(board_mod, "open_node_inspection_drawer", _fake_open)
+
+    pulse = NodeTelemetryPulse(
+        worker_id="w-1",
+        timestamp=datetime(2026, 12, 14, 12, 0, tzinfo=UTC),
+        memory_total_mb=4096,
+        memory_used_mb=512,
+        scratch_total_mb=10240,
+        scratch_used_mb=100,
+    )
+    board_mod._render_active_nodes_table(
+        [pulse],
+        [{"worker_id": "w-1", "status": "ONLINE"}],
+        [],
+        pipeline=None,
+        identity=None,
+        drawer_state=DrawerUIState(),
+        metrics_history=None,
+        node_table_ref={"nodes_by_id": {"w-1": pulse}, "jobs": []},
+        scaling=None,
+    )
+    await tbl.handlers["inspect_node"](SimpleNamespace(args={"worker_id": "w-1"}))
+    await tbl.handlers["rowClick"](SimpleNamespace(args=[{}, {"worker_id": "w-1"}]))
+    await tbl.handlers["launch_bastion"](SimpleNamespace(args={"worker_id": "w-1"}))
+    assert opened == [("w-1", False), ("w-1", False), ("w-1", True)]
