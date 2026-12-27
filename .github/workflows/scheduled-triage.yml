@@ -1,0 +1,53 @@
+name: Scheduled CI Failure Triage
+
+on:
+  workflow_run:
+    workflows:
+      - "Coverage-Guided & Security Fuzzing"
+      - "Scheduled Mutation Testing Audit"
+      - "Scheduled Performance Benchmarks"
+      - "Prowler Security Posture Audit"
+      - "OpenSSF Scorecard"
+      - "CodeQL Analysis"
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "GitHub Actions run ID to triage"
+        required: true
+        type: string
+      workflow_name:
+        description: "Display name of the failing workflow"
+        required: false
+        default: "Scheduled Workflow"
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  triage:
+    name: Gemini Scheduled Failure Triage
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.event == 'schedule') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Triage Failed Scheduled Run
+        uses: TheTrueSCU/hexaqual/.github/actions/failure-triage@b04c734b0d202ff17aa0f32ebdcbd2fe1f8a1870 # main (#130)
+        with:
+          run-id: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
+          workflow-name: ${{ github.event_name == 'workflow_dispatch' && inputs.workflow_name || github.event.workflow_run.name }}
+          gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
