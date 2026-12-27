@@ -591,48 +591,14 @@ jobs:
       - name: Install hexaqual
         run: uv sync --locked --no-dev --package pytest-hexaqueue
 
-      - name: Download E2E JUnit Timings
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: Update E2E Duration Cache
+        uses: TheTrueSCU/hexaqual/.github/actions/update-durations@bb225d6a97fd2a12a54d95b8e6db00fb3d45f2bd # v0.20.0
         with:
-          pattern: e2e-junit-*
-          path: .cache/e2e-junit
-          merge-multiple: true
-
-      - name: Restore Previous E2E Durations
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/e2e-durations.json
-          key: e2e-durations-v1-${{ github.run_id }}
-          restore-keys: |
-            e2e-durations-v1-
-
-      - name: Merge E2E Durations from JUnit XML
-        run: |
-          uv run python -c '
-          import json
-          from pathlib import Path
-          from hexaqual.utils.test_slicing import load_test_durations
-
-          cache_path = Path(".cache/e2e-durations.json")
-          seed_path = Path("tests/e2e/durations.json")
-          merged = load_test_durations(cache_path) if cache_path.is_file() else load_test_durations(seed_path)
-
-          for xml_path in sorted(Path(".cache/e2e-junit").glob("*.xml")):
-              shard = load_test_durations(xml_path)
-              for key, seconds in shard.items():
-                  merged[key] = round(seconds, 2)
-
-          cache_path.parent.mkdir(parents=True, exist_ok=True)
-          ordered = dict(sorted(merged.items(), key=lambda kv: -kv[1]))
-          cache_path.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
-          print(json.dumps(ordered, indent=2))
-          '
-
-      - name: Save Updated E2E Durations
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/e2e-durations.json
-          key: e2e-durations-v1-${{ github.run_id }}
+          artifact-pattern: e2e-junit-*
+          junit-dir: .cache/e2e-junit
+          cache-prefix: e2e-durations-v1-
+          output-path: .cache/e2e-durations.json
+          seed-file: tests/e2e/durations.json
 
   ci-workflow-tests:
     name: CI Blast-Radius & Action Unit Tests
