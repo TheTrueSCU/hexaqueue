@@ -9,6 +9,8 @@ import os
 
 from fastapi import FastAPI
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
+from hexastack_fastapi.adapters.docs import configure_api_docs
+from hexastack_fastapi.domain.config import ApiDocsMode
 from pydantic import SecretStr
 
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
@@ -48,7 +50,11 @@ def create_dashboard_app(
         title="Hexaqueue Dashboard",
         description="Modern web interface, cluster visualizer, and operator console",
         version="0.18.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
+    configure_api_docs(app, mode=ApiDocsMode.DISABLED)
     app.state.pipeline = pipeline
     app.state.auth_manager = auth_manager or DashboardAuthManager()
     router = create_dashboard_router(pipeline=pipeline)

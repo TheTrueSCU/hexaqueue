@@ -175,3 +175,21 @@ def test_health_and_health_ready_capacity_circuit_breaker() -> None:
     assert paused_data["accepting_jobs"] is False
     assert paused_data["capacity_state"] == "PAUSED"
     assert paused_data["intake_pause_reason"] == "Baseline-only fallback"
+
+
+def test_server_api_docs_require_auth() -> None:
+    """Verify /docs, /redoc, and /openapi.json are gated behind auth on the API server."""
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    pipeline = create_hexaqueue_execution_pipeline(controller=controller)
+    app = create_server_app(pipeline=pipeline)
+    client = TestClient(app)
+
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        denied = client.get(path)
+        denied_code = denied.status_code
+        assert denied_code in (401, 403)
+
+        allowed = client.get(path, headers={"X-Hexaqueue-User": "alice"})
+        allowed_code = allowed.status_code
+        assert allowed_code == 200

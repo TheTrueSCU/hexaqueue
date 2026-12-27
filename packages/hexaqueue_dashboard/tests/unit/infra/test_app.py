@@ -42,3 +42,17 @@ def test_create_standalone_dashboard_app_wires_remote_controller(
     assert app.title == "Hexaqueue Dashboard"
     assert isinstance(app.state.controller, HttpSchedulerControllerAdapter)
     assert app.state.pipeline is not None
+
+
+def test_dashboard_api_docs_disabled() -> None:
+    """Verify /docs, /redoc, and /openapi.json are disabled on the dashboard app."""
+    queue = InMemoryJobQueueAdapter()
+    controller = LocalSchedulerControllerAdapter(queue=queue)
+    pipeline = create_hexaqueue_execution_pipeline(controller=controller)
+    app = create_dashboard_app(pipeline=pipeline, enable_ui=False)
+    client = TestClient(app)
+
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        resp = client.get(path)
+        code = resp.status_code
+        assert code == 404
