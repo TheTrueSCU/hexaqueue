@@ -288,6 +288,7 @@ async def test_render_history_timeline_tab_and_click_handlers(
 
 def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
     monkeypatch: pytest.MonkeyPatch,
+    fake_el: type[Any],
 ) -> None:
     """Verify default max_runs cap prevents 100-run squishing and >25 jobs adds Y dataZoom."""
     base = datetime(2026, 12, 6, 10, 0, 0, tzinfo=UTC)
@@ -336,31 +337,15 @@ def test_build_history_timeline_option_caps_runs_and_adds_y_zoom(
     labels: list[str] = []
     buttons_created: list[tuple[str, Any]] = []
 
-    class _FakeEl:
-        def classes(self, *_a: object, **_k: object) -> _FakeEl:
-            return self
-
-        def props(self, *_a: object, **_k: object) -> _FakeEl:
-            return self
-
-        def style(self, *_a: object, **_k: object) -> _FakeEl:
-            return self
-
-        def __enter__(self) -> _FakeEl:
-            return self
-
-        def __exit__(self, *_a: object) -> None:
-            return None
-
-    def _capture_button(text: str = "", on_click: Any = None, **_k: object) -> _FakeEl:
+    def _capture_button(text: str = "", on_click: Any = None, **_k: object) -> Any:
         buttons_created.append((str(text), on_click))
-        return _FakeEl()
+        return fake_el()
 
     monkeypatch_ui = SimpleNamespace(
-        row=lambda *_a, **_k: _FakeEl(),
-        label=lambda text="", *_a, **_k: labels.append(str(text)) or _FakeEl(),
+        row=lambda *_a, **_k: fake_el(),
+        label=lambda text="", *_a, **_k: labels.append(str(text)) or fake_el(),
         button=_capture_button,
-        echart=lambda *_a, **_k: _FakeEl(),
+        echart=lambda *_a, **_k: fake_el(),
     )
     monkeypatch.setattr(tl_mod, "ui", monkeypatch_ui)
     queue = InMemoryJobQueueAdapter()

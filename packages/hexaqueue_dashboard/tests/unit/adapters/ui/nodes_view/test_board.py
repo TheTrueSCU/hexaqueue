@@ -191,6 +191,8 @@ async def test_node_metrics_histogram_and_bastion_drawer(
 
 def test_render_nodes_section_populates_and_clears_node_table_ref(
     monkeypatch: Any,
+    fake_el: type[Any],
+    fake_table: type[Any],
 ) -> None:
     """Verify render_nodes_section tracks live table handle and clears when empty."""
     from datetime import UTC, datetime
@@ -201,32 +203,12 @@ def test_render_nodes_section_populates_and_clears_node_table_ref(
     from hexaqueue_dashboard.adapters.ui.nodes_view import board as _board_mod
     from hexaqueue_dashboard.adapters.ui.nodes_view import notifications as _notif_mod
 
-    class _FakeTable:
-        def classes(self, *_a: object, **_k: object) -> _FakeTable:
-            return self
-
-        def add_slot(self, *_a: object, **_k: object) -> None:
-            return None
-
-        def on(self, *_a: object, **_k: object) -> None:
-            return None
-
-    class _FakeEl:
-        def classes(self, *_a: object, **_k: object) -> _FakeEl:
-            return self
-
-        def __enter__(self) -> _FakeEl:
-            return self
-
-        def __exit__(self, *_a: object) -> None:
-            return None
-
     fake_ui = SimpleNamespace(
-        label=lambda *_a, **_k: _FakeEl(),
-        table=lambda *_a, **_k: _FakeTable(),
-        html=lambda *_a, **_k: _FakeEl(),
-        row=lambda *_a, **_k: _FakeEl(),
-        card=lambda *_a, **_k: _FakeEl(),
+        label=lambda *_a, **_k: fake_el(),
+        table=lambda *_a, **_k: fake_table(),
+        html=lambda *_a, **_k: fake_el(),
+        row=lambda *_a, **_k: fake_el(),
+        card=lambda *_a, **_k: fake_el(),
     )
     monkeypatch.setattr(nodes_mod, "ui", fake_ui)
     monkeypatch.setattr(_board_mod, "ui", fake_ui)
