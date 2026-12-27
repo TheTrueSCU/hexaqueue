@@ -8,6 +8,7 @@ from hexaqueue_dashboard.adapters.nicegui_ui.sections import (
     _TAB_SPECS,
     _apply_role_switch,
     _can_filter_owners,
+    resolve_visible_tab_groups,
 )
 from hexaqueue_dashboard.adapters.ui.state import ConsoleUIState
 
@@ -46,3 +47,29 @@ def test_apply_role_switch_resets_owner_filter_for_user() -> None:
     assert state.active_role == "user"
     assert state.filters.owner == "ALL"
     assert state.history.owner == "ALL"
+
+
+def test_resolve_visible_tab_groups_omits_empty_groups() -> None:
+    """Verify purpose-grouped tabs filter by permission and drop empty fieldsets."""
+    admin_ctx = AuthzContext.from_roles("alice", {"admin"}, active_role="admin")
+    admin_groups = resolve_visible_tab_groups(admin_ctx)
+    assert [legend for legend, _ in admin_groups] == [
+        "Workloads",
+        "Artifacts",
+        "Cluster",
+        "Organization & Governance",
+    ]
+
+    empty_ctx = AuthzContext(
+        principal_id="guest", roles=frozenset(), permissions=frozenset()
+    )
+    assert resolve_visible_tab_groups(empty_ctx) == []
+
+    nodes_only_ctx = AuthzContext(
+        principal_id="viewer",
+        roles=frozenset(),
+        permissions=frozenset({"cluster.topology.read"}),
+    )
+    nodes_groups = resolve_visible_tab_groups(nodes_only_ctx)
+    assert [legend for legend, _ in nodes_groups] == ["Cluster"]
+    assert [spec[0] for spec in nodes_groups[0][1]] == ["nodes"]

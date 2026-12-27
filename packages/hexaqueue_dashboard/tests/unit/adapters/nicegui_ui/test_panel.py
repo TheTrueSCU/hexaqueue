@@ -292,7 +292,8 @@ def test_role_view_gating_and_permission_tabs(
     nicegui_ui._render_kpi_and_tabs(
         snapshot, ui_state, lambda *_a, **_k: None, identity=admin_ident
     )
-    assert "fieldset" not in seen_elements
+    assert "fieldset" in seen_elements
+    assert seen_elements.count("fieldset") == seen_elements.count("legend")
     for tab in expected_tabs:
         assert tab in seen_buttons
     for tab in forbidden_tabs:
