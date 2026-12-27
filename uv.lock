@@ -1538,7 +1538,7 @@ wheels = [
 
 [[package]]
 name = "hexaqual"
-version = "0.20.0"
+version = "0.20.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "complexipy" },
@@ -1556,9 +1556,9 @@ dependencies = [
     { name = "rich" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ef/67/2385b9d731623997ee859bb165c874ecb83de084d689b9896e3238935064/hexaqual-0.20.0.tar.gz", hash = "sha256:e5fc82626f1fcdb4d9a74ca66db27bbc1a5cb00b5f30a9405c4b46e04b8eb7fc", size = 7625410, upload-time = "2026-12-27T08:00:46.84Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/f4/8f99273a115600f06b02d0a74db5cb0ba14ce3842857a7dfb488dc8eff6a/hexaqual-0.20.1.tar.gz", hash = "sha256:008660f3cd05bd7cc7f19c5dfde594b6d6e0ce3730ac07c0f2820c26ddfd1b93", size = 7632718, upload-time = "2026-12-27T21:55:26.706Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/8a/8d83f0dc95588b0bea090d6d6ef920db686d0efa9c0e6423f439ff72d22b/hexaqual-0.20.0-py3-none-any.whl", hash = "sha256:4f59be71609a66c9cd1943140c9339bd96659c65dd9dcc205aabf4b82d97f7be", size = 416100, upload-time = "2026-12-27T08:00:45.286Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/f4/23e6526665ec7fcaab3a7b394bd0f21c28f18bd9a7aca60b59e81e456279/hexaqual-0.20.1-py3-none-any.whl", hash = "sha256:e62edcdd3ce43f6956168ad49efa5513437de9180ae798864be6e1f638c22ef6", size = 420282, upload-time = "2026-12-27T21:55:25.04Z" },
 ]
 
 [package.optional-dependencies]
@@ -2138,7 +2138,7 @@ dev = [
     { name = "detect-secrets", specifier = ">=1.5.0" },
     { name = "diagrams", specifier = ">=0.23.0" },
     { name = "faker", specifier = ">=33.0.0" },
-    { name = "hexaqual", extras = ["all"], specifier = ">=0.20.0" },
+    { name = "hexaqual", extras = ["all"], specifier = ">=0.20.1" },
     { name = "hexastack-cli", specifier = ">=0.11.0" },
     { name = "hypothesis", specifier = ">=6.120.0" },
     { name = "import-linter", specifier = ">=2.13" },
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hexaqual", specifier = ">=0.20.0" },
+    { name = "hexaqual", specifier = ">=0.20.1" },
     { name = "hexaqueue-client", editable = "packages/hexaqueue_client" },
     { name = "hexaqueue-collateral", editable = "packages/hexaqueue_collateral" },
     { name = "hexaqueue-core", editable = "packages/hexaqueue_core" },
