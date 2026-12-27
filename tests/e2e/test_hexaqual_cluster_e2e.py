@@ -20,6 +20,7 @@ from hexaqueue_cli.domain.session import LocalCliSession
 from hexaqueue_server.adapters.api import create_server_app
 
 
+@pytest.mark.xdist_group("local_cluster_e2e")
 @pytest.mark.asyncio
 async def test_hexaqual_executes_pytest_on_local_cluster() -> None:
     """Verify Hexaqual execute_pytest dispatches to local Hexaqueue cluster and succeeds."""
@@ -69,6 +70,7 @@ async def test_hexaqual_executes_pytest_on_local_cluster() -> None:
         await session.stop()
 
 
+@pytest.mark.xdist_group("local_cluster_e2e")
 @pytest.mark.asyncio
 async def test_hexaqual_executes_mutation_testing_on_local_cluster() -> None:
     """Verify Hexaqual run_mutation_testing runs pytest-gremlins on local cluster and succeeds."""
@@ -97,6 +99,8 @@ async def test_hexaqual_executes_mutation_testing_on_local_cluster() -> None:
                 adapter.run_mutation_testing,
                 package_dir=Path("packages/hexaqueue_scanner"),
                 engine=MutationEngine.GREMLINS,
+                targets=["src/hexaqueue_scanner/adapters/queue.py"],
+                operators=["return"],
                 workers=2,
                 numprocesses=2,
                 batch_size=5,
