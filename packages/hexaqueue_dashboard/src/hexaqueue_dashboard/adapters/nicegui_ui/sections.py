@@ -148,6 +148,49 @@ _TAB_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
 )
 
 
+_TAB_GROUPS: tuple[
+    tuple[str, tuple[tuple[str, str, str, str, tuple[str, ...]], ...]], ...
+] = (
+    (
+        "Workloads",
+        (
+            _TAB_SPECS[0],
+            _TAB_SPECS[1],
+            _TAB_SPECS[2],
+        ),
+    ),
+    (
+        "Artifacts",
+        (_TAB_SPECS[3],),
+    ),
+    (
+        "Cluster",
+        (
+            _TAB_SPECS[4],
+            _TAB_SPECS[5],
+        ),
+    ),
+    (
+        "Organization & Governance",
+        (_TAB_SPECS[6],),
+    ),
+)
+
+
+def resolve_visible_tab_groups(
+    authz: AuthzContext,
+) -> list[tuple[str, list[tuple[str, str, str, str, tuple[str, ...]]]]]:
+    """Return purpose-grouped tabs visible to ``authz``, omitting empty groups."""
+    groups: list[tuple[str, list[tuple[str, str, str, str, tuple[str, ...]]]]] = []
+    for legend, specs in _TAB_GROUPS:
+        visible = [
+            spec for spec in specs if any(authz.has_permission(p) for p in spec[4])
+        ]
+        if visible:
+            groups.append((legend, visible))
+    return groups
+
+
 def _resolve_authz_for_ui(
     identity: Identity | None,
     active_role: str,
@@ -241,18 +284,25 @@ def _render_kpi_and_tabs(
         )
     _render_kpi_cards(kpi_cards)
 
-    with ui.row().classes("w-full items-center flex-wrap gap-2 mt-4"):
+    with ui.row().classes("w-full items-stretch flex-wrap gap-3 mt-4"):
         tab = ui_state.tab
-        for tab_key, label, icon, aria_label, required_perms in _TAB_SPECS:
-            if not any(authz.has_permission(p) for p in required_perms):
-                continue
-            color = "primary" if tab == tab_key else "grey-8"
-            ui.button(
-                label,
-                on_click=lambda _e=None, k=tab_key: on_switch_view(k),
-                icon=icon,
-                color=color,
-            ).props(f'size="sm" aria-label="{aria_label}"')
+        for legend, visible_specs in resolve_visible_tab_groups(authz):
+            with ui.element("fieldset").classes(
+                "flex flex-wrap items-center gap-2 border border-slate-700 "
+                "rounded px-3 pt-1 pb-2"
+            ):
+                with ui.element("legend").classes(
+                    "text-xs font-medium text-slate-300 px-1"
+                ):
+                    ui.label(legend)
+                for tab_key, label, icon, aria_label, _required_perms in visible_specs:
+                    color = "primary" if tab == tab_key else "grey-8"
+                    ui.button(
+                        label,
+                        on_click=lambda _e=None, k=tab_key: on_switch_view(k),
+                        icon=icon,
+                        color=color,
+                    ).props(f'size="sm" aria-label="{aria_label}"')
 
     if tab == "jobs":
         ui.label("Jobs").classes("text-lg font-semibold mt-4")
