@@ -13,14 +13,18 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, status
 from fastapi.responses import JSONResponse
 from hexastack_core.infra.container import create_container
 from hexastack_core.ports.container import ContainerPort
 from hexastack_core.ports.notification import NotificationPort
 from hexastack_core.utils.context import get_correlation_id
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_fastapi.domain.config import HealthConfig, HexastackFastApiConfig
+from hexastack_fastapi.domain.config import (
+    ApiDocsMode,
+    HealthConfig,
+    HexastackFastApiConfig,
+)
 from hexastack_fastapi.infra import create_fastapi_app
 
 from hexaqueue_collateral.infra.gc import CollateralGcRunner
@@ -35,7 +39,10 @@ from hexaqueue_core.domain.security import SpiffeAuthorizationPolicy
 from hexaqueue_core.domain.settings import SettingNamespace, SettingSource
 from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.ports.settings import ClusterSettingsPort
-from hexaqueue_server.adapters.api.auth import create_github_oidc_adapter_from_env
+from hexaqueue_server.adapters.api.auth import (
+    create_github_oidc_adapter_from_env,
+    get_authz_context,
+)
 from hexaqueue_server.adapters.api.auth_routes import create_server_auth_router
 from hexaqueue_server.adapters.api.budget import create_budget_router
 from hexaqueue_server.adapters.api.cluster import create_cluster_router
@@ -65,6 +72,7 @@ from hexaqueue_server.domain.config import (
     ServerInterfaceConfig,
 )
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
+from hexaqueue_server.domain.rbac import AuthzContext
 from hexaqueue_server.infra.bootstrap import (
     _resolve_cluster_settings,
     bootstrap_server_container,
@@ -173,6 +181,28 @@ def _register_health_routes(app: FastAPI, di: ContainerPort) -> None:
         )
 
 
+def _require_api_docs_auth(
+    authz: AuthzContext = Depends(get_authz_context),
+) -> AuthzContext:
+    """Fail-closed auth dependency guarding /docs, /redoc, and /openapi.json.
+
+    Notes/Architectural Intent:
+        ``get_auth_context`` falls back to ``("default", False)`` in permissive
+        local-dev configurations; API documentation routes must reject that
+        anonymous sentinel with HTTP 401 so schemas are never leaked publicly.
+    """
+    if (
+        not authz.is_elevated
+        and authz.token_id is None
+        and authz.principal_id in ("", "default", "anonymous")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required to access API documentation.",
+        )
+    return authz
+
+
 def _build_fastapi_kwargs(
     fastapi_cfg: HexastackFastApiConfig,
     di: ContainerPort,
@@ -183,6 +213,7 @@ def _build_fastapi_kwargs(
         "config": fastapi_cfg,
         "container": di,
         "pipeline": effective_pipeline,
+        "docs_auth_dependency": _require_api_docs_auth,
     }
     if "notification_port" in inspect.signature(create_fastapi_app).parameters:
         notif_port = di.resolve(NotificationPort) if NotificationPort in di else None
@@ -240,7 +271,10 @@ def create_server_app(
 
     _resolve_cluster_settings(di)
 
-    fastapi_cfg = HexastackFastApiConfig(health=HealthConfig(enable=False))
+    fastapi_cfg = HexastackFastApiConfig(
+        health=HealthConfig(enable=False),
+        api_docs_mode=ApiDocsMode.AUTH,
+    )
     app = create_fastapi_app(
         **_build_fastapi_kwargs(fastapi_cfg, di, effective_pipeline)
     )
