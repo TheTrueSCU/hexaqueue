@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -103,3 +104,41 @@ def test_trusted_devices_lifecycle_and_admin_disabled_by_default() -> None:
     rev_all = client.delete("/auth/trusted-devices/alice")
     assert rev_all.status_code == 200
     assert rev_all.json()["revoked_count"] == 1
+
+
+def test_update_mfa_policy_requires_step_up_and_enforces_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = _build_app()
+
+    # Without fresh MFA, updating policy fails with 403 step-up required
+    denied = client.put("/auth/mfa/policy", json={"mode": "required_for_admin"})
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["code"] == "mfa_step_up_required"
+
+    # Tightening without explicit grace_until defaults to +14 days
+    tightened = client.put(
+        "/auth/mfa/policy",
+        json={"mode": "required_for_admin"},
+        headers={"x-test-amr": "mfa"},
+    )
+    assert tightened.status_code == 200
+    body = tightened.json()
+    assert body["previous"]["mode"] == "nudge"
+    assert body["current"]["mode"] == "required_for_admin"
+    assert body["current"]["grace_until"] is not None
+
+    # Deployment floor blocks downgrading below HEXAQUEUE_MFA_MIN_MODE
+    monkeypatch.setenv("HEXAQUEUE_MFA_MIN_MODE", "required_for_admin")
+    blocked = client.put(
+        "/auth/mfa/policy",
+        json={"mode": "optional"},
+        headers={"x-test-amr": "mfa"},
+    )
+    assert blocked.status_code == 400
+    assert "HEXAQUEUE_MFA_MIN_MODE" in blocked.json()["detail"]
+
+    # Policy remains at required_for_admin
+    current = client.get("/auth/mfa/policy")
+    assert current.status_code == 200
+    assert current.json()["mode"] == "required_for_admin"

@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import os
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -16,7 +17,7 @@ from threading import Lock
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from hexastack_auth.adapters.mfa_fastapi import create_mfa_router
 from hexastack_auth.adapters.mfa_memory import (
     InMemoryChallengeStore,
@@ -34,12 +35,31 @@ from hexastack_auth.ports.mfa import (
 
 from hexaqueue_server.domain.mfa_policy import (
     MfaPolicyConfig,
+    MfaPolicyMode,
     TrustedDeviceRecord,
     has_recent_mfa,
     hash_trusted_device_token,
     trusted_device_ttl_days,
 )
 from hexaqueue_server.ports.trusted_devices import TrustedDeviceStorePort
+
+_MODE_RANK: dict[MfaPolicyMode, int] = {
+    MfaPolicyMode.OPTIONAL: 0,
+    MfaPolicyMode.NUDGE: 1,
+    MfaPolicyMode.REQUIRED_FOR_ADMIN: 2,
+    MfaPolicyMode.REQUIRED_ALL: 3,
+}
+
+
+def _resolve_min_mode() -> MfaPolicyMode | None:
+    """Parse optional ``HEXAQUEUE_MFA_MIN_MODE`` deployment floor."""
+    raw = os.environ.get("HEXAQUEUE_MFA_MIN_MODE", "").strip().lower()
+    if not raw:
+        return None
+    try:
+        return MfaPolicyMode(raw)
+    except ValueError:
+        return None
 
 
 class InMemoryTrustedDeviceStore(TrustedDeviceStorePort):
@@ -230,7 +250,7 @@ def create_server_mfa_router(
     Returns:
         Configured FastAPI ``APIRouter``.
     """
-    active_policy = policy or MfaPolicyConfig()
+    policy_state = {"current": policy or MfaPolicyConfig()}
     device_store = trusted_device_store or InMemoryTrustedDeviceStore()
     active_totp = totp_port or StdlibTotpAdapter()
     active_totp_repo = totp_repo or InMemoryTotpRepository()
@@ -249,7 +269,40 @@ def create_server_mfa_router(
     @router.get("/mfa/policy")
     def get_mfa_policy() -> dict[str, object]:
         """Return active progressive MFA rollout policy."""
-        return active_policy.model_dump()
+        return policy_state["current"].model_dump()
+
+    @router.put(
+        "/mfa/policy",
+        dependencies=[Depends(require_recent_mfa())],
+    )
+    def update_mfa_policy(payload: MfaPolicyConfig) -> dict[str, object]:
+        """Update MFA rollout policy from Dashboard/CLI (requires fresh step-up MFA)."""
+        min_mode = _resolve_min_mode()
+        if min_mode is not None and _MODE_RANK[payload.mode] < _MODE_RANK[min_mode]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"MFA policy mode '{payload.mode}' is below the deployment floor "
+                    f"'{min_mode}' (HEXAQUEUE_MFA_MIN_MODE)."
+                ),
+            )
+        previous = policy_state["current"]
+        updated = payload
+        if (
+            _MODE_RANK[payload.mode] >= _MODE_RANK[MfaPolicyMode.REQUIRED_FOR_ADMIN]
+            and _MODE_RANK[previous.mode] < _MODE_RANK[payload.mode]
+            and payload.grace_until is None
+        ):
+            updated = payload.model_copy(
+                update={
+                    "grace_until": (datetime.now(UTC) + timedelta(days=14)).isoformat()
+                }
+            )
+        policy_state["current"] = updated
+        return {
+            "previous": previous.model_dump(),
+            "current": updated.model_dump(),
+        }
 
     @router.get("/trusted-devices/{principal_id}")
     def list_trusted_devices(principal_id: str) -> dict[str, object]:
