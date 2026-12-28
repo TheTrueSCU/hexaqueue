@@ -60,6 +60,69 @@ def test_github_webhook_push_event(
     assert "gh-test-repo-12345678" in data["resource_id"]
 
 
+def test_github_webhook_workflow_run_cancelled_dispatches_cancel(
+    hermetic_api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify cancelled GitHub workflow_run dispatches CancelRunCommand and never re-submits."""
+    monkeypatch.delenv("HEXAQUEUE_WEBHOOK_SECRET_GITHUB", raising=False)
+    push_payload = {
+        "repository": {"name": "test-repo"},
+        "after": "deadbeef12345678",
+    }
+    push_resp = hermetic_api_client.post(
+        "/v1/webhooks/github",
+        content=json.dumps(push_payload).encode(),
+        headers={"X-GitHub-Event": "push", "Content-Type": "application/json"},
+    )
+    assert push_resp.status_code == 202
+    assert push_resp.json()["resource_id"] == "gh-test-repo-deadbeef"
+
+    cancel_payload = {
+        "action": "completed",
+        "repository": {"name": "test-repo"},
+        "workflow_run": {
+            "id": 99999,
+            "run_attempt": 1,
+            "head_sha": "deadbeef12345678",
+            "conclusion": "cancelled",
+        },
+    }
+    resp = hermetic_api_client.post(
+        "/v1/webhooks/github",
+        content=json.dumps(cancel_payload).encode(),
+        headers={"X-GitHub-Event": "workflow_run", "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 202
+    data = resp.json()
+    assert data["dispatched_command"] == "CancelRunCommand"
+    assert "gh-test-repo-deadbeef" in data["resource_id"]
+
+
+def test_github_webhook_workflow_run_completed_success_ignored(
+    hermetic_api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify non-cancelled completed workflow_run does not re-submit a new run."""
+    monkeypatch.delenv("HEXAQUEUE_WEBHOOK_SECRET_GITHUB", raising=False)
+    payload = {
+        "action": "completed",
+        "repository": {"name": "test-repo"},
+        "workflow_run": {
+            "id": 12345,
+            "head_sha": "cafebabe12345678",
+            "conclusion": "success",
+        },
+    }
+    resp = hermetic_api_client.post(
+        "/v1/webhooks/github",
+        content=json.dumps(payload).encode(),
+        headers={"X-GitHub-Event": "workflow_run", "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 202
+    data = resp.json()
+    assert data["dispatched_command"] == "None"
+    assert data["status"] == "ignored"
+
+
 def test_github_webhook_invalid_signature(
     hermetic_api_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
