@@ -77,3 +77,22 @@ def test_perf_rank_pending_jobs_100_of_300(benchmark: BenchmarkFixture) -> None:
     jobs, now_ts = _seed_jobs(history=200, pending=100)
     ranked = benchmark(rank_pending_jobs_by_fairshare, jobs, now=now_ts)
     assert len(ranked) == 100
+
+
+def test_perf_rank_pending_jobs_500_of_1500(benchmark: BenchmarkFixture) -> None:
+    """Benchmark ranking 500 pending jobs against 1,000 historical usage records.
+
+    Args:
+        benchmark: ``pytest-benchmark`` fixture.
+
+    Returns:
+        None.
+
+    Notes/Architectural Intent:
+        Tracks higher-scale scheduling latency in ``benchmark_scheduled.yml`` to
+        catch super-linear regressions before they impact live queue throughput.
+    """
+    jobs, now_ts = _seed_jobs(history=1000, pending=500)
+    ranked = benchmark(rank_pending_jobs_by_fairshare, jobs, now=now_ts)
+    ranked_count = len(ranked)
+    assert ranked_count == 500

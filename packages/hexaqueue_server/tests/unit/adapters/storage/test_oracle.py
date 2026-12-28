@@ -529,3 +529,92 @@ async def test_oracle_adapter_sync_persist_batch_avoids_n_plus_one_autoflush(
     selects = [s for s in statements if s.startswith("SELECT")]
     assert len(selects) == 1
     await adapter.close()
+
+
+@pytest.mark.anyio
+async def test_sync_persist_batch_mixed_entities_bounded_selects(
+    sync_engine,
+) -> None:
+    """Verify mixed run/job/node batches execute at most one SELECT per entity kind.
+
+    Args:
+        sync_engine: In-memory SQLite SQLAlchemy engine fixture.
+
+    Returns:
+        None.
+
+    Notes/Architectural Intent:
+        Regression guard for #459: ensures ``_sync_persist_batch`` keeps
+        ``no_autoflush`` and batch prefetching active across mixed entity kinds
+        so query count stays O(entity kinds) rather than O(batch size).
+    """
+    from sqlalchemy import event
+
+    adapter = OciAutonomousDatabaseStorageAdapter(
+        engine=sync_engine,
+        flush_interval_seconds=10.0,
+    )
+    await adapter._ensure_schema()
+    now = datetime.now(UTC)
+    runs = [
+        RunStatusReport(
+            id=f"mix-run-{i}",
+            run_id=f"mix-run-{i}",
+            status="RUNNING",
+            state=RunState.RUNNING,
+            total_jobs=15,
+            completed_jobs=0,
+            failed_jobs=0,
+            pending_jobs=15,
+            running_jobs=0,
+            created_at=now,
+            updated_at=now,
+        )
+        for i in range(2)
+    ]
+    jobs = [
+        JobSpec(
+            id=f"mix-job-{i}",
+            run_id=f"mix-run-{i % 2}",
+            name=f"task-{i}",
+            command="echo ok",
+        )
+        for i in range(30)
+    ]
+    nodes = [
+        ComputeNodeProfile(
+            node_id=f"mix-node-{i}",
+            tier=NodeProvisioningTier.STATIC,
+        )
+        for i in range(4)
+    ]
+    batch: list[tuple[str, Any]] = (
+        [("run", r) for r in runs]
+        + [("job", j) for j in jobs]
+        + [("node", n) for n in nodes]
+    )
+    adapter._sync_persist_batch(batch)
+
+    statements: list[str] = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lstrip().upper())
+
+    event.listen(sync_engine, "before_cursor_execute", _capture)
+    try:
+        updated_batch: list[tuple[str, Any]] = (
+            [("run", r.model_copy(update={"completed_jobs": 1})) for r in runs]
+            + [("job", j.model_copy(update={"name": f"upd-{j.id}"})) for j in jobs]
+            + [
+                ("node", n.model_copy(update={"tier": NodeProvisioningTier.EPHEMERAL}))
+                for n in nodes
+            ]
+        )
+        adapter._sync_persist_batch(updated_batch)
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _capture)
+
+    selects = [s for s in statements if s.startswith("SELECT")]
+    select_count = len(selects)
+    assert select_count == 3
+    await adapter.close()
