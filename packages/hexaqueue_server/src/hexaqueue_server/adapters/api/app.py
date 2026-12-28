@@ -29,7 +29,6 @@ from hexastack_fastapi.infra import create_fastapi_app
 
 from hexaqueue_collateral.infra.gc import CollateralGcRunner
 from hexaqueue_collateral.ports.service import CollateralServicePort
-from hexaqueue_core.adapters.security.audit import InMemoryBoundaryAuditLoggerAdapter
 from hexaqueue_core.adapters.security.spiffe import PolicySpiffeAuthorizerAdapter
 from hexaqueue_core.domain.notification import (
     NotificationRoutingConfig,
@@ -39,6 +38,7 @@ from hexaqueue_core.domain.security import SpiffeAuthorizationPolicy
 from hexaqueue_core.domain.settings import SettingNamespace, SettingSource
 from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.ports.settings import ClusterSettingsPort
+from hexaqueue_server.adapters.api.audit_routes import create_server_audit_router
 from hexaqueue_server.adapters.api.auth import (
     create_github_oidc_adapter_from_env,
     get_authz_context,
@@ -62,6 +62,7 @@ from hexaqueue_server.adapters.rbac_store import create_rbac_policy_store
 from hexaqueue_server.adapters.security.external_identity import (
     create_external_identity_resolver,
 )
+from hexaqueue_server.adapters.storage.audit import create_boundary_audit_logger
 from hexaqueue_server.domain.autoscaler import (
     BudgetAwareInstancePoolAutoscaler,
     CreditPacingPolicy,
@@ -285,6 +286,7 @@ def create_server_app(
     app.include_router(api_router, prefix="/api")
     app.include_router(create_server_auth_router())
     app.include_router(create_server_mfa_router())
+    app.include_router(create_server_audit_router())
     if server_cfg.interfaces.worker_pool:
         app.include_router(create_worker_pool_router())
     if server_cfg.interfaces.mcp and server_cfg.mcp.enabled:
@@ -295,7 +297,7 @@ def create_server_app(
 
     # Initialize zero-trust security state
     if not hasattr(app.state, "audit_logger"):
-        app.state.audit_logger = InMemoryBoundaryAuditLoggerAdapter()
+        app.state.audit_logger = create_boundary_audit_logger()
 
     if not hasattr(app.state, "spiffe_authorizer"):
         policy = SpiffeAuthorizationPolicy(

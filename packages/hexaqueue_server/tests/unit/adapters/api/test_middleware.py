@@ -1,12 +1,19 @@
 """Unit tests for ZeroTrustBoundaryMiddleware and SIEM audit logging."""
 
+import asyncio
+
 from starlette.testclient import TestClient
 
-from hexaqueue_core.adapters.security.audit import InMemoryBoundaryAuditLoggerAdapter
 from hexaqueue_core.adapters.security.spiffe import PolicySpiffeAuthorizerAdapter
 from hexaqueue_core.domain.security import SpiffeAuthorizationPolicy
+from hexaqueue_core.ports.security import BoundaryAuditLoggerPort
 from hexaqueue_server.adapters.api.app import create_server_app
 from hexaqueue_server.domain.config import ServerConfig, ServerSecurityConfig
+
+
+def _recent_records(app):
+    audit_logger: BoundaryAuditLoggerPort = app.state.audit_logger
+    return asyncio.run(audit_logger.get_recent_records())
 
 
 def test_zero_trust_middleware_default_allows_anonymous() -> None:
@@ -18,10 +25,7 @@ def test_zero_trust_middleware_default_allows_anonymous() -> None:
     status = res.status_code
     assert status == 200
 
-    audit_logger: InMemoryBoundaryAuditLoggerAdapter = app.state.audit_logger
-
-    # Retrieve synchronously from internal deque for testing
-    recent = list(audit_logger._records)
+    recent = _recent_records(app)
     cnt = len(recent)
     assert cnt >= 1
     last_record = recent[-1]
@@ -50,8 +54,7 @@ def test_zero_trust_middleware_spiffe_enforced_denies_anonymous() -> None:
     detail = res.json().get("detail", "")
     assert "SPIFFE identity required" in detail
 
-    audit_logger: InMemoryBoundaryAuditLoggerAdapter = app.state.audit_logger
-    recent = list(audit_logger._records)
+    recent = _recent_records(app)
     assert len(recent) >= 1
     last_record = recent[-1]
     assert last_record.authorization_verdict == "DENIED"
@@ -78,8 +81,7 @@ def test_zero_trust_middleware_spiffe_enforced_allows_valid_caller() -> None:
     status = res.status_code
     assert status == 200
 
-    audit_logger: InMemoryBoundaryAuditLoggerAdapter = app.state.audit_logger
-    recent = list(audit_logger._records)
+    recent = _recent_records(app)
     assert len(recent) >= 1
     last_record = recent[-1]
     assert last_record.authorization_verdict == "ALLOWED"
@@ -109,8 +111,7 @@ def test_zero_trust_middleware_spiffe_enforced_denies_unauthorized_role() -> Non
     detail = res.json().get("detail", "")
     assert "not authorized" in detail
 
-    audit_logger: InMemoryBoundaryAuditLoggerAdapter = app.state.audit_logger
-    recent = list(audit_logger._records)
+    recent = _recent_records(app)
     assert len(recent) >= 1
     last_record = recent[-1]
     assert last_record.authorization_verdict == "DENIED"
