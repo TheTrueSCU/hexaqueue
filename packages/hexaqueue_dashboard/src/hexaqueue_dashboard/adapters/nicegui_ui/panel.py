@@ -339,6 +339,7 @@ def mount_dashboard_ui(
         title="Hexaqueue Operator Console",
         dark=True,
         favicon=favicon_url,
+        response_timeout=15.0,
     )
     async def _dashboard_page() -> None:
         ui.colors(primary="#1d4ed8", negative="#b91c1c")
@@ -372,6 +373,7 @@ def mount_dashboard_ui(
         title="Hexaqueue Live Logs",
         dark=True,
         favicon=favicon_url,
+        response_timeout=15.0,
     )
     async def _job_logs_page(job_id: str) -> None:
         ui.colors(primary="#1d4ed8", negative="#b91c1c")

@@ -6,7 +6,9 @@ Notes/Architectural Intent:
     never disrupt active pipeline runs or compute worker leases.
 """
 
+import asyncio
 import os
+import weakref
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -83,6 +85,29 @@ class HttpSchedulerControllerAdapter(_HttpClusterOpsMixin, SchedulerControllerPo
         self._auth_ctx: ContextVar[tuple[str, bool] | None] = ContextVar(
             f"http_controller_auth_{id(self)}", default=None
         )
+        self._clients: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, httpx.AsyncClient
+        ] = weakref.WeakKeyDictionary()
+
+    def _get_client(self) -> httpx.AsyncClient:
+        """Return a persistent ``httpx.AsyncClient`` bound to the current event loop."""
+        loop = asyncio.get_running_loop()
+        client = self._clients.get(loop)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                base_url=self._base_url,
+                timeout=self._timeout,
+                transport=self._transport,
+            )
+            self._clients[loop] = client
+        return client
+
+    async def aclose(self) -> None:
+        """Close the cached ``httpx.AsyncClient`` for the current event loop, if any."""
+        loop = asyncio.get_running_loop()
+        client = self._clients.pop(loop, None)
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     @contextmanager
     def acting_as(self, user_id: str, elevate: bool) -> Generator[None]:
@@ -161,13 +186,10 @@ class HttpSchedulerControllerAdapter(_HttpClusterOpsMixin, SchedulerControllerPo
         """Execute an HTTP request against the remote controller API."""
         headers = await self._async_headers()
         try:
-            async with httpx.AsyncClient(
-                base_url=self._base_url,
-                headers=headers,
-                timeout=self._timeout,
-                transport=self._transport,
-            ) as client:
-                response = await client.request(method, path, json=json_body)
+            client = self._get_client()
+            response = await client.request(
+                method, path, headers=headers, json=json_body
+            )
         except httpx.HTTPError as exc:
             detail = str(exc).strip()
             exc_info = (
