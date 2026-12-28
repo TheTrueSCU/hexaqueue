@@ -5,6 +5,13 @@ Notes/Architectural Intent:
     tree, inspection drawer) into focused, independently testable view modules.
 """
 
+from hexaqueue_dashboard.adapters.ui.audit_view import (
+    AUDIT_TABLE_COLUMNS,
+    build_audit_rows,
+    filter_audit_records,
+    format_residency_provenance_rows,
+    render_audit_trail_section,
+)
 from hexaqueue_dashboard.adapters.ui.collateral_view import (
     build_collateral_rows,
     compute_auto_removal_display,
@@ -94,6 +101,8 @@ from hexaqueue_dashboard.adapters.ui.status import (
 
 __all__ = [
     "ActiveDrawerState",
+    "AUDIT_TABLE_COLUMNS",
+    "build_audit_rows",
     "build_collateral_rows",
     "build_dag_job_subtree",
     "build_fairshare_tree_nodes",
@@ -110,11 +119,13 @@ __all__ = [
     "dispatch_lifecycle_action",
     "DrawerUIState",
     "fetch_job_logs",
+    "filter_audit_records",
     "filter_history_runs",
     "filter_jobs",
     "FilterUIState",
     "find_worker_cache_nodes",
     "format_log_lines",
+    "format_residency_provenance_rows",
     "generate_cluster_topology_svg",
     "HistoryUIState",
     "JobsTableUIState",
@@ -131,6 +142,7 @@ __all__ = [
     "paginate_history_items",
     "record_node_metrics_samples",
     "refresh_active_drawer",
+    "render_audit_trail_section",
     "render_burst_pool_status_bar",
     "render_collateral_section",
     "render_drawer_dag_links",
