@@ -479,3 +479,53 @@ async def test_oracle_adapter_from_env_mtls_wallet(
             wallet_location="/tmp/wallet",
             wallet_password="wallet-secret",
         )
+
+
+@pytest.mark.anyio
+async def test_oracle_adapter_sync_persist_batch_avoids_n_plus_one_autoflush(
+    sync_engine,
+) -> None:
+    """Verify _sync_persist_batch uses one SELECT per entity kind and no autoflush."""
+    from sqlalchemy import event
+
+    adapter = OciAutonomousDatabaseStorageAdapter(
+        engine=sync_engine,
+        flush_interval_seconds=60.0,
+    )
+    await adapter._ensure_schema()
+
+    now = datetime.now(UTC)
+    runs = [
+        RunStatusReport(
+            id=f"run-batch-{i}",
+            run_id=f"run-batch-{i}",
+            status="RUNNING",
+            state=RunState.RUNNING,
+            total_jobs=1,
+            completed_jobs=0,
+            failed_jobs=0,
+            pending_jobs=1,
+            running_jobs=0,
+            created_at=now,
+            updated_at=now,
+        )
+        for i in range(5)
+    ]
+    adapter._sync_persist_batch([("run", r) for r in runs])
+
+    # Now update all 5 rows in a single batch and record executed statements.
+    statements: list[str] = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lstrip().upper())
+
+    event.listen(sync_engine, "before_cursor_execute", _capture)
+    try:
+        updated = [r.model_copy(update={"completed_jobs": 1}) for r in runs]
+        adapter._sync_persist_batch([("run", r) for r in updated])
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _capture)
+
+    selects = [s for s in statements if s.startswith("SELECT")]
+    assert len(selects) == 1
+    await adapter.close()
