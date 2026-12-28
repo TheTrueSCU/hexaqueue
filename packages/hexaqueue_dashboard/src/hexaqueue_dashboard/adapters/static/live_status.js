@@ -81,8 +81,11 @@
     const isTunnelOnly = Boolean(
         badgeEl && badgeEl.dataset && badgeEl.dataset.mode === "tunnel"
     );
+    const sseEnabled = Boolean(
+        badgeEl && badgeEl.dataset && badgeEl.dataset.sse === "1"
+    );
 
-    if (!isTunnelOnly && typeof window.EventSource === "function") {
+    if (!isTunnelOnly && sseEnabled && typeof window.EventSource === "function") {
         try {
             const es = new window.EventSource("/dashboard/events");
             es.addEventListener("snapshot", () => setBadge("updated", formatTime(new Date())));

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.resources
+import inspect
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 from hexastack_auth.domain.models import Identity
 from hexastack_core.adapters.logging import get_logger
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
-from hexastack_ui.adapters.nicegui import (
-    dispatch_query,
-)
 from nicegui import ui
 
 from hexaqueue_core.domain.cqrs import (
@@ -84,6 +84,33 @@ def _resolve_lead_team_owners(
     return frozenset(allowed)
 
 
+_IDLE_JOBS_REFRESH_SECONDS = 15.0
+
+
+async def _dispatch_query_offloop(pipeline: ExecutionPipeline, query: Any) -> Any:
+    """Execute a CQRS query without blocking the NiceGUI asyncio event loop."""
+    result = await asyncio.to_thread(pipeline.execute, query)
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
+def _should_refresh_jobs_runs(
+    stats: ClusterStatsReport,
+    ui_state: ConsoleUIState | None,
+    kpi_key: tuple[int, int, int, int, int],
+    now: float,
+) -> bool:
+    """Return True when `/v1/jobs` and `/v1/runs` must be re-fetched from the controller."""
+    if ui_state is None or ui_state.cached_jobs_runs is None:
+        return True
+    if stats.pending_jobs > 0 or stats.running_jobs > 0:
+        return True
+    if ui_state.last_kpi_key != kpi_key:
+        return True
+    return (now - ui_state.last_jobs_runs_fetch) >= _IDLE_JOBS_REFRESH_SECONDS
+
+
 async def _fetch_cluster_snapshot(
     pipeline: ExecutionPipeline,
     identity: Identity,
@@ -115,11 +142,15 @@ async def _fetch_cluster_snapshot(
         if elevate_admin is None
         else (elevate_admin and "admin" in identity.roles)
     )
-    stats: ClusterStatsReport = await dispatch_query(pipeline, GetQueueStatsQuery())
-    nodes: list[NodeTelemetryPulse] = await dispatch_query(pipeline, GetNodesQuery())
+    stats: ClusterStatsReport = await _dispatch_query_offloop(
+        pipeline, GetQueueStatsQuery()
+    )
+    nodes: list[NodeTelemetryPulse] = await _dispatch_query_offloop(
+        pipeline, GetNodesQuery()
+    )
     scaling: ClusterScalingSnapshot | None = None
     try:
-        scaling = await dispatch_query(
+        scaling = await _dispatch_query_offloop(
             pipeline,
             GetClusterScalingQuery(user_id=identity.user_id, elevate=is_admin),
         )
@@ -127,19 +158,44 @@ async def _fetch_cluster_snapshot(
         scaling = None
     if ui_state is not None:
         ui_state.latest_scaling = scaling
-    lead_allowed_owners = (
-        None if is_admin else _resolve_lead_team_owners(identity, rbac_store)
+    kpi_key = (
+        stats.total_jobs,
+        stats.pending_jobs,
+        stats.running_jobs,
+        stats.completed_jobs,
+        stats.failed_jobs,
     )
-    fetch_elevated = is_admin or lead_allowed_owners is not None
-    jobs: list[JobSpec] = await dispatch_query(
-        pipeline, ListJobsQuery(user_id=identity.user_id, elevate=fetch_elevated)
+    now = time.monotonic()
+    cached = (
+        ui_state.cached_jobs_runs
+        if ui_state is not None
+        and not _should_refresh_jobs_runs(stats, ui_state, kpi_key, now)
+        else None
     )
-    runs: list[RunStatusReport] = await dispatch_query(
-        pipeline, ListRunsQuery(user_id=identity.user_id, elevate=fetch_elevated)
-    )
-    if lead_allowed_owners is not None:
-        jobs = [j for j in jobs if j.owner in lead_allowed_owners]
-        runs = [r for r in runs if r.owner in lead_allowed_owners]
+    if cached is None:
+        lead_allowed_owners = (
+            None
+            if is_admin
+            else await asyncio.to_thread(
+                _resolve_lead_team_owners, identity, rbac_store
+            )
+        )
+        fetch_elevated = is_admin or lead_allowed_owners is not None
+        jobs = await _dispatch_query_offloop(
+            pipeline, ListJobsQuery(user_id=identity.user_id, elevate=fetch_elevated)
+        )
+        runs = await _dispatch_query_offloop(
+            pipeline, ListRunsQuery(user_id=identity.user_id, elevate=fetch_elevated)
+        )
+        if lead_allowed_owners is not None:
+            jobs = [j for j in jobs if j.owner in lead_allowed_owners]
+            runs = [r for r in runs if r.owner in lead_allowed_owners]
+        if ui_state is not None:
+            ui_state.cached_jobs_runs = (jobs, runs)
+            ui_state.last_jobs_runs_fetch = now
+            ui_state.last_kpi_key = kpi_key
+    else:
+        jobs, runs = cached
     scaling_fp = (
         {
             "status": scaling.scaling_status,

@@ -114,6 +114,9 @@ class ConsoleUIState:
     )
     node_table_ref: dict[str, Any] = field(default_factory=dict)
     latest_scaling: Any = None
+    cached_jobs_runs: tuple[list[Any], list[Any]] | None = None
+    last_jobs_runs_fetch: float = 0.0
+    last_kpi_key: tuple[int, int, int, int, int] | None = None
 
 
 __all__ = [
