@@ -22,18 +22,23 @@ from hexastack_auth.adapters.webhook import (
     GitHubWebhookVerifier,
     HmacSha256Verifier,
 )
+from hexastack_core.adapters.logging import get_logger
 from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 from hexastack_fastapi.adapters.dependencies import get_pipeline
 from pydantic import BaseModel, ConfigDict, Field
 
 from hexaqueue_core.domain.collateral import CollateralKind, CollateralTier
 from hexaqueue_core.domain.cqrs import (
+    CancelRunCommand,
+    ListRunsQuery,
     RegisterCollateralCommand,
     SubmitRunCommand,
 )
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_server.adapters.api.common import _dispatch
+
+_logger = get_logger(__name__)
 
 
 class GitLabWebhookVerifier:
@@ -216,6 +221,69 @@ def _build_registry_collateral_command(
     )
 
 
+def _cancel_matching_github_runs(
+    pipeline: ExecutionPipeline,
+    data: dict[str, Any],
+    event_type: str,
+) -> list[str]:
+    """Cancel Hexaqueue runs matching a cancelled GitHub workflow event.
+
+    Notes/Architectural Intent:
+        Matches both webhook-submitted runs (``gh-<repo>-<sha8>``) and
+        Actions-submitted runs/sub-runs (``github-action-<repo>-<run_id>-attempt-<n>*``).
+    """
+    repo_raw = data.get("repository")
+    repo_name = (
+        repo_raw.get("name", "github-repo")
+        if isinstance(repo_raw, dict)
+        else "github-repo"
+    )
+    raw_event_obj = data.get(event_type)
+    event_obj: dict[str, Any] = raw_event_obj if isinstance(raw_event_obj, dict) else {}
+    head_sha = str(data.get("after") or event_obj.get("head_sha") or "")
+    candidates: set[str] = set()
+    if head_sha:
+        candidates.add(f"gh-{repo_name}-{head_sha[:8]}")
+
+    gh_run_id = (
+        event_obj.get("id") if event_type == "workflow_run" else event_obj.get("run_id")
+    )
+    if gh_run_id is not None:
+        attempt = event_obj.get("run_attempt")
+        prefix = (
+            f"github-action-{repo_name}-{gh_run_id}-attempt-{attempt}"
+            if attempt is not None
+            else f"github-action-{repo_name}-{gh_run_id}"
+        )
+        try:
+            runs = _dispatch(
+                pipeline, ListRunsQuery(user_id="github-actions", elevate=True)
+            )
+        except Exception:  # noqa: BLE001
+            runs = []
+        for run in runs:
+            rid = getattr(run, "run_id", "")
+            if rid == prefix or rid.startswith(f"{prefix}-"):
+                candidates.add(rid)
+
+    cancelled: list[str] = []
+    for rid in sorted(candidates):
+        try:
+            _dispatch(
+                pipeline,
+                CancelRunCommand(
+                    run_id=rid,
+                    user_id="github-actions",
+                    elevate=True,
+                ),
+            )
+            cancelled.append(rid)
+        except Exception as exc:  # noqa: BLE001
+            _logger.debug(f"Skipping webhook cancellation for run '{rid}': {exc}")
+            continue
+    return cancelled
+
+
 async def _handle_github_event(
     request: Request,
     pipeline: ExecutionPipeline,
@@ -235,6 +303,28 @@ async def _handle_github_event(
 
     event_type = request.headers.get("X-GitHub-Event", "push")
     data = await request.json() if raw_body else {}
+
+    if (
+        event_type in ("workflow_run", "workflow_job")
+        and data.get("action") == "completed"
+    ):
+        event_obj = data.get(event_type)
+        conclusion = (
+            event_obj.get("conclusion") if isinstance(event_obj, dict) else None
+        )
+        if conclusion == "cancelled":
+            cancelled = _cancel_matching_github_runs(pipeline, data, event_type)
+            return WebhookReceiptResponse(
+                event=event_type,
+                dispatched_command="CancelRunCommand",
+                resource_id=",".join(cancelled) if cancelled else "none",
+            )
+        return WebhookReceiptResponse(
+            event=event_type,
+            dispatched_command="None",
+            resource_id="none",
+            status="ignored",
+        )
 
     if event_type in ("push", "workflow_run", "workflow_job"):
         cmd = _build_github_run_command(data, event_type)
