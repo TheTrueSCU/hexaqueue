@@ -11,6 +11,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import UTC, datetime
 
 from hexastack_core.adapters.logging import get_logger
@@ -115,6 +116,7 @@ class DatabaseBoundaryAuditLoggerAdapter(BoundaryAuditLoggerPort):
         self._session_factory = sessionmaker(bind=self._engine, expire_on_commit=False)
         self._schema_initialized = not auto_create_schema
         self._emit_structured_log = emit_structured_log
+        self._lock = threading.Lock()
 
     @classmethod
     def from_env(
@@ -152,22 +154,23 @@ class DatabaseBoundaryAuditLoggerAdapter(BoundaryAuditLoggerPort):
 
     def _insert_sync(self, record: BoundaryAuditRecord) -> None:
         """Persist one audit record synchronously inside a worker thread."""
-        self._ensure_schema_sync()
-        with self._session_factory() as session, session.begin():
-            row = BoundaryAuditRecordModel(
-                audit_id=record.audit_id,
-                timestamp_utc=_normalize_utc(record.timestamp_utc),
-                action=record.action,
-                authorization_verdict=record.authorization_verdict,
-                caller_spiffe_id=record.caller_spiffe_id,
-                client_ip=record.client_ip,
-                duration_ms=record.duration_ms,
-                payload_sha256=record.payload_sha256,
-                status_code=record.status_code,
-                target_boundary=record.target_boundary,
-                target_resource_id=record.target_resource_id,
-            )
-            session.merge(row)
+        with self._lock:
+            self._ensure_schema_sync()
+            with self._session_factory() as session, session.begin():
+                row = BoundaryAuditRecordModel(
+                    audit_id=record.audit_id,
+                    timestamp_utc=_normalize_utc(record.timestamp_utc),
+                    action=record.action,
+                    authorization_verdict=record.authorization_verdict,
+                    caller_spiffe_id=record.caller_spiffe_id,
+                    client_ip=record.client_ip,
+                    duration_ms=record.duration_ms,
+                    payload_sha256=record.payload_sha256,
+                    status_code=record.status_code,
+                    target_boundary=record.target_boundary,
+                    target_resource_id=record.target_resource_id,
+                )
+                session.merge(row)
 
     def _query_sync(
         self,
@@ -179,7 +182,6 @@ class DatabaseBoundaryAuditLoggerAdapter(BoundaryAuditLoggerPort):
         actor: str | None = None,
     ) -> list[BoundaryAuditRecord]:
         """Query persisted audit records ordered newest-first, returned chronologically."""
-        self._ensure_schema_sync()
         bounded_limit = max(1, min(limit, 1000))
         stmt = select(BoundaryAuditRecordModel)
         if action:
@@ -195,8 +197,10 @@ class DatabaseBoundaryAuditLoggerAdapter(BoundaryAuditLoggerPort):
         stmt = stmt.order_by(desc(BoundaryAuditRecordModel.timestamp_utc)).limit(
             bounded_limit
         )
-        with self._session_factory() as session:
-            rows = list(session.scalars(stmt).all())
+        with self._lock:
+            self._ensure_schema_sync()
+            with self._session_factory() as session:
+                rows = list(session.scalars(stmt).all())
         rows.reverse()
         return [_row_to_record(row) for row in rows]
 

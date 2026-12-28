@@ -97,3 +97,31 @@ def test_create_boundary_audit_logger_fallback_sqlite() -> None:
     logger = create_boundary_audit_logger(emit_structured_log=False)
     is_durable = isinstance(logger, DatabaseBoundaryAuditLoggerAdapter)
     assert is_durable is True
+
+
+@pytest.mark.anyio
+async def test_durable_audit_logger_concurrent_writes_thread_safe(sync_engine) -> None:
+    """Verify concurrent log_access calls serialize safely on StaticPool SQLite."""
+    import asyncio
+
+    logger = DatabaseBoundaryAuditLoggerAdapter(
+        engine=sync_engine,
+        emit_structured_log=False,
+    )
+    base_time = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+    records = [
+        BoundaryAuditRecord(
+            audit_id=f"conc-{i}",
+            timestamp_utc=base_time + timedelta(milliseconds=i),
+            action="POST",
+            authorization_verdict="ALLOWED",
+            target_boundary="/v1/collateral/stage",
+            target_resource_id="/v1/collateral/stage",
+            status_code=200,
+        )
+        for i in range(25)
+    ]
+    await asyncio.gather(*(logger.log_access(r) for r in records))
+    stored = await logger.get_recent_records(limit=100)
+    stored_count = len(stored)
+    assert stored_count == 25
