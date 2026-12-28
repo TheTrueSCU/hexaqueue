@@ -1,4 +1,4 @@
-# hexaqual: max-lines=900
+# hexaqual: max-lines=950
 """Oracle Autonomous Database (ADB) storage adapter with asynchronous write-behind outbox.
 
 Notes/Architectural Intent:
@@ -433,20 +433,91 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
 
     def _sync_persist_batch(self, batch: list[tuple[str, Any]]) -> None:
         """Synchronously commit a batch of items inside a worker thread."""
-        with self._sessionmaker() as session, session.begin():
+        with self._sessionmaker() as session, session.begin(), session.no_autoflush:
+            prefetched = self._prefetch_batch_entities(session, batch)
             for kind, payload in batch:
-                self._merge_entity(session, kind, payload)
+                self._merge_entity(session, kind, payload, prefetched=prefetched)
 
-    def _merge_entity(self, session: Session, kind: str, payload: Any) -> None:
+    def _prefetch_batch_entities(
+        self, session: Session, batch: list[tuple[str, Any]]
+    ) -> dict[tuple[str, str], Any]:
+        """Batch-load existing ORM rows with one SELECT per entity kind."""
+        ids_by_kind: dict[str, set[str]] = {}
+        for kind, payload in batch:
+            match kind:
+                case "run":
+                    ids_by_kind.setdefault("run", set()).add(
+                        payload.id or payload.run_id
+                    )
+                case "job":
+                    ids_by_kind.setdefault("job", set()).add(payload.id)
+                case "node":
+                    ids_by_kind.setdefault("node", set()).add(payload.node_id)
+                case "collateral":
+                    ids_by_kind.setdefault("collateral", set()).add(payload.id)
+                case "delete_collateral":
+                    ids_by_kind.setdefault("collateral", set()).add(str(payload))
+
+        prefetched: dict[tuple[str, str], Any] = {}
+        specs = (
+            ("run", HexaqueueRunModel, HexaqueueRunModel.run_id, "run_id"),
+            ("job", HexaqueueJobModel, HexaqueueJobModel.job_id, "job_id"),
+            ("node", HexaqueueNodeModel, HexaqueueNodeModel.node_id, "node_id"),
+            (
+                "collateral",
+                HexaqueueCollateralModel,
+                HexaqueueCollateralModel.collateral_id,
+                "collateral_id",
+            ),
+        )
+        for kind, model_cls, pk_col, pk_attr in specs:
+            ids = ids_by_kind.get(kind)
+            if not ids:
+                continue
+            for row in session.scalars(select(model_cls).where(pk_col.in_(ids))).all():
+                prefetched[(kind, getattr(row, pk_attr))] = row
+        return prefetched
+
+    @staticmethod
+    def _get_or_create(
+        session: Session,
+        prefetched: dict[tuple[str, str], Any] | None,
+        kind: str,
+        entity_id: str,
+        model_cls: type[Any],
+        pk_attr: str,
+    ) -> Any:
+        """Fetch a prefetched ORM row or create and register a new one."""
+        key = (kind, entity_id)
+        if prefetched is not None:
+            model = prefetched.get(key)
+            if model is None:
+                model = model_cls(**{pk_attr: entity_id})
+                session.add(model)
+                prefetched[key] = model
+            return model
+        model = session.get(model_cls, entity_id)
+        if model is None:
+            model = model_cls(**{pk_attr: entity_id})
+            session.add(model)
+        return model
+
+    def _merge_entity(
+        self,
+        session: Session,
+        kind: str,
+        payload: Any,
+        *,
+        prefetched: dict[tuple[str, str], Any] | None = None,
+    ) -> None:
         """Insert or update a single domain entity within the active session."""
         match kind:
             case "run":
                 report: RunStatusReport = payload
                 run_id = report.id or report.run_id
-                model = session.get(HexaqueueRunModel, run_id)
-                if model is None:
-                    model = HexaqueueRunModel(run_id=run_id)
-                    session.add(model)
+                model = self._get_or_create(
+                    session, prefetched, "run", run_id, HexaqueueRunModel, "run_id"
+                )
                 model.status = str(report.status or report.state)
                 model.state = str(report.state)
                 model.outcome = str(report.outcome) if report.outcome else None
@@ -462,10 +533,9 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
 
             case "job":
                 job: JobSpec = payload
-                jmodel = session.get(HexaqueueJobModel, job.id)
-                if jmodel is None:
-                    jmodel = HexaqueueJobModel(job_id=job.id)
-                    session.add(jmodel)
+                jmodel = self._get_or_create(
+                    session, prefetched, "job", job.id, HexaqueueJobModel, "job_id"
+                )
                 jmodel.run_id = job.run_id
                 jmodel.name = job.name
                 jmodel.status = str(job.status.state)
@@ -477,10 +547,14 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
 
             case "node":
                 node: ComputeNodeProfile = payload
-                nmodel = session.get(HexaqueueNodeModel, node.node_id)
-                if nmodel is None:
-                    nmodel = HexaqueueNodeModel(node_id=node.node_id)
-                    session.add(nmodel)
+                nmodel = self._get_or_create(
+                    session,
+                    prefetched,
+                    "node",
+                    node.node_id,
+                    HexaqueueNodeModel,
+                    "node_id",
+                )
                 nmodel.health_state = str(node.health_state)
                 nmodel.tier = str(node.tier)
                 nmodel.registered_at = node.registered_at
@@ -503,10 +577,14 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
 
             case "collateral":
                 cbundle: CollateralBundle = payload
-                cmodel = session.get(HexaqueueCollateralModel, cbundle.id)
-                if cmodel is None:
-                    cmodel = HexaqueueCollateralModel(collateral_id=cbundle.id)
-                    session.add(cmodel)
+                cmodel = self._get_or_create(
+                    session,
+                    prefetched,
+                    "collateral",
+                    cbundle.id,
+                    HexaqueueCollateralModel,
+                    "collateral_id",
+                )
                 cmodel.sha256_checksum = cbundle.sha256_checksum
                 cmodel.filename = cbundle.filename
                 cmodel.owner = cbundle.owner
@@ -520,7 +598,11 @@ class OciAutonomousDatabaseStorageAdapter(SchedulerStoragePort):
 
             case "delete_collateral":
                 target_id = str(payload)
-                existing_cmodel = session.get(HexaqueueCollateralModel, target_id)
+                existing_cmodel = (
+                    prefetched.pop(("collateral", target_id), None)
+                    if prefetched is not None
+                    else session.get(HexaqueueCollateralModel, target_id)
+                )
                 if existing_cmodel is not None:
                     session.delete(existing_cmodel)
 
