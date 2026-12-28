@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily redacted log anomaly & performance digest via Gemini Flash
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Environment=HEXAQUEUE_DIGEST_MODEL=gemini-3.8-flash
+EnvironmentFile=-/home/ubuntu/.config/hexaqueue/log_digest.env
+ExecStart=/usr/bin/python3 /home/ubuntu/hexaqueue/deploy/scripts/log_digest.py --since "24 hours ago"
