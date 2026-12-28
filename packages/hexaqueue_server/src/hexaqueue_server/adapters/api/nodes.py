@@ -36,6 +36,7 @@ from hexaqueue_server.adapters.api.auth import (
     require_permission,
 )
 from hexaqueue_server.adapters.api.common import _dispatch
+from hexaqueue_server.adapters.api.node_controls import create_node_controls_router
 from hexaqueue_worker.domain.pty import PtySessionInfo
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
@@ -155,6 +156,7 @@ def create_nodes_router() -> APIRouter:
         raw = result.model_dump() if hasattr(result, "model_dump") else result
         return redact_native_csp_fields(raw, allow_native=False)
 
+    router.include_router(create_node_controls_router())
     return router
 
 
