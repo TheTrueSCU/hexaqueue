@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily log anomaly & performance digest for Hexaqueue
+
+[Timer]
+OnCalendar=*-*-* 06:15:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
