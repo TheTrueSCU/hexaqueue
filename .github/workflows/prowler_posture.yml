@@ -42,7 +42,7 @@ permissions: read-all
 jobs:
   prowler-posture:
     name: Prowler Posture Audit
-    uses: TheTrueSCU/hexaqual/.github/workflows/prowler_posture.yml@6c89c7e0ee55a38ffa91281bb485a997c58c5f09 # v0.17.0
+    uses: TheTrueSCU/hexaqual/.github/workflows/prowler_posture.yml@58f12a9444e0d52eafd21654bcc6493c401fd16b # v0.20.2
     permissions:
       contents: read
     with:
@@ -50,7 +50,7 @@ jobs:
       severity: ${{ github.event_name == 'workflow_dispatch' && inputs.severity || 'critical,high' }}
       strict: ${{ github.event_name == 'workflow_dispatch' && inputs.strict || false }}
       target_arg: ${{ github.event_name == 'workflow_dispatch' && inputs.target_arg || '' }}
-      hexaqual_spec: hexaqual>=0.17.0
+      hexaqual_spec: hexaqual>=0.20.2
     secrets:
       # Reuses SCORECARD_TOKEN until a dedicated PROWLER_GITHUB_TOKEN secret is configured.
       PROWLER_GITHUB_TOKEN: ${{ secrets.PROWLER_GITHUB_TOKEN || secrets.SCORECARD_TOKEN }}
