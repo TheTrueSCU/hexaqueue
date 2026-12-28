@@ -1,0 +1,39 @@
+name: Weekly ADR & Docstring Drift Audit
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"  # 07:00 UTC every Monday
+  workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "Days of git history to diff when no previous audit run exists"
+        required: false
+        type: string
+        default: "7"
+      since_ref:
+        description: "Optional explicit base git ref"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    name: Gemini ADR & Docstring Drift Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Run ADR & Docstring Drift Audit
+        uses: TheTrueSCU/hexaqual/.github/actions/adr-drift-audit@9b19b74c8944a3a9d21475f3fa6f43a320a146a8 # v0.21.0
+        with:
+          lookback-days: ${{ github.event.inputs.lookback_days || '7' }}
+          since-ref: ${{ github.event.inputs.since_ref || '' }}
+          gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
