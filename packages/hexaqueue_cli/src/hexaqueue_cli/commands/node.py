@@ -20,6 +20,7 @@ from rich.console import Console
 
 from hexaqueue_cli.adapters.local import LocalClientAdapter, list_federated_nodes
 from hexaqueue_cli.adapters.presenters import present_dto
+from hexaqueue_cli.commands.node_controls import register_node_control_commands
 from hexaqueue_cli.domain.contexts import resolve_contexts_path
 from hexaqueue_cli.domain.models import NodesListReport
 from hexaqueue_cli.domain.session import resolve_active_context
@@ -514,3 +515,5 @@ __all__ = [
     "list_nodes_cmd",
     "ssh_node_cmd",
 ]
+
+register_node_control_commands(app)

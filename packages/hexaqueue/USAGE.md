@@ -1761,11 +1761,91 @@ Usage: hq node [OPTIONS] COMMAND [ARGS]...
 │ --help        <bool>  Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ list   List registered compute worker nodes and their telemetry pulses.      │
-│ ssh    Open an administrative bastion terminal session on a worker node.     │
-│ join   Attach this workstation as a pull-based worker node to a Hexaqueue    │
-│        cluster.                                                              │
-│ leave  Signal a running workstation pull-worker to drain and exit cleanly.   │
+│ list           List registered compute worker nodes and their telemetry      │
+│                pulses.                                                       │
+│ ssh            Open an administrative bastion terminal session on a worker   │
+│                node.                                                         │
+│ join           Attach this workstation as a pull-based worker node to a      │
+│                Hexaqueue cluster.                                            │
+│ leave          Signal a running workstation pull-worker to drain and exit    │
+│                cleanly.                                                      │
+│ control-state  Inspect cordon, drain, and quarantine flags for a worker      │
+│                node.                                                         │
+│ cordon         Stop scheduling new job leases on a node without killing jobs │
+│ uncordon       Clear cordon/drain flags so scheduling resumes on a node      │
+│ drain          Stop new leases while allowing in-flight jobs to finish       │
+│ quarantine     Quarantine a node pending operator remediation                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq node Hexaqueue`
+
+```text
+Usage: hq node [OPTIONS] COMMAND [ARGS]...
+Try 'hq node --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'Hexaqueue'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq node control-state`
+
+```text
+Usage: hq node control-state [OPTIONS] {node_id}
+
+ Inspect cordon, drain, and quarantine flags for a worker node.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    node_id      <str>  Target worker node ID [required]                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --context               -c      <str>   Named cluster context                │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq node cordon`
+
+```text
+Usage: hq node cordon [OPTIONS] {node_id}
+
+ Stop scheduling new job leases on a node without killing jobs
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    node_id      <str>  Target worker node ID [required]                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --admin                         <bool>  Assert explicit administrative       │
+│                                         elevation for node intervention      │
+│ --context               -c      <str>   Named cluster context                │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq node drain`
+
+```text
+Usage: hq node drain [OPTIONS] {node_id}
+
+ Stop new leases while allowing in-flight jobs to finish
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    node_id      <str>  Target worker node ID [required]                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --admin                         <bool>  Assert explicit administrative       │
+│                                         elevation for node intervention      │
+│ --context               -c      <str>   Named cluster context                │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1911,6 +1991,27 @@ Usage: hq node list [OPTIONS]
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
+#### `hq node quarantine`
+
+```text
+Usage: hq node quarantine [OPTIONS] {node_id}
+
+ Quarantine a node pending operator remediation
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    node_id      <str>  Target worker node ID [required]                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --admin                         <bool>  Assert explicit administrative       │
+│                                         elevation for node intervention      │
+│ --context               -c      <str>   Named cluster context                │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
 #### `hq node ssh`
 
 ```text
@@ -1948,6 +2049,27 @@ Usage: hq node ssh [OPTIONS] {node_id}
 │ --jump-host                     <str>   Jump host public IP/hostname for     │
 │                                         direct connection                    │
 │ --jump-user                     <str>   Jump host SSH user [default: ubuntu] │
+│ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
+│                                         set HEXAQUEUE_CONTROLLER_URL /       │
+│                                         HEXAQUEUE_URL).                      │
+│ --help                          <bool>  Show this message and exit.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq node uncordon`
+
+```text
+Usage: hq node uncordon [OPTIONS] {node_id}
+
+ Clear cordon/drain flags so scheduling resumes on a node
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    node_id      <str>  Target worker node ID [required]                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --admin                         <bool>  Assert explicit administrative       │
+│                                         elevation for node intervention      │
+│ --context               -c      <str>   Named cluster context                │
 │ --url,--controller-url          <str>   Remote Hexaqueue controller URL (or  │
 │                                         set HEXAQUEUE_CONTROLLER_URL /       │
 │                                         HEXAQUEUE_URL).                      │
