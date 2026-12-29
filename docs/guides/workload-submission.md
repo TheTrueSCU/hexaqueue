@@ -1,8 +1,6 @@
 # Workload Submission & Execution Guide
 
-This guide describes how to submit workloads, offload test suites, and execute parallel mutation testing jobs against a Hexaqueue cluster.
-
-> For declarative YAML batch authoring and real-time streaming logs, see [**HPC Workload Batch Submission & Streaming Logs Guide**](submission.md).
+This guide describes how to submit declarative YAML workloads, offload test suites, execute parallel mutation testing jobs, and stream live logs against a Hexaqueue cluster.
 
 ---
 
@@ -170,9 +168,12 @@ hq top
 
 ### Live Log Streaming & Run Inspection:
 ```bash
-# Stream live stdout/stderr for a specific running job
-hq logs <job-id> -f
+# Tail latest execution logs or follow live stdout/stderr until completion
+hq logs <job-id>
+hq logs <job-id> --follow
+hq logs <job-id> --tail 50
 
-# Inspect detailed status, error codes, and step outputs for a run
+# Inspect detailed status, error codes, and step outputs for a run or job
 hq status <run-id>
+hq status <job-id>
 ```
