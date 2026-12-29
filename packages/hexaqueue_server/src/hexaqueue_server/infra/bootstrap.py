@@ -26,19 +26,24 @@ from hexaqueue_core.adapters.settings import (
 )
 from hexaqueue_core.adapters.storage.oci import OciPresignedStorageAdapter
 from hexaqueue_core.adapters.storage.presigned import InMemoryPresignedStorageAdapter
-from hexaqueue_core.domain.credentials import OciCredentialsConfig
+from hexaqueue_core.domain.credentials import (
+    FederatedCspCredentialsConfig,
+    OciCredentialsConfig,
+)
 from hexaqueue_core.domain.notification import NotificationRoutingConfig
 from hexaqueue_core.infra.bootstrap import HexaqueueBootstrapContext
 from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.infra.registries import HexaqueueConfigRegistry
 from hexaqueue_core.ports.bootstrap import BootstrapperPort
 from hexaqueue_core.ports.logging import LogChunk
+from hexaqueue_core.ports.pool import InstancePoolGovernorPort
 from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_core.ports.storage import PresignedStoragePort
 from hexaqueue_monitor.adapters.ledger import InMemoryBudgetLedgerAdapter
 from hexaqueue_monitor.adapters.local import LocalClusterMonitorAdapter
 from hexaqueue_server.adapters.callbacks.github import GitHubRestCallbackAdapter
 from hexaqueue_server.adapters.callbacks.outbox import SqliteCallbackOutboxAdapter
+from hexaqueue_server.adapters.cloud.gcp import GcpManagedInstanceGroupAdapter
 from hexaqueue_server.adapters.cloud.oci import OciInstancePoolAdapter
 from hexaqueue_server.adapters.local import (
     LocalSchedulerControllerAdapter,
@@ -106,6 +111,26 @@ def _parse_pool_ids(
     return ordered
 
 
+def _build_pool_governors(
+    provider: str,
+    oci_pool_ids: Sequence[str],
+    gcp_pool_id: str | None,
+) -> dict[str, InstancePoolGovernorPort]:
+    """Build per-pool cloud governors with optional GCP spillover fallback."""
+    governors: dict[str, InstancePoolGovernorPort] = {}
+    if oci_pool_ids and provider == "OCI":
+        oci_creds = OciCredentialsConfig(use_instance_principals=True)
+        oci_gov = OciInstancePoolAdapter.from_credentials(credentials=oci_creds)
+        for pid in oci_pool_ids:
+            governors[pid] = oci_gov
+    if gcp_pool_id:
+        gcp_creds = FederatedCspCredentialsConfig.from_env().gcp
+        governors[gcp_pool_id] = GcpManagedInstanceGroupAdapter.from_credentials(
+            credentials=gcp_creds,
+        )
+    return governors
+
+
 def _resolve_coordinator(
     di: ContainerPort,
     storage_port: PresignedStoragePort,
@@ -114,6 +139,7 @@ def _resolve_coordinator(
     pool_id: str | None,
     pool_ids: Sequence[str] | None = None,
     lease_store: LeaseCoordinatorStorePort | None = None,
+    gcp_pool_id: str | None = None,
 ) -> SliceLeaseCoordinator:
     """Resolve or construct SliceLeaseCoordinator implementation."""
     coordinator = (
@@ -122,9 +148,12 @@ def _resolve_coordinator(
     if coordinator is not None:
         return coordinator
 
-    resolved_pool_ids = list(
+    oci_pool_ids = list(
         pool_ids if pool_ids is not None else ([pool_id] if pool_id else [])
     )
+    resolved_pool_ids = list(oci_pool_ids)
+    if gcp_pool_id and gcp_pool_id not in resolved_pool_ids:
+        resolved_pool_ids.append(gcp_pool_id)
     primary_pool_id = resolved_pool_ids[0] if resolved_pool_ids else None
 
     autoscaler = (
@@ -132,13 +161,13 @@ def _resolve_coordinator(
         if BudgetAwareInstancePoolAutoscaler in di
         else None
     )
-    if autoscaler is None and resolved_pool_ids and provider == "OCI":
-        creds = OciCredentialsConfig(use_instance_principals=True)
-        gov = OciInstancePoolAdapter.from_credentials(credentials=creds)
-        autoscaler = BudgetAwareInstancePoolAutoscaler(
-            governors=dict.fromkeys(resolved_pool_ids, gov)
-        )
-        di.add_instance(autoscaler, declared_class=BudgetAwareInstancePoolAutoscaler)
+    if autoscaler is None:
+        governors = _build_pool_governors(provider, oci_pool_ids, gcp_pool_id)
+        if governors:
+            autoscaler = BudgetAwareInstancePoolAutoscaler(governors=governors)
+            di.add_instance(
+                autoscaler, declared_class=BudgetAwareInstancePoolAutoscaler
+            )
 
     logger = (
         di.resolve(LoggingPort)
@@ -300,6 +329,11 @@ def bootstrap_server_container(
     ) or os.environ.get("HEXAQUEUE_INSTANCE_POOL_ID")
     resolved_pool_ids = _parse_pool_ids(raw_pool_ids, fallback_pool_id)
     pool_id = resolved_pool_ids[0] if resolved_pool_ids else None
+    gcp_pool_id = (
+        os.environ.get("HEXAQUEUE_GCP_MIG_NAME")
+        or os.environ.get("HEXAQUEUE_GCP_POOL_ID")
+        or ""
+    ).strip() or None
 
     storage_port = _resolve_storage_port(di, provider, pool_id)
     scheduler_storage = _resolve_scheduler_storage(di)
@@ -323,6 +357,7 @@ def bootstrap_server_container(
         provider,
         pool_id,
         pool_ids=resolved_pool_ids,
+        gcp_pool_id=gcp_pool_id,
         lease_store=(
             di.resolve(LeaseCoordinatorStorePort)
             if LeaseCoordinatorStorePort in di

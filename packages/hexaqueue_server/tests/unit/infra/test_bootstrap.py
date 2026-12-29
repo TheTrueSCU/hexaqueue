@@ -165,3 +165,36 @@ def test_bootstrap_server_container_parses_multi_pool_ids() -> None:
         primary_id = readiness["pool_id"]
         assert pool_ids == ["ocid1..a1", "ocid1..a4", "ocid1..e5"]
         assert primary_id == "ocid1..a1"
+
+
+def test_bootstrap_server_container_appends_gcp_spillover_pool() -> None:
+    """Verify optional HEXAQUEUE_GCP_MIG_NAME registers GCP spillover after OCI pools."""
+    env_vars = {
+        "HEXAQUEUE_CSP_PROVIDER": "OCI",
+        "HEXAQUEUE_OCI_INSTANCE_POOL_IDS": "ocid1..a1, ocid1..a4",
+        "HEXAQUEUE_GCP_MIG_NAME": "hq-gcp-worker-pool",
+        "HEXAQUEUE_GCP_PROJECT_ID": "hexaqueue-gcp-poc",
+        "HEXAQUEUE_GCP_ZONE": "us-west4-a",
+    }
+    with (
+        patch.dict("os.environ", env_vars, clear=False),
+        patch(
+            "hexaqueue_core.adapters.storage.oci.optional_dependency", return_value=None
+        ),
+        patch(
+            "hexaqueue_server.adapters.cloud.oci.optional_dependency", return_value=None
+        ),
+        patch(
+            "hexaqueue_server.adapters.cloud.gcp.optional_dependency", return_value=None
+        ),
+    ):
+        di = bootstrap_server_container()
+        coord = di.resolve(SliceLeaseCoordinator)
+        assert coord.has_autoscaler is True
+        readiness = coord.get_capacity_readiness()
+        assert readiness["pool_ids"] == [
+            "ocid1..a1",
+            "ocid1..a4",
+            "hq-gcp-worker-pool",
+        ]
+        assert readiness["pool_id"] == "ocid1..a1"
