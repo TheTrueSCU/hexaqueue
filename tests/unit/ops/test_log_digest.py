@@ -124,3 +124,111 @@ def test_upsert_rolling_issue_creates_when_missing() -> None:
         url = log_digest.upsert_rolling_issue("org/repo", "ops(digest): test", "body")
     assert url == "https://github.com/org/repo/issues/100"
     assert run.call_args_list[1].args[0][:3] == ["gh", "issue", "create"]
+
+
+def test_redact_line_property_and_redos_guard() -> None:
+    """Property test secret/IP redaction and verify linear-time behavior."""
+    import time
+
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    @given(
+        token=st.text(
+            alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~",
+            min_size=8,
+            max_size=40,
+        ),
+        octets=st.tuples(
+            st.integers(min_value=0, max_value=255),
+            st.integers(min_value=0, max_value=255),
+            st.integers(min_value=0, max_value=255),
+            st.integers(min_value=0, max_value=255),
+        ),
+    )
+    @settings(max_examples=50, deadline=None)
+    def _check(token: str, octets: tuple[int, int, int, int]) -> None:
+        ip = ".".join(str(o) for o in octets)
+        raw = f"{ip} Authorization: Bearer {token} ?api_key={token}"
+        redacted = log_digest.redact_line(raw)
+        assert ip not in redacted
+        assert token not in redacted
+        assert not log_digest._IPV4_RE.search(redacted)
+
+    _check()
+
+    # Pathological input latency check (ReDoS guard)
+    nasty = "Bearer " + ("a" * 5000) + " " + ("0" * 5000) + " ?token=" + ("x" * 2000)
+    t0 = time.perf_counter()
+    _ = log_digest.redact_line(nasty)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.25
+
+
+def test_percentile_and_normalize_template_properties() -> None:
+    """Verify percentile bounds/monotonicity and normalize_template idempotency."""
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    @given(
+        vals=st.lists(
+            st.floats(
+                min_value=0.0, max_value=1e6, allow_nan=False, allow_infinity=False
+            ),
+            min_size=1,
+            max_size=40,
+        ),
+        p1=st.floats(min_value=0.0, max_value=100.0),
+        p2=st.floats(min_value=0.0, max_value=100.0),
+    )
+    @settings(max_examples=50, deadline=None)
+    def _check_pct(vals: list[float], p1: float, p2: float) -> None:
+        lo, hi = sorted((p1, p2))
+        r_lo = log_digest.percentile(vals, lo)
+        r_hi = log_digest.percentile(vals, hi)
+        assert round(min(vals), 2) <= r_lo <= r_hi <= round(max(vals), 2)
+
+    @given(line=st.text(max_size=400))
+    @settings(max_examples=50, deadline=None)
+    def _check_norm(line: str) -> None:
+        once = log_digest.normalize_template(line)
+        twice = log_digest.normalize_template(once)
+        assert len(once) <= 220
+        assert once == twice
+
+    _check_pct()
+    _check_norm()
+
+
+def test_collect_journald_logs_fails_closed_on_missing_or_timeout() -> None:
+    """Verify collect_journald_logs returns empty text on TimeoutExpired/FileNotFoundError."""
+    import subprocess
+
+    with patch(
+        "log_digest.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(cmd="journalctl", timeout=60),
+    ):
+        timed_out = log_digest.collect_journald_logs(["hexaqueue"])
+    assert timed_out == {"hexaqueue": ""}
+
+    with patch(
+        "log_digest.subprocess.run", side_effect=FileNotFoundError("no journalctl")
+    ):
+        missing = log_digest.collect_journald_logs(["hexaqueue"])
+    assert missing == {"hexaqueue": ""}
+
+
+def test_analyze_logs_edge_cases_empty_and_unmapped_status() -> None:
+    """Verify analyze_logs handles empty logs and non-standard HTTP status codes."""
+    digest = log_digest.analyze_logs(
+        {
+            "hexaqueue": "",
+            "hexaqueue-worker": (
+                'INFO: 127.0.0.1:0 - "GET /weird HTTP/1.1" 999 Custom\n'
+                'INFO: 127.0.0.1:0 - "GET /teapot HTTP/1.1" 418 Teapot\n'
+            ),
+        }
+    )
+    assert digest["anomalies"] == []
+    assert digest["units"]["hexaqueue"]["total_lines"] == 0
+    assert digest["units"]["hexaqueue-worker"]["status_counts"] == {}

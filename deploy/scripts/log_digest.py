@@ -67,7 +67,12 @@ _WS_CONNECT_RE = re.compile(r"WebSocket /_nicegui_ws/socket\.io/")
 
 @dataclass(frozen=True)
 class DigestThresholds:
-    """Deterministic anomaly thresholds triggering a Gemini Flash digest."""
+    """Deterministic anomaly thresholds triggering a Gemini Flash digest.
+
+    Notes/Architectural Intent:
+        Encodes conservative SRE defaults as an immutable value object so
+        routine zero-anomaly days fast-exit with zero outbound LLM API calls.
+    """
 
     max_5xx: int = 0
     max_401: int = 5
@@ -85,6 +90,10 @@ def redact_line(line: str) -> str:
 
     Returns:
         Redacted log line safe for external LLM summarization.
+
+    Notes/Architectural Intent:
+        Applies deterministic regex sanitization before any log template leaves
+        the controller host for external LLM summarization.
     """
     cleaned = _BEARER_RE.sub(r"\1 [REDACTED]", line)
     cleaned = _HEADER_SECRET_RE.sub(r"\1: [REDACTED]", cleaned)
@@ -101,6 +110,10 @@ def normalize_template(line: str) -> str:
 
     Returns:
         Normalized template string suitable for frequency counting.
+
+    Notes/Architectural Intent:
+        Redacts before collapsing variable fields and caps output at 220 chars
+        to keep deduplication keys idempotent and bounded for LLM prompts.
     """
     text = redact_line(line.strip())
     text = _TIMESTAMP_PREFIX_RE.sub("", text)
@@ -119,6 +132,10 @@ def percentile(values: Sequence[float], pct: float) -> float:
 
     Returns:
         Computed percentile value, or ``0.0`` when ``values`` is empty.
+
+    Notes/Architectural Intent:
+        Uses pure-stdlib nearest-rank indexing to avoid pulling NumPy into the
+        lightweight systemd SRE helper script.
     """
     if not values:
         return 0.0
@@ -142,6 +159,10 @@ def analyze_logs(
 
     Returns:
         Structured dictionary containing per-unit summaries and ``anomalies``.
+
+    Notes/Architectural Intent:
+        Separates deterministic log aggregation from optional LLM summarization
+        so callers and tests can inspect exact anomaly triggers without network I/O.
     """
     limits = thresholds or DigestThresholds()
     units_summary: dict[str, Any] = {}
@@ -243,17 +264,24 @@ def collect_journald_logs(
 
     Returns:
         Mapping of unit name to stdout text.
+
+    Notes/Architectural Intent:
+        Fails closed to an empty string per unit when ``journalctl`` is missing
+        or times out so partial host issues never crash the daily digest timer.
     """
     logs: dict[str, str] = {}
     for unit in units:
-        proc = subprocess.run(
-            ["journalctl", "-u", f"{unit}.service", "--since", since, "--no-pager"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        logs[unit] = proc.stdout if proc.returncode == 0 else ""
+        try:
+            proc = subprocess.run(
+                ["journalctl", "-u", f"{unit}.service", "--since", since, "--no-pager"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            logs[unit] = proc.stdout if proc.returncode == 0 else ""
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            logs[unit] = ""
     return logs
 
 
