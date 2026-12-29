@@ -55,3 +55,25 @@ def test_negotiated_json_and_msgpack_roundtrip() -> None:
     assert mp_resp.headers["content-type"].startswith("application/msgpack")
     assert "Accept" in mp_resp.headers["vary"]
     assert mp_resp.content
+
+
+def test_wildcard_accept_picks_preferred_and_empty_defaults_to_json() -> None:
+    """Wildcard Accept picks preferred codec (msgpack); empty Accept defaults to JSON."""
+    client = TestClient(_build_app())
+    registry = CodecRegistry(compression_threshold_bytes=64)
+    sample = {"ok": True}
+
+    wildcard_resp = client.post("/echo", json=sample, headers={"Accept": "*/*"})
+    assert wildcard_resp.status_code == 200
+    assert wildcard_resp.headers["content-type"].startswith("application/msgpack")
+    decoded = registry.decode_request(
+        wildcard_resp.content,
+        content_type=wildcard_resp.headers["content-type"],
+        content_encoding=wildcard_resp.headers.get("content-encoding", "identity"),
+    )
+    assert decoded == sample
+
+    empty_resp = client.post("/echo", json=sample, headers={"Accept": ""})
+    assert empty_resp.status_code == 200
+    assert empty_resp.headers["content-type"].startswith("application/json")
+    assert empty_resp.json() == sample

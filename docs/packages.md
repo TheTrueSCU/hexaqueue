@@ -17,6 +17,6 @@
 | [`hexaqueue-github-runner`](https://github.com/TheTrueSCU/hexaqueue/tree/main/packages/hexaqueue_github_runner) | GitHub Actions JIT ephemeral runner autoscaler and webhook bridge ([Guide](guides/github-actions-runner.md)). |
 | [`hexaqueue-gitlab-runner`](https://github.com/TheTrueSCU/hexaqueue/tree/main/packages/hexaqueue_gitlab_runner) | GitLab CI/CD custom runner executor daemon. |
 | [`hexaqueue-kueue`](https://github.com/TheTrueSCU/hexaqueue/tree/main/packages/hexaqueue_kueue) | Kubernetes Batch v1 and Kueue cloud-native scheduler bridge. |
-| [`hexaqueue-workflow`](https://github.com/TheTrueSCU/hexaqueue/tree/main/packages/hexaqueue_workflow) | Distributed cluster engine and artifact staging adapter for Hexaflow. |
+| [`hexaqueue-workflow`](https://github.com/TheTrueSCU/hexaqueue/tree/main/packages/hexaqueue_workflow) | Distributed cluster engine and artifact staging adapter for [`hexaflow`](https://dopplereffect.us/hexaflow/architecture/) (in-process DAG engine vs. distributed HPC orchestrator). |
 | [`pytest-hexaqueue`](https://github.com/TheTrueSCU/hexaqueue/tree/main/packages/pytest_hexaqueue) | Distributed Pytest execution, test suite slicing engine, and multi-CSP free-tier runner plugin ([Guide](guides/pytest-distributed-execution.md)). |
 | [`hexaqueue`](https://github.com/TheTrueSCU/hexaqueue/tree/main/packages/hexaqueue) | Umbrella convenience metapackage (`pip install hexaqueue` installs all workspace subpackages; optional extras: `dotenv`, `gcp`, `github`, `oci`, `oracle`, `pytest`, `sentry`). |

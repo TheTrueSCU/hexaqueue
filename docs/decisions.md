@@ -290,3 +290,36 @@ Remote operators and workstation CLIs (`hq context`, `hq auth login`) need secur
 
 ### Rejected Alternatives
 - *Public Nginx reverse proxy on port 443*: Rejected because public ingress increases scanning and credential-stuffing exposure.
+
+---
+
+## ADR-013: Multi-Format Wire Serialization & Codec Negotiation
+
+### Context
+Worker heartbeats, telemetry batches, and result payloads originally used JSON exclusively, limiting throughput and memory efficiency for high-volume binary/tabular workloads while requiring strict backward compatibility with JSON-only clients.
+
+### Decision
+1. **Hexagonal Codec Port (`hexaqueue_core.ports.codec`)**:
+   - Define a codec port and domain framing types (`ContentEncoding`, `PayloadContentType`, `DEFAULT_COMPRESSION_THRESHOLD_BYTES`) with adapters for JSON, MessagePack, and Arrow IPC (`hexaqueue_core.adapters.codec.{json,msgpack,arrow_ipc,framing,registry}`).
+2. **Threshold-Gated Compression & HTTP Negotiation**:
+   - Expose `encode_negotiated_response` and `decode_negotiated_request` in `hexaqueue_server.adapters.api.codec_negotiation` setting `Vary: Accept, Accept-Encoding` and defaulting to `application/json` when clients omit or pass wildcard `Accept` headers.
+
+### Rejected Alternatives
+- *Replacing JSON globally with MessagePack*: Rejected because existing REST callers, dashboards, and curl-based debugging rely on JSON fallback.
+
+---
+
+## ADR-014: Automated Daily SRE Log Digestion & External LLM Egress Boundary
+
+### Context
+Diagnosing intermittent cross-service anomalies across `hexaqueue`, `hexaqueue-dashboard`, and `hexaqueue-worker` on `hq-primary-vnic` required manual `journalctl` inspection, yet sending raw logs to an external LLM risks leaking bearer tokens, auth headers, query secrets, or IPv4 addresses.
+
+### Decision
+1. **Two-Stage Pure-Stdlib Pipeline (`deploy/scripts/log_digest.py`)**:
+   - Stage 1 deterministically collects `journalctl` logs (failing closed on timeout/missing binary), scrubs secrets/IPv4s/hex digests via `redact_line`, normalizes error templates (capped at 220 chars), and evaluates `DigestThresholds`.
+   - Stage 2 fast-exits with zero API calls when healthy, invoking outbound HTTPS to Gemini Flash (`DEFAULT_MODEL = "gemini-3.8-flash"`, configurable via `--model` / `HEXAQUEUE_DIGEST_MODEL`) only when thresholds are breached or `--weekly` is set.
+2. **Single Rolling GitHub Issue**:
+   - Upserts comments on a single open tracking issue rather than flooding issue queues.
+
+### Rejected Alternatives
+- *Streaming raw `journalctl` output directly to an external LLM*: Rejected due to secret/PII egress risk and unnecessary API spend on quiet days.
