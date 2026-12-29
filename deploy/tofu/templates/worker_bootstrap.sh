@@ -53,11 +53,18 @@ cd /opt/hexaqueue
 /usr/local/bin/uv sync --all-packages --all-extras --all-groups
 
 # Optional Tailscale cross-cloud mesh join (ephemeral single-use tag:hq-worker key)
+# Uses Tailscale's signed apt repository instead of `curl | sh`.
 # shellcheck disable=SC2154
 if [ -n "${tailscale_auth_key}" ]; then
   if ! command -v tailscale &>/dev/null; then
-    echo "==> Installing Tailscale..."
-    curl -fsSL https://tailscale.com/install.sh | sh
+    echo "==> Installing Tailscale from signed apt repository..."
+    . /etc/os-release
+    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$${VERSION_CODENAME}.noarmor.gpg" \
+      -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$${VERSION_CODENAME}.tailscale-keyring.list" \
+      -o /etc/apt/sources.list.d/tailscale.list
+    apt-get update -qq
+    apt-get install -y -qq tailscale
   fi
   tailscale up --authkey="${tailscale_auth_key}" --advertise-tags=tag:hq-worker --accept-routes --ssh=false || true
 fi
@@ -70,8 +77,13 @@ case "$CLOUD_PROVIDER" in
       http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/ip || true)
     ;;
   oci)
-    PRIVATE_IP=$(curl -sf -H "Authorization: Bearer Oracle" \
-      http://169.254.169.254/opc/v2/vnics/ | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d[0].get("privateIp", "") if d else "")' || true)
+    VNICS_JSON=$(curl -sf -H "Authorization: Bearer Oracle" \
+      http://169.254.169.254/opc/v2/vnics/ || true)
+    if [ -n "$VNICS_JSON" ]; then
+      PRIVATE_IP=$(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print(d[0].get("privateIp", "") if d else "")' "$VNICS_JSON" || true)
+    else
+      PRIVATE_IP=""
+    fi
     ;;
   *)
     PRIVATE_IP=$(hostname -I | awk '{print $1}' || true)
