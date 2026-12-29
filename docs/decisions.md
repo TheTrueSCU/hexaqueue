@@ -323,3 +323,26 @@ Diagnosing intermittent cross-service anomalies across `hexaqueue`, `hexaqueue-d
 
 ### Rejected Alternatives
 - *Streaming raw `journalctl` output directly to an external LLM*: Rejected due to secret/PII egress risk and unnecessary API spend on quiet days.
+
+---
+
+## ADR-015: Cross-Cloud Compute Spillover (GCP Worker Pool Against OCI Control Plane)
+
+### Context
+Running burst workers solely on OCI leaves the cluster exposed to regional capacity shortages (e.g. Ampere A1/A4 out-of-capacity). Adding a GCP Compute Engine Managed Instance Group (MIG) spillover pool against the existing OCI controller, Oracle ADB, and Object Storage CAS provides resilient multi-cloud burst capacity without duplicating the control plane.
+
+### Decision
+1. **Zero-Trust Tailscale Mesh Overlay (extends ADR-012)**:
+   - Cross-cloud workers join the Tailscale tailnet at boot with ephemeral single-use `tag:hq-worker` auth keys, least-privilege ACLs (`deploy/tailscale/policy.hujson`), and direct WireGuard over UDP `41641`. Neither cloud opens public inbound SSH or HTTP API ports for worker traffic.
+2. **External Presigned CAS Access**:
+   - GCP spillover workers fetch/upload collateral artifacts over short-lived presigned/signed HTTPS URLs issued by the OCI controller rather than holding static OCI API keys.
+3. **Provider-Native Identity & Least Privilege**:
+   - OCI workers authenticate via instance principal dynamic group (`hq-worker-dg`); GCP workers run under a dedicated least-privilege service account (`hq-gcp-worker`) with no project-wide owner/editor roles.
+4. **Shared OpenTofu Contract & Per-Cloud Bootstrap Templates**:
+   - `deploy/tofu/gcp/` mirrors `deploy/tofu/oci/`'s key output names (`worker_instance_pool_id`, `worker_private_subnet_id`, `collateral_bucket_name`) while keeping a dedicated `deploy/tofu/gcp/templates/worker_bootstrap.sh` (leaving the proven OCI template untouched).
+5. **Gated Spillover & Trace Propagation**:
+   - Spillover activation is controlled via OpenFeature / pool priority configuration (`CspProvider`), with distributed traces propagated end-to-end via `hexastack_otel` ambient context headers across controller → GCP worker HTTP/SSE calls.
+
+### Rejected Alternatives
+- *Duplicating a second Hexaqueue controller/DB in GCP*: Rejected due to split-brain scheduling state and unnecessary always-on cost.
+- *Public IP allowlists or static OCI API keys on GCP VMs*: Rejected in favor of Tailscale ephemeral keys and presigned CAS URLs.
