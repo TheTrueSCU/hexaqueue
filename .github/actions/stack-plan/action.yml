@@ -1,0 +1,202 @@
+name: "Hexaqueue Stack Plan"
+description: "Validate, diff, diagram, and summarize declarative Hexaqueue multi-CSP stack manifests on pull requests"
+author: "TheTrueSCU"
+
+branding:
+  icon: "layers"
+  color: "blue"
+
+inputs:
+  manifest:
+    description: "Path to the target stack topology manifest (YAML or JSON)"
+    required: true
+  base-ref:
+    description: "Git ref to load the baseline manifest from for diff mode (e.g. main)"
+    required: false
+    default: "main"
+  provider:
+    description: "Optional CSP filter when rendering OpenTofu variables (e.g. GCP, OCI)"
+    required: false
+    default: ""
+  diagram-format:
+    description: "Output diagram format: svg, png, or mmd"
+    required: false
+    default: "svg"
+  artifact-name:
+    description: "Name of the uploaded diagram artifact"
+    required: false
+    default: "stack-plan-diagram"
+  post-comment:
+    description: "Post or update a sticky PR comment with the Mermaid diff and change table"
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token with pull-requests:write permission for sticky PR comments"
+    required: false
+    default: ${{ github.token }}
+  use-local-checkout:
+    description: "Run 'uv run hq stack plan' from the checked-out workspace instead of uvx"
+    required: false
+    default: "false"
+  hexaqueue-version:
+    description: "hexaqueue-cli version specifier when use-local-checkout is false"
+    required: false
+    default: ">=0.18.0"
+
+outputs:
+  diagram-path:
+    description: "Path to the generated stack diagram file"
+    value: ${{ steps.plan.outputs.diagram_path }}
+  mermaid-path:
+    description: "Path to the generated Mermaid flowchart file"
+    value: ${{ steps.plan.outputs.mermaid_path }}
+  summary-path:
+    description: "Path to the generated markdown summary file"
+    value: ${{ steps.plan.outputs.summary_path }}
+  has-changes:
+    description: "Whether the diff detected any added, modified, or removed nodes/edges"
+    value: ${{ steps.plan.outputs.has_changes }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run hq stack plan
+      id: plan
+      shell: bash
+      env:
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_DIAGRAM_FORMAT: ${{ inputs.diagram-format }}
+        INPUT_USE_LOCAL: ${{ inputs.use-local-checkout }}
+        INPUT_HQ_VERSION: ${{ inputs.hexaqueue-version }}
+      run: |
+        set -euo pipefail
+        OUT_DIR="${RUNNER_TEMP}/hq-stack-plan"
+        mkdir -p "$OUT_DIR"
+
+        DIAGRAM_PATH="${OUT_DIR}/stack-plan.${INPUT_DIAGRAM_FORMAT}"
+        MERMAID_PATH="${OUT_DIR}/stack-plan.mmd"
+        JSON_PATH="${OUT_DIR}/stack-plan.json"
+        SUMMARY_PATH="${OUT_DIR}/stack-plan.md"
+        BASE_PATH="${OUT_DIR}/base-manifest.yaml"
+
+        ARGS=(stack plan "$INPUT_MANIFEST" --diagram "$DIAGRAM_PATH" --mermaid-out "$MERMAID_PATH" --format json)
+        if [ -n "$INPUT_PROVIDER" ]; then
+          ARGS+=(--provider "$INPUT_PROVIDER")
+        fi
+
+        if git show "origin/${INPUT_BASE_REF}:${INPUT_MANIFEST}" > "$BASE_PATH" 2>/dev/null; then
+          ARGS+=(--diff "$BASE_PATH")
+        elif git show "${INPUT_BASE_REF}:${INPUT_MANIFEST}" > "$BASE_PATH" 2>/dev/null; then
+          ARGS+=(--diff "$BASE_PATH")
+        else
+          rm -f "$BASE_PATH"
+        fi
+
+        if [ "$INPUT_USE_LOCAL" = "true" ]; then
+          uv run hq "${ARGS[@]}" > "$JSON_PATH"
+        else
+          uvx --python 3.13 --from "hexaqueue-cli${INPUT_HQ_VERSION}" hq "${ARGS[@]}" > "$JSON_PATH"
+        fi
+
+        python3 - "$JSON_PATH" "$MERMAID_PATH" "$SUMMARY_PATH" "$INPUT_MANIFEST" "$INPUT_BASE_REF" <<'PY'
+        import json
+        import sys
+        from pathlib import Path
+
+        plan_json = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        mermaid_src = Path(sys.argv[2]).read_text(encoding="utf-8").strip()
+        summary_path = Path(sys.argv[3])
+        manifest_path = sys.argv[4]
+        base_ref = sys.argv[5]
+
+        diff = plan_json.get("diff")
+        lines = [
+            "<!-- hexaqueue-stack-plan -->",
+            f"### Hexaqueue Stack Plan: `{plan_json['name']}`",
+            "",
+            f"- **Manifest**: `{manifest_path}`",
+            f"- **Base ref**: `{base_ref}`",
+            f"- **Providers**: {', '.join(f'`{p}`' for p in plan_json['providers'])}",
+            f"- **Nodes / Edges**: {plan_json['node_count']} / {plan_json['edge_count']}",
+            "",
+            "```mermaid",
+            mermaid_src,
+            "```",
+            "",
+        ]
+        has_changes = False
+        if diff is not None:
+            nodes = diff.get("nodes", [])
+            edges = diff.get("edges", [])
+            changed_nodes = [n for n in nodes if n["kind"] != "unchanged"]
+            changed_edges = [e for e in edges if e["kind"] != "unchanged"]
+            has_changes = bool(changed_nodes or changed_edges)
+            lines.append("#### Structural Diff")
+            lines.append("")
+            lines.append("| Type | Item | Change | Details |")
+            lines.append("|---|---|---|---|")
+            for nd in changed_nodes:
+                fields = ", ".join(nd.get("changed_fields") or []) or "-"
+                lines.append(f"| node | `{nd['id']}` | **{nd['kind']}** | {fields} |")
+            for ed in changed_edges:
+                lines.append(
+                    f"| edge | `{ed['source']} -> {ed['target']}` | **{ed['kind']}** | - |"
+                )
+            if not has_changes:
+                lines.append("| - | - | unchanged | No structural changes |")
+            lines.append("")
+        summary_path.write_text("\n".join(lines), encoding="utf-8")
+        print(f"has_changes={'true' if has_changes else 'false'}")
+        PY
+
+        HAS_CHANGES=$(python3 -c '
+        import json, sys
+        diff = json.loads(open(sys.argv[1], encoding="utf-8").read()).get("diff")
+        if not diff:
+            print("false")
+        else:
+            changed = any(n["kind"] != "unchanged" for n in diff.get("nodes", [])) or any(e["kind"] != "unchanged" for e in diff.get("edges", []))
+            print("true" if changed else "false")
+        ' "$JSON_PATH")
+
+        cat "$SUMMARY_PATH" >> "$GITHUB_STEP_SUMMARY"
+
+        {
+          echo "diagram_path=${DIAGRAM_PATH}"
+          echo "mermaid_path=${MERMAID_PATH}"
+          echo "summary_path=${SUMMARY_PATH}"
+          echo "has_changes=${HAS_CHANGES}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Upload Stack Plan Diagram Artifact
+      uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ steps.plan.outputs.diagram_path }}
+          ${{ steps.plan.outputs.mermaid_path }}
+          ${{ steps.plan.outputs.summary_path }}
+        retention-days: 14
+
+    - name: Upsert Sticky PR Comment
+      if: inputs.post-comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        SUMMARY_PATH: ${{ steps.plan.outputs.summary_path }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        MARKER="<!-- hexaqueue-stack-plan -->"
+        EXISTING_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+          --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1 || true)
+        if [ -n "$EXISTING_ID" ]; then
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" \
+            -F "body=@${SUMMARY_PATH}" >/dev/null
+        else
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            -F "body=@${SUMMARY_PATH}" >/dev/null
+        fi

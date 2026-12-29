@@ -1,0 +1,48 @@
+name: oci-gcp-poc
+version: "1"
+defaults:
+  environment: poc
+nodes:
+  - id: oci-controller
+    kind: controller
+    provider: OCI
+    region: us-phoenix-1
+    label: Controller (hq-primary-vnic)
+    transport: tailscale
+  - id: oci-adb
+    kind: database
+    provider: OCI
+    region: us-phoenix-1
+    label: Oracle ADB (hexaqueue_tp)
+    transport: private_vcn
+  - id: oci-cas
+    kind: storage_cas
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI Object Storage CAS
+    transport: private_vcn
+  - id: gcp-spillover
+    kind: worker_pool
+    provider: GCP
+    region: us-west4
+    zone: us-west4-a
+    label: GCP Spillover MIG
+    pool_size: 0
+    min_nodes: 0
+    max_nodes: 4
+    machine_type: e2-standard-4
+    spot: true
+    transport: tailscale
+    attributes:
+      controller_port: 8000
+edges:
+  - source: oci-controller
+    target: oci-adb
+    transport: private_vcn
+  - source: oci-controller
+    target: oci-cas
+    transport: private_vcn
+  - source: oci-controller
+    target: gcp-spillover
+    transport: tailscale
+    label: tailscale (UDP 41641)
