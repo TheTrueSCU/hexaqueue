@@ -12,7 +12,7 @@
 <!-- diagrams -->
 <g id="node1" class="node">
 <title>diagrams</title><style>.edge>path:hover{stroke-width:8}</style>
-<polygon fill="#f31616" stroke="black" points="1873.41,-1573.75 1870.41,-1577.75 1849.41,-1577.75 1846.41,-1573.75 1811.41,-1573.75 1811.41,-1537.75 1873.41,-1537.75 1873.41,-1573.75"/>
+<polygon fill="#f91010" stroke="black" points="1873.41,-1573.75 1870.41,-1577.75 1849.41,-1577.75 1846.41,-1573.75 1811.41,-1573.75 1811.41,-1537.75 1873.41,-1537.75 1873.41,-1573.75"/>
 <text text-anchor="middle" x="1842.41" y="-1553.25" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#ffffff">diagrams</text>
 </g>
 <!-- hexaqueue_dashboard_adapters_ui_nodes_view -->
@@ -28,7 +28,7 @@
 <g id="edge1" class="edge">
 <title>diagrams&#45;&gt;hexaqueue_dashboard_adapters_ui_nodes_view</title><style>.edge>path:hover{stroke-width:8}</style>
 <path fill="none" stroke="black" d="M1842.41,-1471.76C1802.92,-1338.56 1974.7,-1233.95 2074.79,-1185.52"/>
-<polygon fill="#f31616" stroke="black" points="2076.43,-1188.62 2083.95,-1181.15 2073.42,-1182.3 2076.43,-1188.62"/>
+<polygon fill="#f91010" stroke="black" points="2076.43,-1188.62 2083.95,-1181.15 2073.42,-1182.3 2076.43,-1188.62"/>
 </g>
 <!-- hexaqueue_dashboard_adapters_ui_nodes_view_topology -->
 <g id="node45" class="node">
