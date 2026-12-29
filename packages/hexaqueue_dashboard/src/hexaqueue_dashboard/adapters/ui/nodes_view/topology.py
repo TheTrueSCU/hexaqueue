@@ -227,6 +227,8 @@ def _append_fallback_local_tiers(
         y_cursor += 34
         for wid in tier_ids:
             sections.append(
+                f'<text x="444" y="{y_cursor + 16}" text-anchor="end" '
+                'fill="#64748b" font-size="9">Tailscale</text>'
                 f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
                 f'fill="{row_fill}"/>'
                 f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
@@ -286,6 +288,8 @@ def _append_fallback_other_clouds(
             )
             label = f"{prov_key}-provisioning-{idx + 1}{suffix}"
             sections.append(
+                f'<text x="444" y="{y_cursor + 16}" text-anchor="end" '
+                'fill="#64748b" font-size="9">Tailscale mesh</text>'
                 f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
                 'fill="#1e293b" stroke="#f59e0b" stroke-dasharray="4 3"/>'
                 f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
@@ -394,9 +398,13 @@ def _fallback_topology_svg(
         '<rect x="20" y="50" width="160" height="60" rx="6" fill="#1d4ed8"/>'
         '<text x="100" y="85" text-anchor="middle" fill="#ffffff" font-size="13">'
         "Controller</text>"
+        '<text x="210" y="50" text-anchor="middle" fill="#475569" font-size="9">'
+        "mTLS / ADB</text>"
         '<rect x="240" y="20" width="160" height="50" rx="6" fill="#0f766e"/>'
         '<text x="320" y="50" text-anchor="middle" fill="#ffffff" font-size="13">'
         "Oracle ADB</text>"
+        '<text x="210" y="108" text-anchor="middle" fill="#475569" font-size="9">'
+        "presigned URL</text>"
         '<rect x="240" y="90" width="160" height="50" rx="6" fill="#374151"/>'
         '<text x="320" y="120" text-anchor="middle" fill="#ffffff" font-size="13">'
         "Object Storage</text>"
