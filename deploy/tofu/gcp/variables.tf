@@ -51,9 +51,9 @@ variable "controller_ip" {
 }
 
 variable "controller_port" {
-  description = "Port of the Hexaqueue controller API"
+  description = "Port of the Hexaqueue internal worker API (allowed by Tailscale ACL tag:hq-worker)"
   type        = number
-  default     = 8000
+  default     = 8001
 }
 
 variable "tailscale_auth_key" {

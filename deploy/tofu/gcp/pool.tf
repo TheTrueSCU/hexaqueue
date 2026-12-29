@@ -23,7 +23,7 @@ resource "google_compute_instance_template" "worker_template" {
     preemptible                 = var.spot
     automatic_restart           = var.spot ? false : true
     provisioning_model          = var.spot ? "SPOT" : "STANDARD"
-    instance_termination_action = var.spot ? "DELETE" : null
+    instance_termination_action = var.spot ? "STOP" : null
   }
 
   service_account {
