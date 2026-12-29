@@ -29,6 +29,7 @@ _WORKER_INTERNAL_ENV_KEYS: tuple[str, ...] = (
     "HEXAQUEUE_WORKER_ID",
     "HEXAQUEUE_WORKER_HOSTNAME",
     "HEXAQUEUE_WORKER_IP",
+    "HEXAQUEUE_WORKER_PROVIDER",
     "HEXAQUEUE_WORKER_OCPUS",
     "HEXAQUEUE_WORKER_MEMORY_MB",
     "HEXAQUEUE_AGENT_IDLE_TIMEOUT",
@@ -424,6 +425,13 @@ class WorkerAgentConfig:
         raw_scratch = os.environ.get("HEXAQUEUE_AGENT_SCRATCH_DIR")
         scratch_dir = Path(raw_scratch) if raw_scratch else None
 
+        labels: dict[str, str] = {}
+        raw_provider = (
+            (os.environ.get("HEXAQUEUE_WORKER_PROVIDER") or "").strip().lower()
+        )
+        if raw_provider:
+            labels["provider"] = raw_provider
+
         return cls(
             controller_url=controller_url,
             join_token=join_token,
@@ -435,4 +443,5 @@ class WorkerAgentConfig:
             idle_timeout_seconds=idle_timeout,
             slice_timeout_seconds=slice_timeout,
             scratch_dir=scratch_dir,
+            labels=labels,
         )

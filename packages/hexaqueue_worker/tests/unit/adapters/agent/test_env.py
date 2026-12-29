@@ -35,3 +35,17 @@ def test_build_task_env_applies_ocpus_cap(tmp_path: object) -> None:
     )
     assert override_env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "1"
     assert override_env["OMP_NUM_THREADS"] == "3"
+
+
+def test_worker_agent_config_from_env_sets_provider_label(monkeypatch: object) -> None:
+    """Verify HEXAQUEUE_WORKER_PROVIDER populates normalized labels['provider']."""
+    import pytest
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    monkeypatch.setenv("HEXAQUEUE_WORKER_PROVIDER", "  GCP  ")
+    cfg = WorkerAgentConfig.from_env()
+    assert cfg.labels["provider"] == "gcp"
+
+    monkeypatch.delenv("HEXAQUEUE_WORKER_PROVIDER", raising=False)
+    default_cfg = WorkerAgentConfig.from_env()
+    assert "provider" not in default_cfg.labels
