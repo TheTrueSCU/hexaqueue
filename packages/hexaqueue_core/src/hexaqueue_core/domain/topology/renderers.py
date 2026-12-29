@@ -21,8 +21,8 @@ from hexaqueue_core.domain.topology.models import (
     TopologyNode,
 )
 
-type TofuScalar = str | int | float | bool | None
-type TofuValue = (
+TofuScalar = str | int | float | bool | None
+TofuValue = (
     TofuScalar
     | list[TofuScalar]
     | dict[str, TofuScalar]
