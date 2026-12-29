@@ -258,14 +258,59 @@ def _partition_topology_nodes(
     return baseline_ids, pool_ids, local_groups
 
 
+def _append_fallback_other_clouds(
+    sections: list[str],
+    desired_by_provider: dict[str, int],
+    y_cursor: int,
+    *,
+    scaling: ClusterScalingSnapshot | None = None,
+) -> int:
+    """Append non-OCI CSP provisioning sections to the fallback SVG."""
+    for prov_key in sorted(
+        k for k, v in desired_by_provider.items() if k != "oci" and v > 0
+    ):
+        desired_for_prov = desired_by_provider[prov_key]
+        box_label = _PROVIDER_LABELS.get(prov_key, prov_key.upper())
+        header_label = f"{box_label} (0/{desired_for_prov})"
+        sections.append(
+            f'<rect x="450" y="{y_cursor}" width="170" height="28" rx="6" fill="#0f766e"/>'
+            f'<text x="535" y="{y_cursor + 19}" text-anchor="middle" fill="#ffffff" '
+            f'font-size="11">{html.escape(header_label)}</text>'
+        )
+        y_cursor += 34
+        for idx in range(desired_for_prov):
+            suffix = (
+                " [STALLED]"
+                if scaling is not None and scaling.scaling_status == "STALLED"
+                else " [PROVISIONING]"
+            )
+            label = f"{prov_key}-provisioning-{idx + 1}{suffix}"
+            sections.append(
+                f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
+                'fill="#1e293b" stroke="#f59e0b" stroke-dasharray="4 3"/>'
+                f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
+                f'fill="#fef3c7" font-size="10">{html.escape(label)}</text>'
+            )
+            y_cursor += 30
+        y_cursor += 8
+    return y_cursor
+
+
 def _fallback_topology_svg(
     nodes: list[NodeTelemetryPulse],
     scaling: ClusterScalingSnapshot | None = None,
 ) -> str:
     """Return an accessible fallback SVG when Graphviz `dot` is unavailable."""
     baseline_ids, pool_ids, local_groups = _partition_topology_nodes(nodes)
-    has_pool, _pool_state, desired_nodes, circuit_state = _topology_scaling_parts(
+    has_pool, _pool_state, _total_desired, circuit_state = _topology_scaling_parts(
         scaling
+    )
+    desired_by_provider = _desired_nodes_by_provider(scaling)
+    desired_nodes = desired_by_provider.get("oci", 0)
+    has_oci_pool = bool(
+        pool_ids
+        or "oci" in desired_by_provider
+        or (has_pool and not desired_by_provider)
     )
     sections: list[str] = []
     y_cursor = 20
@@ -285,7 +330,7 @@ def _fallback_topology_svg(
             )
             y_cursor += 30
         y_cursor += 8
-    if pool_ids or has_pool:
+    if pool_ids or has_oci_pool:
         circuit_tag = (
             f" [CIRCUIT {circuit_state}]"
             if circuit_state in ("OPEN", "HALF_OPEN")
@@ -294,7 +339,7 @@ def _fallback_topology_svg(
         header_fill = "#b91c1c" if circuit_state == "OPEN" else "#15803d"
         header_label = (
             f"Burst Worker Pool ({len(pool_ids)}/{desired_nodes}){circuit_tag}"
-            if has_pool
+            if has_pool and has_oci_pool
             else f"Workers ({len(pool_ids)})"
         )
         sections.append(
@@ -325,7 +370,7 @@ def _fallback_topology_svg(
                 f'fill="#fef3c7" font-size="11">{html.escape(label)}</text>'
             )
             y_cursor += 30
-        if not pool_ids and missing_count == 0 and has_pool:
+        if not pool_ids and missing_count == 0 and has_oci_pool:
             sections.append(
                 f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
                 'fill="#1e293b" stroke="#64748b" stroke-dasharray="4 3"/>'
@@ -333,6 +378,9 @@ def _fallback_topology_svg(
                 'fill="#e2e8f0" font-size="11">Scale-to-zero (0 nodes)</text>'
             )
             y_cursor += 30
+    y_cursor = _append_fallback_other_clouds(
+        sections, desired_by_provider, y_cursor, scaling=scaling
+    )
     y_cursor = _append_fallback_local_tiers(sections, local_groups, y_cursor)
     height = max(160, y_cursor + 16)
     worker_section = "".join(sections)
