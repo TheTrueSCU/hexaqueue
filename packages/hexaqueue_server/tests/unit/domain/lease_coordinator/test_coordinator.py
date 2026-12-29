@@ -1466,3 +1466,26 @@ async def test_coordinator_persists_and_hydrates_workers_leases_and_tasks() -> N
     # Deregister removes from both memory and store
     assert await coord2.deregister_worker("rjdw-01") is True
     assert await store.load_workers() == []
+
+
+@pytest.mark.asyncio
+async def test_hydrate_from_store_prunes_stale_workers_without_leases() -> None:
+    """Verify stale workers past heartbeat TTL are pruned on hydrate unless leased."""
+    from hexaqueue_core.domain.lease import WorkerRegistration
+    from hexaqueue_server.adapters.storage.lease_store import (
+        InMemoryLeaseCoordinatorStoreAdapter,
+    )
+
+    store = InMemoryLeaseCoordinatorStoreAdapter()
+    now = datetime.now(UTC)
+    stale_time = now - timedelta(hours=2)
+
+    await store.save_worker(WorkerRegistration(worker_id="stale-idle"), stale_time)
+    await store.save_worker(WorkerRegistration(worker_id="fresh-idle"), now)
+
+    coord = SliceLeaseCoordinator(lease_store=store)
+    counts = await coord.hydrate_from_store()
+
+    assert counts == {"workers": 1, "active_leases": 0, "pending_tasks": 0}
+    remaining = [reg.worker_id for reg, _ in await store.load_workers()]
+    assert remaining == ["fresh-idle"]

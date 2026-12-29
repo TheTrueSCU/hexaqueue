@@ -262,14 +262,40 @@ class _CoordinatorBase:
         Returns:
             Dictionary with counts of hydrated ``workers``, ``active_leases``,
             and ``pending_tasks``.
+
+        Notes/Architectural Intent:
+            Prunes workers whose ``last_heartbeat_at`` exceeds
+            ``HEXAQUEUE_STALE_WORKER_TTL_SECONDS`` (default 3600s; ``<= 0``
+            disables pruning) unless they hold an active lease, preventing
+            ungracefully disconnected ephemeral workers from accumulating
+            indefinitely in ``HEXAQUEUE_LEASE_WORKERS``.
         """
         if self._lease_store is None:
             return {"workers": 0, "active_leases": 0, "pending_tasks": 0}
         workers = await self._lease_store.load_workers()
         leases = await self._lease_store.load_active_leases()
         tasks = await self._lease_store.load_pending_tasks()
+        raw_ttl = os.environ.get("HEXAQUEUE_STALE_WORKER_TTL_SECONDS", "3600").strip()
+        try:
+            stale_ttl = float(raw_ttl) if raw_ttl else 3600.0
+        except ValueError:
+            stale_ttl = 3600.0
+        now = datetime.now(UTC)
+        leased_worker_ids = {lease.worker_id for lease in leases}
+        active_workers: list[tuple[WorkerRegistration, datetime]] = []
+        pruned_worker_ids: list[str] = []
+        for reg, last_seen in workers:
+            age_seconds = (now - last_seen).total_seconds()
+            if (
+                stale_ttl > 0
+                and age_seconds > stale_ttl
+                and reg.worker_id not in leased_worker_ids
+            ):
+                pruned_worker_ids.append(reg.worker_id)
+            else:
+                active_workers.append((reg, last_seen))
         async with self._condition:
-            for reg, last_seen in workers:
+            for reg, last_seen in active_workers:
                 self._registered_workers[reg.worker_id] = reg
                 self._worker_last_seen[reg.worker_id] = last_seen
             for lease in leases:
@@ -279,12 +305,15 @@ class _CoordinatorBase:
                 if task.slice_id not in existing_slice_ids:
                     self._pending_tasks.append(task)
                     existing_slice_ids.add(task.slice_id)
-            for reg, last_seen in workers:
+            for reg, last_seen in active_workers:
                 self._sync_worker_idle_state(reg.worker_id, last_seen)
             if self._pending_tasks:
                 self._condition.notify_all()
+        for worker_id in pruned_worker_ids:
+            with contextlib.suppress(Exception):
+                await self._lease_store.delete_worker(worker_id)
         return {
-            "workers": len(workers),
+            "workers": len(active_workers),
             "active_leases": len(leases),
             "pending_tasks": len(tasks),
         }

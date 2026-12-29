@@ -77,6 +77,9 @@ def test_generate_cluster_topology_svg_groups_oci_and_local() -> None:
     assert "Local Workstations" in decoded
     assert "baseline-controller-01" in decoded
     assert "frank-laptop" in decoded
+    assert "mTLS / ADB" in decoded
+    assert "presigned URL" in decoded
+    assert "Tailscale" in decoded
 
 
 def test_generate_cluster_topology_svg_gcp_provisioning_in_gcp_box() -> None:
@@ -116,3 +119,4 @@ def test_generate_cluster_topology_svg_gcp_provisioning_in_gcp_box() -> None:
     assert "gcp-provisioning-1 [PROVISIONING]" in decoded
     assert "Burst Worker Pool (0/0)" in decoded
     assert "Burst Worker Pool (0/1)" not in decoded
+    assert "Tailscale mesh" in decoded
