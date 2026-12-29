@@ -1,0 +1,158 @@
+"""Unit tests for hexaqueue_cli.commands.stack."""
+
+import json
+from pathlib import Path
+
+import yaml
+from typer.testing import CliRunner
+
+from hexaqueue_cli.main import app
+
+runner = CliRunner()
+
+
+def _write_yaml(path: Path, data: dict) -> Path:
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def _base_manifest() -> dict:
+    return {
+        "name": "poc-oci",
+        "nodes": [
+            {
+                "id": "oci-ctrl",
+                "kind": "controller",
+                "provider": "OCI",
+                "region": "us-phoenix-1",
+                "label": "OCI Controller",
+            },
+            {
+                "id": "oci-adb",
+                "kind": "database",
+                "provider": "OCI",
+                "region": "us-phoenix-1",
+                "label": "Oracle ADB",
+            },
+        ],
+        "edges": [
+            {
+                "source": "oci-ctrl",
+                "target": "oci-adb",
+                "transport": "private_vcn",
+            }
+        ],
+    }
+
+
+def _target_manifest() -> dict:
+    base = _base_manifest()
+    return {
+        **base,
+        "name": "poc-oci-gcp",
+        "nodes": [
+            *base["nodes"],
+            {
+                "id": "gcp-pool",
+                "kind": "worker_pool",
+                "provider": "GCP",
+                "region": "us-west4",
+                "zone": "us-west4-a",
+                "label": "GCP Spillover",
+                "pool_size": 0,
+                "min_nodes": 0,
+                "max_nodes": 2,
+                "machine_type": "e2-standard-4",
+                "spot": True,
+                "transport": "tailscale",
+            },
+        ],
+        "edges": [
+            *base["edges"],
+            {
+                "source": "oci-ctrl",
+                "target": "gcp-pool",
+                "transport": "tailscale",
+                "label": "tailscale",
+            },
+        ],
+    }
+
+
+def test_stack_plan_validates_and_emits_artifacts(tmp_path: Path) -> None:
+    base_path = _write_yaml(tmp_path / "base.yaml", _base_manifest())
+    target_path = _write_yaml(tmp_path / "target.yaml", _target_manifest())
+    tfvars_json = tmp_path / "gcp.tfvars.json"
+    tfvars_hcl = tmp_path / "gcp.tfvars"
+    svg_path = tmp_path / "plan.svg"
+    mermaid_path = tmp_path / "plan.mmd"
+
+    result = runner.invoke(
+        app,
+        [
+            "stack",
+            "plan",
+            str(target_path),
+            "--diff",
+            str(base_path),
+            "--provider",
+            "GCP",
+            "--tfvars-out",
+            str(tfvars_json),
+            "--diagram",
+            str(svg_path),
+            "--mermaid-out",
+            str(mermaid_path),
+            "--format",
+            "json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    parsed = json.loads(result.output)
+    assert parsed["valid"] is True
+    assert parsed["providers"] == ["GCP", "OCI"]
+    assert parsed["diff"] is not None
+
+    tfvars_data = json.loads(tfvars_json.read_text(encoding="utf-8"))
+    assert tfvars_data["region"] == "us-west4"
+    assert tfvars_data["zone"] == "us-west4-a"
+    assert tfvars_data["spot"] is True
+
+    svg_text = svg_path.read_text(encoding="utf-8")
+    assert "<svg" in svg_text
+    assert 'role="img"' in svg_text
+    assert "GCP Spillover (worker_pool) [+]" in svg_text
+
+    mermaid_text = mermaid_path.read_text(encoding="utf-8")
+    assert "flowchart LR" in mermaid_text
+    assert "class gcp_pool added;" in mermaid_text
+
+    hcl_result = runner.invoke(
+        app,
+        [
+            "stack",
+            "plan",
+            str(target_path),
+            "--provider",
+            "GCP",
+            "--tfvars-out",
+            str(tfvars_hcl),
+        ],
+    )
+    assert hcl_result.exit_code == 0, hcl_result.output
+    assert 'region = "us-west4"' in tfvars_hcl.read_text(encoding="utf-8")
+
+
+def test_stack_plan_rejects_invalid_manifest(tmp_path: Path) -> None:
+    bad_path = _write_yaml(tmp_path / "bad.yaml", {"name": "empty", "nodes": []})
+    result = runner.invoke(app, ["stack", "plan", str(bad_path)])
+    assert result.exit_code == 1
+    assert "Validation error" in result.output
+
+
+def test_stack_plan_rejects_non_mapping_manifest(tmp_path: Path) -> None:
+    bad_path = tmp_path / "list.yaml"
+    bad_path.write_text("- item1\n- item2\n", encoding="utf-8")
+    result = runner.invoke(app, ["stack", "plan", str(bad_path)])
+    assert result.exit_code == 1
+    assert "mapping" in result.output

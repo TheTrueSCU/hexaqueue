@@ -87,6 +87,7 @@ Usage: hq [OPTIONS] COMMAND [ARGS]...
 │ node        Inspect worker nodes and establish administrative bastion        │
 │             sessions                                                         │
 │ server      Manage Hexaqueue central scheduler and HTTP/ASGI API server      │
+│ stack       Validate, diff, and plan declarative multi-CSP Hexaqueue stacks. │
 │ mcp         Manage and run Hexaqueue Model Context Protocol (MCP) server     │
 │ scanner     Malware inspection, antivirus verification, and quarantine       │
 │             daemon                                                           │
@@ -2640,6 +2641,67 @@ Usage: hq server start [OPTIONS]
 │ --workers     -w              <int>   Number of worker processes             │
 │ --reload                      <bool>  Enable auto-reload on code changes     │
 │ --help                        <bool>  Show this message and exit.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `hq stack`
+
+```text
+Usage: hq stack [OPTIONS] COMMAND [ARGS]...
+
+ Validate, diff, and plan declarative multi-CSP Hexaqueue stacks.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ plan  Validate a stack manifest, compute diffs, and render tfvars/diagrams.  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq stack plan`
+
+```text
+Usage: hq stack plan [OPTIONS] {manifest_path}
+
+ Validate a stack manifest, compute diffs, and render tfvars/diagrams.
+
+ Args:
+     manifest_path: Target topology manifest YAML/JSON path.
+     diff_base: Optional baseline manifest path for diffing.
+     provider: Optional CSP filter for rendered OpenTofu variables.
+     tfvars_out: Optional output path for `.tfvars` or `.tfvars.json`.
+     diagram: Optional output path for SVG, PNG, or Mermaid diagram.
+     mermaid_out: Optional output path for Mermaid diff source.
+     output_format: Console output format (``table`` or ``json``).
+
+ Raises:
+     typer.Exit: With exit code 1 if manifest validation fails or PNG
+         rendering is requested without Graphviz/``diagrams``.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│ *    manifest_path      <path>  Path to declarative stack topology manifest  │
+│                                 (YAML or JSON).                              │
+│                                 [required]                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --diff               <path>                      Baseline topology manifest  │
+│                                                  to diff against.            │
+│ --provider           <AWS|AZURE|GCP|LOCAL|OCI|O  Optional CSP filter when    │
+│                      NPREM>                      rendering OpenTofu          │
+│                                                  variables.                  │
+│ --tfvars-out         <path>                      Write OpenTofu variables to │
+│                                                  a .tfvars or .tfvars.json   │
+│                                                  file.                       │
+│ --diagram            <path>                      Write topology diagram      │
+│                                                  (extension controls format: │
+│                                                  .svg, .png, .mmd).          │
+│ --mermaid-out        <path>                      Write Mermaid flowchart     │
+│                                                  diff source to a file.      │
+│ --format             <str>                       Output format: table or     │
+│                                                  json.                       │
+│                                                  [default: table]            │
+│ --help               <bool>                      Show this message and exit. │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
