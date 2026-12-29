@@ -97,3 +97,12 @@ Hexaqueue features modular operational roles and granular interface toggles, all
 - [**Distributed Pytest Execution & Slicing Guide**](guides/pytest-distributed-execution.md): Distributed test execution, intelligent test suite slicing, and multi-cloud free-tier bursting with `pytest-hexaqueue` (used in place of or alongside `pytest-xdist`).
 - [**Authentication & Secrets Governance Guide**](guides/authentication-and-secrets.md): Plane separation (control-plane vs compute-plane), multi-tier credential resolution hierarchy, local `.env` and `.env.local` discovery, and keyless GitHub Actions OIDC Workload Identity Federation (WIF).
 - [**RBAC Roles, Permissions & Authorization Matrix**](guides/rbac-roles-and-permissions.md): Canonical `Role(IntFlag)` bitmask hierarchy, 54 dot-notation permissions, scoped bot/API tokens, `csp.inspect_native` DTO redaction, and full CQRS/API/CLI/Dashboard mapping.
+
+---
+
+## 🌐 Hexa Ecosystem
+
+- [**Ecosystem Architecture**](ecosystem.md) — Canonical Four Pillars topology across `hexastack`, `hexaqueue`, `hexaflow`, and `hexaqual`.
+- [**hexastack**](https://github.com/TheTrueSCU/hexastack) — Core hexagonal architecture, CQRS, auth, events, FastAPI, and NiceGUI foundations powering Hexaqueue.
+- [**hexaflow**](https://github.com/TheTrueSCU/hexaflow) — Zero-daemon in-process workflow DAG engine integrated via `hexaqueue-workflow`.
+- [**hexaqual**](https://github.com/TheTrueSCU/hexaqual) — Quality gates, mutation offloading, E2E duration caches, and scheduled audit/triage workflows.

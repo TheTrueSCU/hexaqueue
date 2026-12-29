@@ -1,5 +1,7 @@
 # GitHub Action: Setup Hexaqueue Cloud Mesh
 
+> Looking for the self-hosted dynamic runner autoscaler instead? See [**GitHub Actions Dynamic Runner Autoscaler Guide**](github-actions-runner.md).
+
 `TheTrueSCU/hexaqueue` provides a first-party GitHub Action (`action.yml`) for zero-trust SSH tunneling, `$RUNNER_TEMP` credential hydration, and automatic `post:` lifecycle cleanup.
 
 ## Minimal Permissions
@@ -12,7 +14,7 @@ permissions:
 ## Version Pinning Guidance
 
 - **Floating major tag** (recommended for automatic patch/minor fixes): `uses: TheTrueSCU/hexaqueue@v0` (or `@v1` once `1.0.0` is tagged).
-- **Immutable commit SHA** (recommended for high-assurance supply-chain pinning): `uses: TheTrueSCU/hexaqueue@738b998d497b6bda13b0676a1f4d3812dfc907f1 # v0.15.0`.
+- **Immutable commit SHA** (recommended for high-assurance supply-chain pinning): `uses: TheTrueSCU/hexaqueue@d53f8ac76f32fe1b882ab6a1b8d718d41d02966e # v0.18.0`.
 
 ## Inputs & Outputs
 

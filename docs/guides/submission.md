@@ -1,6 +1,8 @@
 # HPC Workload Batch Submission & Streaming Logs Guide
 
 > How to author declarative workloads, execute multi-job pipelines on Hexaqueue, and inspect real-time streaming execution telemetry.
+>
+> For execution modalities (`pytest-hexaqueue` slicing, mutation offloading, and programmatic APIs), see [**Workload Submission & Execution Guide**](workload-submission.md).
 
 ---
 

@@ -2,6 +2,8 @@
 
 This guide describes how to submit workloads, offload test suites, and execute parallel mutation testing jobs against a Hexaqueue cluster.
 
+> For declarative YAML batch authoring and real-time streaming logs, see [**HPC Workload Batch Submission & Streaming Logs Guide**](submission.md).
+
 ---
 
 ## 1. Workload Submission Modalities

@@ -1,6 +1,8 @@
 # GitHub Actions Dynamic Runner Autoscaler Guide
 
 > High-performance, cost-effective self-hosted GitHub Actions runner autoscaler with zero-trust single-job isolation and dynamic hardware claims.
+>
+> Looking for the zero-trust SSH mesh setup `action.yml` instead? See [**GitHub Action: Setup Hexaqueue Cloud Mesh**](github-action.md).
 
 ---
 
