@@ -1,12 +1,16 @@
 """Unit tests for GcpManagedInstanceGroupAdapter."""
 
+import logging
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import SecretStr
 
 from hexaqueue_core.domain.config import CspProvider
+from hexaqueue_core.domain.credentials import GcpCredentialsConfig
 from hexaqueue_core.domain.exceptions import HexaqueueError
 from hexaqueue_core.domain.pool import InstancePoolState, PoolScaleRequest
+from hexaqueue_server.adapters.cloud import gcp as gcp_mod
 from hexaqueue_server.adapters.cloud.gcp import (
     GcpInstancePoolAdapter,
     GcpManagedInstanceGroupAdapter,
@@ -190,3 +194,104 @@ async def test_gcp_instance_pool_with_client_start_stop() -> None:
         zone="us-west1-b",
         instance="hq-gcp-e2-micro",
     )
+
+
+def test_from_credentials_service_account_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify service_account_file is passed explicitly to the compute client."""
+    fake_creds = object()
+    fake_client = object()
+    mock_sa_mod = MagicMock()
+    mock_sa_mod.Credentials.from_service_account_file.return_value = fake_creds
+    mock_compute_mod = MagicMock()
+    mock_compute_mod.InstanceGroupManagersClient.return_value = fake_client
+
+    def fake_opt_dep(name: str) -> MagicMock | None:
+        if name == "google.cloud.compute_v1":
+            return mock_compute_mod
+        if name == "google.oauth2.service_account":
+            return mock_sa_mod
+        return None
+
+    monkeypatch.setattr(gcp_mod, "optional_dependency", fake_opt_dep)
+    creds = GcpCredentialsConfig(
+        project_id="hexaqueue-gcp-poc",
+        zone="us-west4-a",
+        service_account_file="/tmp/fake-sa.json",
+    )
+    adapter = GcpManagedInstanceGroupAdapter.from_credentials(credentials=creds)
+
+    mock_sa_mod.Credentials.from_service_account_file.assert_called_once_with(
+        "/tmp/fake-sa.json"
+    )
+    mock_compute_mod.InstanceGroupManagersClient.assert_called_once_with(
+        credentials=fake_creds
+    )
+    attached = adapter._client is fake_client
+    assert attached is True
+
+
+def test_from_credentials_service_account_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify inline service_account_json is parsed and passed to the client."""
+    fake_creds = object()
+    fake_client = object()
+    mock_sa_mod = MagicMock()
+    mock_sa_mod.Credentials.from_service_account_info.return_value = fake_creds
+    mock_compute_mod = MagicMock()
+    mock_compute_mod.InstancesClient.return_value = fake_client
+
+    def fake_opt_dep(name: str) -> MagicMock | None:
+        if name == "google.cloud.compute_v1":
+            return mock_compute_mod
+        if name == "google.oauth2.service_account":
+            return mock_sa_mod
+        return None
+
+    monkeypatch.setattr(gcp_mod, "optional_dependency", fake_opt_dep)
+    creds = GcpCredentialsConfig(
+        project_id="hexaqueue-gcp-poc",
+        zone="us-west4-a",
+        service_account_json=SecretStr('{"type":"service_account","project_id":"p"}'),
+    )
+    adapter = GcpInstancePoolAdapter.from_credentials(credentials=creds)
+
+    mock_sa_mod.Credentials.from_service_account_info.assert_called_once_with(
+        {"type": "service_account", "project_id": "p"}
+    )
+    mock_compute_mod.InstancesClient.assert_called_once_with(credentials=fake_creds)
+    attached = adapter._client is fake_client
+    assert attached is True
+
+
+def test_from_credentials_adc_and_warning_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify ADC fallback succeeds and client init errors log a warning."""
+    fake_client = object()
+    mock_compute_mod = MagicMock()
+    mock_compute_mod.InstanceGroupManagersClient.return_value = fake_client
+    monkeypatch.setattr(
+        gcp_mod,
+        "optional_dependency",
+        lambda name: mock_compute_mod if name == "google.cloud.compute_v1" else None,
+    )
+
+    creds = GcpCredentialsConfig(
+        project_id="hexaqueue-gcp-poc",
+        zone="us-west4-a",
+        use_workload_identity=True,
+    )
+    adapter = GcpManagedInstanceGroupAdapter.from_credentials(credentials=creds)
+    mock_compute_mod.InstanceGroupManagersClient.assert_called_once_with()
+    attached = adapter._client is fake_client
+    assert attached is True
+
+    mock_compute_mod.InstanceGroupManagersClient.side_effect = RuntimeError("boom")
+    with caplog.at_level(logging.WARNING, logger=gcp_mod.__name__):
+        fallback_adapter = GcpManagedInstanceGroupAdapter.from_credentials(
+            credentials=creds
+        )
+
+    is_none = fallback_adapter._client is None
+    assert is_none is True
+    assert "Failed to initialize GCP compute client" in caplog.text
