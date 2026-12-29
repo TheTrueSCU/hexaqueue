@@ -77,3 +77,42 @@ def test_generate_cluster_topology_svg_groups_oci_and_local() -> None:
     assert "Local Workstations" in decoded
     assert "baseline-controller-01" in decoded
     assert "frank-laptop" in decoded
+
+
+def test_generate_cluster_topology_svg_gcp_provisioning_in_gcp_box() -> None:
+    """Verify GCP desired_nodes renders provisioning ghost in the GCP box, not OCI."""
+    from hexaqueue_core.domain.config import CspProvider
+    from hexaqueue_core.domain.pool import ClusterScalingSnapshot, InstancePoolState
+
+    scaling = ClusterScalingSnapshot(
+        pool_id="oci-pool-1",
+        pool_states={
+            "oci-pool-1": InstancePoolState(
+                pool_id="oci-pool-1",
+                provider=CspProvider.OCI,
+                min_nodes=0,
+                max_nodes=2,
+                desired_nodes=0,
+                current_nodes=0,
+            ),
+            "hq-gcp-worker-pool": InstancePoolState(
+                pool_id="hq-gcp-worker-pool",
+                provider=CspProvider.GCP,
+                min_nodes=0,
+                max_nodes=2,
+                desired_nodes=1,
+                current_nodes=0,
+            ),
+        },
+        scaling_status="SCALING_UP",
+    )
+    svg = generate_cluster_topology_svg(
+        [_pulse("baseline-controller-01")],
+        scaling=scaling,
+        force_refresh=True,
+    )
+    decoded = html.unescape(svg)
+    assert "Google Cloud (GCP) (0/1)" in decoded
+    assert "gcp-provisioning-1 [PROVISIONING]" in decoded
+    assert "Burst Worker Pool (0/0)" in decoded
+    assert "Burst Worker Pool (0/1)" not in decoded

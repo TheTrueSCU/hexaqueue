@@ -707,6 +707,11 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             if reclaimed:
                 self._condition.notify_all()
 
+        if reclaimed and self._lease_store is not None:
+            for l_id in reclaimed:
+                with contextlib.suppress(Exception):
+                    await self._lease_store.delete_active_lease(l_id)
+
         if reclaimed_job_ids and self._controller is not None:
             mark_pending = getattr(self._controller, "mark_job_pending", None)
             if callable(mark_pending):

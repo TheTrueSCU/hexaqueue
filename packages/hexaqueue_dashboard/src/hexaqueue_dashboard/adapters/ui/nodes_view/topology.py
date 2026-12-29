@@ -425,19 +425,62 @@ def _group_topology_nodes(
     return baseline_nodes, oci_pool_nodes, other_cloud_pools, local_by_tier
 
 
+def _desired_nodes_by_provider(
+    scaling: ClusterScalingSnapshot | None,
+) -> dict[str, int]:
+    """Return desired burst-node counts keyed by normalized provider name."""
+    if scaling is None:
+        return {}
+    counts: dict[str, int] = {}
+    if scaling.pool_states:
+        for state in scaling.pool_states.values():
+            prov = str(state.provider.value).casefold()
+            counts[prov] = counts.get(prov, 0) + max(0, int(state.desired_nodes))
+        return counts
+    if scaling.pool_state is not None:
+        prov = str(scaling.pool_state.provider.value).casefold()
+        counts[prov] = max(0, int(scaling.pool_state.desired_nodes))
+        return counts
+    return {}
+
+
 def _render_other_cloud_and_local(
     controller: Any,
     other_cloud_pools: dict[str, list[NodeTelemetryPulse]],
     local_by_tier: dict[str, list[NodeTelemetryPulse]],
+    *,
+    desired_by_provider: dict[str, int] | None = None,
+    scaling: ClusterScalingSnapshot | None = None,
 ) -> None:
     """Render non-OCI CSP bounding boxes and the Local Workstations cluster."""
-    for prov_key in sorted(other_cloud_pools):
-        prov_nodes = sorted(other_cloud_pools[prov_key], key=lambda n: n.worker_id)
+    desired_map = desired_by_provider or {}
+    prov_keys = sorted(
+        set(other_cloud_pools)
+        | {k for k, v in desired_map.items() if k != "oci" and v > 0}
+    )
+    for prov_key in prov_keys:
+        prov_nodes = sorted(
+            other_cloud_pools.get(prov_key, []), key=lambda n: n.worker_id
+        )
+        desired_for_prov = desired_map.get(prov_key, 0)
+        missing_count = max(0, desired_for_prov - len(prov_nodes))
         icon_cls = get_csp_icon(prov_key, "compute")
         box_label = _PROVIDER_LABELS.get(prov_key, prov_key.upper())
-        with Cluster(f"{box_label} ({len(prov_nodes)})"):
+        cluster_label = (
+            f"{box_label} ({len(prov_nodes)}/{desired_for_prov})"
+            if desired_for_prov > 0
+            else f"{box_label} ({len(prov_nodes)})"
+        )
+        with Cluster(cluster_label):
             for pulse in prov_nodes:
                 controller >> icon_cls(pulse.worker_id)
+            for idx in range(missing_count):
+                suffix = (
+                    " [STALLED]"
+                    if scaling is not None and scaling.scaling_status == "STALLED"
+                    else " [PROVISIONING]"
+                )
+                controller >> icon_cls(f"{prov_key}-provisioning-{idx + 1}{suffix}")
 
     if any(local_by_tier.values()):
         with Cluster(_PROVIDER_LABELS["local"]):
@@ -503,6 +546,13 @@ def generate_cluster_topology_svg(
                 baseline_nodes, oci_pool_nodes, other_cloud_pools, local_by_tier = (
                     _group_topology_nodes(nodes)
                 )
+                desired_by_provider = _desired_nodes_by_provider(scaling)
+                oci_desired = desired_by_provider.get("oci", 0)
+                has_oci_pool = bool(
+                    oci_pool_nodes
+                    or "oci" in desired_by_provider
+                    or (has_pool and not desired_by_provider)
+                )
 
                 with Cluster(_PROVIDER_LABELS["oci"]):
                     controller = get_csp_icon("oci", "compute")(
@@ -519,18 +569,22 @@ def generate_cluster_topology_svg(
                                 controller >> get_csp_icon("oci", "compute")(
                                     pulse.worker_id
                                 )
-                    if oci_pool_nodes or has_pool:
+                    if oci_pool_nodes or has_oci_pool:
                         _render_burst_pool_cluster(
                             controller,
                             oci_pool_nodes,
-                            has_pool=has_pool,
-                            desired_nodes=desired_nodes,
+                            has_pool=has_oci_pool,
+                            desired_nodes=oci_desired,
                             circuit_state=circuit_state,
                             scaling=scaling,
                         )
 
                 _render_other_cloud_and_local(
-                    controller, other_cloud_pools, local_by_tier
+                    controller,
+                    other_cloud_pools,
+                    local_by_tier,
+                    desired_by_provider=desired_by_provider,
+                    scaling=scaling,
                 )
 
             svg_path = Path(f"{out_base}.svg")
