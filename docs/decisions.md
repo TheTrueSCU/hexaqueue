@@ -338,8 +338,8 @@ Running burst workers solely on OCI leaves the cluster exposed to regional capac
    - GCP spillover workers fetch/upload collateral artifacts over short-lived presigned/signed HTTPS URLs issued by the OCI controller rather than holding static OCI API keys.
 3. **Provider-Native Identity & Least Privilege**:
    - OCI workers authenticate via instance principal dynamic group (`hq-worker-dg`); GCP workers run under a dedicated least-privilege service account (`hq-gcp-worker`) with no project-wide owner/editor roles.
-4. **Shared OpenTofu Contract & Per-Cloud Bootstrap Templates**:
-   - `deploy/tofu/gcp/` mirrors `deploy/tofu/oci/`'s key output names (`worker_instance_pool_id`, `worker_private_subnet_id`, `collateral_bucket_name`) while keeping a dedicated `deploy/tofu/gcp/templates/worker_bootstrap.sh` (leaving the proven OCI template untouched).
+4. **Shared OpenTofu Contract & Generalized Bootstrap Template**:
+   - `deploy/tofu/gcp/` mirrors `deploy/tofu/oci/`'s key output names (`worker_instance_pool_id`, `worker_private_subnet_id`, `collateral_bucket_name`) and consumes the shared `deploy/tofu/templates/worker_bootstrap.sh` (`cloud_provider = "gcp" | "oci"`). The proven `deploy/tofu/oci/templates/worker_bootstrap.sh` remains untouched until GCP is verified live.
 5. **Gated Spillover & Trace Propagation**:
    - Spillover activation is controlled via OpenFeature / pool priority configuration (`CspProvider`), with distributed traces propagated end-to-end via `hexastack_otel` ambient context headers across controller → GCP worker HTTP/SSE calls.
 

@@ -4,7 +4,12 @@ set -euo pipefail
 export HOME=/root
 export DEBIAN_FRONTEND=noninteractive
 
-echo "==> Bootstrapping Hexaqueue GCP Spillover Worker node..."
+# OpenTofu templatefile() substitutes cloud_provider, controller_ip, controller_port,
+# worker_ocpus, worker_memory_mb, tailscale_auth_key, and oci_logging_enabled at render time.
+# shellcheck disable=SC2154
+CLOUD_PROVIDER="${cloud_provider}"
+
+echo "==> Bootstrapping Hexaqueue Worker node (provider=$CLOUD_PROVIDER)..."
 
 # Install uv (SHA-256 verified) if missing
 if ! command -v uv &>/dev/null; then
@@ -57,10 +62,22 @@ if [ -n "${tailscale_auth_key}" ]; then
   tailscale up --authkey="${tailscale_auth_key}" --advertise-tags=tag:hq-worker --accept-routes --ssh=false || true
 fi
 
-# Resolve GCP private IP from metadata server
+# Resolve private IP from provider metadata server
 mkdir -p /etc/hexaqueue
-PRIVATE_IP=$(curl -sf -H "Metadata-Flavor: Google" \
-  http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/ip || true)
+case "$CLOUD_PROVIDER" in
+  gcp)
+    PRIVATE_IP=$(curl -sf -H "Metadata-Flavor: Google" \
+      http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/ip || true)
+    ;;
+  oci)
+    PRIVATE_IP=$(curl -sf -H "Authorization: Bearer Oracle" \
+      http://169.254.169.254/opc/v2/vnics/ | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d[0].get("privateIp", "") if d else "")' || true)
+    ;;
+  *)
+    PRIVATE_IP=$(hostname -I | awk '{print $1}' || true)
+    ;;
+esac
+
 WORKER_HOSTNAME=$(hostname)
 IP_SUFFIX="$${PRIVATE_IP//./-}"
 if [ -n "$IP_SUFFIX" ]; then
@@ -69,13 +86,12 @@ else
   WORKER_ID="$WORKER_HOSTNAME-$(date +%s)"
 fi
 
-# OpenTofu templatefile() substitutes controller_ip, controller_port, worker_ocpus, worker_memory_mb at render time.
 # shellcheck disable=SC2154
 cat <<EOF > /etc/hexaqueue/worker.env
 HEXAQUEUE_CONTROLLER_URL=http://${controller_ip}:${controller_port}
 HEXAQUEUE_WORKER_ID=$WORKER_ID
 HEXAQUEUE_WORKER_IP=$PRIVATE_IP
-HEXAQUEUE_WORKER_PROVIDER=gcp
+HEXAQUEUE_WORKER_PROVIDER=$CLOUD_PROVIDER
 HEXAQUEUE_WORKER_OCPUS=${worker_ocpus}
 HEXAQUEUE_WORKER_MEMORY_MB=${worker_memory_mb}
 HEXAQUEUE_AGENT_IDLE_TIMEOUT=900.0
@@ -85,7 +101,7 @@ EOF
 # Create and enable systemd service for worker agent
 cat <<EOF > /etc/systemd/system/hexaqueue-worker.service
 [Unit]
-Description=Hexaqueue GCP Spillover Worker Agent
+Description=Hexaqueue Burst Worker Agent ($CLOUD_PROVIDER)
 After=network-online.target
 Wants=network-online.target
 
@@ -105,4 +121,48 @@ EOF
 systemctl daemon-reload
 systemctl enable --now hexaqueue-worker.service
 
-echo "==> Hexaqueue GCP worker bootstrap complete. Service active."
+# Optional OCI Unified Monitoring Agent log shipper (for when OCI adopts this template)
+# shellcheck disable=SC2154
+if [ "${oci_logging_enabled}" = "true" ]; then
+  echo "==> Configuring filtered worker journal shipper for OCI Logging..."
+  touch /var/log/hexaqueue-worker.log
+  chmod 0640 /var/log/hexaqueue-worker.log
+
+  cat <<'EOF' > /etc/systemd/system/hexaqueue-worker-log-shipper.service
+[Unit]
+Description=Filter hexaqueue-worker INFO+ journald entries to /var/log/hexaqueue-worker.log for OCI Logging
+After=hexaqueue-worker.service
+PartOf=hexaqueue-worker.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'exec /usr/bin/journalctl -u hexaqueue-worker.service -p info -f --no-pager -o short-iso >> /var/log/hexaqueue-worker.log'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  cat <<'EOF' > /etc/logrotate.d/hexaqueue-worker
+/var/log/hexaqueue-worker.log {
+    daily
+    rotate 3
+    maxsize 50M
+    missingok
+    notifempty
+    copytruncate
+}
+EOF
+
+  systemctl daemon-reload
+  systemctl enable --now hexaqueue-worker-log-shipper.service
+
+  if systemctl list-unit-files | grep -q '^snap.oracle-cloud-agent.oracle-cloud-agent.service'; then
+    systemctl enable --now snap.oracle-cloud-agent.oracle-cloud-agent.service || true
+  elif systemctl list-unit-files | grep -q '^oracle-cloud-agent.service'; then
+    systemctl enable --now oracle-cloud-agent.service || true
+  fi
+fi
+
+echo "==> Hexaqueue worker bootstrap complete (provider=$CLOUD_PROVIDER). Service active."

@@ -35,12 +35,14 @@ resource "google_compute_instance_template" "worker_template" {
     block-project-ssh-keys = "true"
   }
 
-  metadata_startup_script = templatefile("${path.module}/templates/worker_bootstrap.sh", {
-    controller_ip      = var.controller_ip
-    controller_port    = var.controller_port
-    worker_ocpus       = var.worker_ocpus
-    worker_memory_mb   = var.worker_memory_gbs * 1024
-    tailscale_auth_key = var.tailscale_auth_key
+  metadata_startup_script = templatefile("${path.module}/../templates/worker_bootstrap.sh", {
+    cloud_provider      = "gcp"
+    controller_ip       = var.controller_ip
+    controller_port     = var.controller_port
+    worker_ocpus        = var.worker_ocpus
+    worker_memory_mb    = var.worker_memory_gbs * 1024
+    tailscale_auth_key  = var.tailscale_auth_key
+    oci_logging_enabled = false
   })
 
   lifecycle {
