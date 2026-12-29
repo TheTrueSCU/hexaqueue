@@ -10,9 +10,21 @@ from pathlib import Path
 from typing import Any
 
 from diagrams import Cluster, Diagram
-from diagrams.oci.compute import VM
-from diagrams.oci.database import Autonomous
-from diagrams.oci.storage import ObjectStorage
+from diagrams.aws import compute as aws_compute
+from diagrams.aws import database as aws_db
+from diagrams.aws import storage as aws_storage
+from diagrams.azure import compute as azure_compute
+from diagrams.azure import database as azure_db
+from diagrams.azure import storage as azure_storage
+from diagrams.gcp import compute as gcp_compute
+from diagrams.gcp import database as gcp_db
+from diagrams.gcp import storage as gcp_storage
+from diagrams.oci import compute as oci_compute
+from diagrams.oci import database as oci_db
+from diagrams.oci import storage as oci_storage
+from diagrams.onprem import client as onprem_client
+from diagrams.onprem import compute as onprem_compute
+from diagrams.onprem import database as onprem_db
 from hexastack_core.adapters.logging import get_logger
 
 from hexaqueue_core.domain.job import JobSpec
@@ -26,7 +38,61 @@ from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 _logger = get_logger(__name__)
 _TOPOLOGY_SVG_CACHE: dict[tuple[str, ...], str] = {}
 
-_TOPOLOGY_SVG_CACHE: dict[tuple[str, ...], str] = {}
+_CSP_COMPONENT_ICONS: dict[tuple[str, str], type[Any]] = {
+    ("oci", "compute"): oci_compute.VM,
+    ("oci", "database"): oci_db.Autonomous,
+    ("oci", "storage"): oci_storage.ObjectStorage,
+    ("gcp", "compute"): gcp_compute.ComputeEngine,
+    ("gcp", "database"): gcp_db.SQL,
+    ("gcp", "storage"): gcp_storage.GCS,
+    ("aws", "compute"): aws_compute.EC2,
+    ("aws", "database"): aws_db.RDS,
+    ("aws", "storage"): aws_storage.S3,
+    ("azure", "compute"): azure_compute.VM,
+    ("azure", "database"): azure_db.SQLDatabases,
+    ("azure", "storage"): azure_storage.BlobStorage,
+    ("local", "compute"): onprem_client.Client,
+    ("local", "database"): onprem_db.PostgreSQL,
+    ("local", "storage"): onprem_compute.Server,
+}
+
+_KNOWN_PROVIDERS: frozenset[str] = frozenset({p for p, _ in _CSP_COMPONENT_ICONS})
+
+_PROVIDER_LABELS: dict[str, str] = {
+    "oci": "Oracle Cloud (OCI)",
+    "gcp": "Google Cloud (GCP)",
+    "aws": "Amazon Web Services (AWS)",
+    "azure": "Microsoft Azure",
+    "local": "Local Workstations",
+}
+
+
+def get_csp_icon(provider: str, component: str = "compute") -> type[Any]:
+    """Return the native ``diagrams`` icon class for a ``(provider, component)`` pair.
+
+    Args:
+        provider: Provider identifier (``oci``, ``gcp``, ``aws``, ``azure``, ``local``).
+        component: Logical role (``compute``, ``database``, ``storage``).
+
+    Returns:
+        ``diagrams`` node class for rendering, falling back to OCI's icon for
+        that component (or ``oci_compute.VM``) when an unknown pair is requested.
+
+    Notes/Architectural Intent:
+        Centralizes CSP iconography across compute, database, and storage so
+        both the Dashboard topology and ``hq stack plan --diagram`` (#182) share
+        one provider-neutral lookup table.
+    """
+    norm_provider = provider.strip().lower()
+    if norm_provider in ("onprem", "on_prem", "workstation"):
+        norm_provider = "local"
+    norm_component = component.strip().lower()
+    return (
+        _CSP_COMPONENT_ICONS.get((norm_provider, norm_component))
+        or _CSP_COMPONENT_ICONS.get(("oci", norm_component))
+        or oci_compute.VM
+    )
+
 
 _IMAGE_HREF_RE = re.compile(r'(xlink:href|href)="([^"]+\.png)"')
 
@@ -91,6 +157,42 @@ def _classify_local_tier(pulse: NodeTelemetryPulse) -> str | None:
     if is_workstation:
         return raw_tier if raw_tier in ("PERSONAL", "TEAM", "SHARED") else "PERSONAL"
     return None
+
+
+def _resolve_node_provider(pulse: NodeTelemetryPulse) -> str:
+    """Resolve normalized provider key (``oci``, ``gcp``, ``aws``, ``azure``, ``local``).
+
+    Args:
+        pulse: Worker node telemetry pulse carrying optional provider/labels metadata.
+
+    Returns:
+        Lowercase provider key matching ``_PROVIDER_COMPUTE_ICONS``.
+
+    Notes/Architectural Intent:
+        Classifies workstation nodes joined via ``hq node join`` as ``local`` so
+        they render with on-prem workstation iconography inside a dedicated
+        bounding box rather than inheriting OCI VM icons.
+    """
+    if _classify_local_tier(pulse) is not None:
+        return "local"
+    labels = getattr(pulse, "labels", None) or {}
+    if not isinstance(labels, dict):
+        labels = {}
+    raw = (
+        str(
+            getattr(pulse, "provider", "")
+            or labels.get("provider", "")
+            or labels.get("csp", "")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    if raw in ("onprem", "on_prem", "workstation", "local"):
+        return "local"
+    if raw in _KNOWN_PROVIDERS:
+        return raw
+    return "oci"
 
 
 def _append_fallback_local_tiers(
@@ -265,7 +367,8 @@ def _render_burst_pool_cluster(
     )
     with Cluster(cluster_title):
         for pulse in pool_nodes:
-            controller >> VM(pulse.worker_id)
+            provider = _resolve_node_provider(pulse)
+            controller >> get_csp_icon(provider, "compute")(pulse.worker_id)
         missing_count = max(0, desired_nodes - len(pool_nodes))
         for idx in range(missing_count):
             suffix = (
@@ -273,9 +376,68 @@ def _render_burst_pool_cluster(
                 if scaling is not None and scaling.scaling_status == "STALLED"
                 else " [PROVISIONING]"
             )
-            controller >> VM(f"provisioning-{idx + 1}{suffix}")
+            controller >> oci_compute.VM(f"provisioning-{idx + 1}{suffix}")
         if not pool_nodes and missing_count == 0 and has_pool:
-            controller >> VM("Scale-to-zero\n(0 nodes)")
+            controller >> oci_compute.VM("Scale-to-zero\n(0 nodes)")
+
+
+def _group_topology_nodes(
+    nodes: list[NodeTelemetryPulse],
+) -> tuple[
+    list[NodeTelemetryPulse],
+    list[NodeTelemetryPulse],
+    dict[str, list[NodeTelemetryPulse]],
+    dict[str, list[NodeTelemetryPulse]],
+]:
+    """Group telemetry nodes into baseline, OCI pool, other-CSP pools, and local tiers."""
+    local_by_tier: dict[str, list[NodeTelemetryPulse]] = {
+        "PERSONAL": [],
+        "TEAM": [],
+        "SHARED": [],
+    }
+    baseline_nodes: list[NodeTelemetryPulse] = []
+    oci_pool_nodes: list[NodeTelemetryPulse] = []
+    other_cloud_pools: dict[str, list[NodeTelemetryPulse]] = {}
+    for pulse in nodes:
+        local_tier = _classify_local_tier(pulse)
+        if local_tier is not None:
+            local_by_tier[local_tier].append(pulse)
+        elif _is_baseline_worker(pulse.worker_id):
+            baseline_nodes.append(pulse)
+        else:
+            provider = _resolve_node_provider(pulse)
+            if provider == "oci":
+                oci_pool_nodes.append(pulse)
+            else:
+                other_cloud_pools.setdefault(provider, []).append(pulse)
+    baseline_nodes.sort(key=lambda n: n.worker_id)
+    oci_pool_nodes.sort(key=lambda n: n.worker_id)
+    return baseline_nodes, oci_pool_nodes, other_cloud_pools, local_by_tier
+
+
+def _render_other_cloud_and_local(
+    controller: Any,
+    other_cloud_pools: dict[str, list[NodeTelemetryPulse]],
+    local_by_tier: dict[str, list[NodeTelemetryPulse]],
+) -> None:
+    """Render non-OCI CSP bounding boxes and the Local Workstations cluster."""
+    for prov_key in sorted(other_cloud_pools):
+        prov_nodes = sorted(other_cloud_pools[prov_key], key=lambda n: n.worker_id)
+        icon_cls = get_csp_icon(prov_key, "compute")
+        box_label = _PROVIDER_LABELS.get(prov_key, prov_key.upper())
+        with Cluster(f"{box_label} ({len(prov_nodes)})"):
+            for pulse in prov_nodes:
+                controller >> icon_cls(pulse.worker_id)
+
+    if any(local_by_tier.values()):
+        with Cluster(_PROVIDER_LABELS["local"]):
+            for tier_name, tier_nodes in local_by_tier.items():
+                if not tier_nodes:
+                    continue
+                tier_nodes.sort(key=lambda n: n.worker_id)
+                with Cluster(f"{tier_name.title()} ({len(tier_nodes)})"):
+                    for pulse in tier_nodes:
+                        controller >> get_csp_icon("local", "compute")(pulse.worker_id)
 
 
 def generate_cluster_topology_svg(
@@ -308,7 +470,7 @@ def generate_cluster_topology_svg(
     )
     cache_key = (
         *sorted(
-            f"{pulse.worker_id}:{_classify_local_tier(pulse) or 'cloud'}"
+            f"{pulse.worker_id}:{_resolve_node_provider(pulse)}:{_classify_local_tier(pulse) or 'cloud'}"
             for pulse in nodes
         ),
         f"pool:{pool_state_label}",
@@ -328,49 +490,38 @@ def generate_cluster_topology_svg(
                 show=False,
                 direction="LR",
             ):
-                controller = VM("Controller\n(hexaqueue-server)")
-                adb = Autonomous("Oracle ADB\n(hexaqueue_tp)")
-                cas = ObjectStorage("Collateral CAS\n(OCI Bucket)")
-                controller >> adb
-                controller >> cas
+                baseline_nodes, oci_pool_nodes, other_cloud_pools, local_by_tier = (
+                    _group_topology_nodes(nodes)
+                )
 
-                local_by_tier: dict[str, list[NodeTelemetryPulse]] = {
-                    "PERSONAL": [],
-                    "TEAM": [],
-                    "SHARED": [],
-                }
-                baseline_nodes: list[NodeTelemetryPulse] = []
-                pool_nodes: list[NodeTelemetryPulse] = []
-                for p in nodes:
-                    lt = _classify_local_tier(p)
-                    if lt is not None:
-                        local_by_tier[lt].append(p)
-                    elif _is_baseline_worker(p.worker_id):
-                        baseline_nodes.append(p)
-                    else:
-                        pool_nodes.append(p)
-                baseline_nodes.sort(key=lambda n: n.worker_id)
-                pool_nodes.sort(key=lambda n: n.worker_id)
-                if baseline_nodes:
-                    with Cluster(f"Baseline Workers ({len(baseline_nodes)})"):
-                        for pulse in baseline_nodes:
-                            controller >> VM(pulse.worker_id)
-                if pool_nodes or has_pool:
-                    _render_burst_pool_cluster(
-                        controller,
-                        pool_nodes,
-                        has_pool=has_pool,
-                        desired_nodes=desired_nodes,
-                        circuit_state=circuit_state,
-                        scaling=scaling,
+                with Cluster(_PROVIDER_LABELS["oci"]):
+                    controller = get_csp_icon("oci", "compute")(
+                        "Controller\n(hexaqueue-server)"
                     )
-                for tier_name, tier_nodes in local_by_tier.items():
-                    if not tier_nodes:
-                        continue
-                    tier_nodes.sort(key=lambda n: n.worker_id)
-                    with Cluster(f"Local {tier_name.title()} ({len(tier_nodes)})"):
-                        for pulse in tier_nodes:
-                            controller >> VM(pulse.worker_id)
+                    adb = get_csp_icon("oci", "database")("Oracle ADB\n(hexaqueue_tp)")
+                    cas = get_csp_icon("oci", "storage")("Collateral CAS\n(OCI Bucket)")
+                    controller >> adb
+                    controller >> cas
+
+                    if baseline_nodes:
+                        with Cluster(f"Baseline Workers ({len(baseline_nodes)})"):
+                            for pulse in baseline_nodes:
+                                controller >> get_csp_icon("oci", "compute")(
+                                    pulse.worker_id
+                                )
+                    if oci_pool_nodes or has_pool:
+                        _render_burst_pool_cluster(
+                            controller,
+                            oci_pool_nodes,
+                            has_pool=has_pool,
+                            desired_nodes=desired_nodes,
+                            circuit_state=circuit_state,
+                            scaling=scaling,
+                        )
+
+                _render_other_cloud_and_local(
+                    controller, other_cloud_pools, local_by_tier
+                )
 
             svg_path = Path(f"{out_base}.svg")
             if svg_path.is_file():
@@ -479,8 +630,10 @@ def build_node_metrics_histogram_svg(
 
 __all__ = [
     "_inline_svg_images",
+    "_resolve_node_provider",
     "_TOPOLOGY_SVG_CACHE",
     "build_node_metrics_histogram_svg",
     "generate_cluster_topology_svg",
+    "get_csp_icon",
     "record_node_metrics_samples",
 ]
