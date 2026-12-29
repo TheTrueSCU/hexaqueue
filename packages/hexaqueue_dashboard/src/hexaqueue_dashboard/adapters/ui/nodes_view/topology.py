@@ -201,6 +201,14 @@ def _append_fallback_local_tiers(
     y_cursor: int,
 ) -> int:
     """Append local PERSONAL/TEAM/SHARED tier boxes to fallback SVG sections."""
+    if not any(local_groups.values()):
+        return y_cursor
+    y_cursor += 8
+    sections.append(
+        f'<text x="535" y="{y_cursor + 12}" text-anchor="middle" fill="#475569" '
+        f'font-size="11" font-weight="600">{_PROVIDER_LABELS["local"]}</text>'
+    )
+    y_cursor += 18
     tier_colors = {
         "PERSONAL": ("#6d28d9", "#5b21b6"),
         "TEAM": ("#0f766e", "#115e59"),
@@ -333,6 +341,8 @@ def _fallback_topology_svg(
         'aria-hidden="true" '
         'style="width:100%;max-width:640px;height:auto;">'
         f'<rect width="640" height="{height}" fill="#ffffff" rx="8"/>'
+        f'<text x="210" y="15" text-anchor="middle" fill="#475569" '
+        f'font-size="11" font-weight="600">{_PROVIDER_LABELS["oci"]}</text>'
         '<rect x="20" y="50" width="160" height="60" rx="6" fill="#1d4ed8"/>'
         '<text x="100" y="85" text-anchor="middle" fill="#ffffff" font-size="13">'
         "Controller</text>"
