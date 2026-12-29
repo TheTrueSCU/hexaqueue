@@ -5,15 +5,28 @@ site_url = "https://dopplereffect.us/hexaqueue/"
 
 nav = [
     { "Overview" = "index.md" },
-    { "Interactive Demos" = "demos.md" },
-    { "A Day in the Office" = "office-demo.md" },
+    { "Interactive Demos" = [
+        { "Feature Demos & Walkthroughs" = "demos.md" },
+        { "A Day in the Office" = [
+            { "Chapter 0: Meet the Office" = "demos/office/index.md" },
+            { "Chapter 1: Morning Prep" = "demos/office/01-morning-prep.md" },
+            { "Chapter 2: Dev Work & Trust Tiers" = "demos/office/02-dev-work.md" },
+            { "Chapter 3: Team Lead Triage" = "demos/office/03-lead-triage.md" },
+            { "Chapter 4: Cross-Team Balancing" = "demos/office/04-cross-team.md" },
+            { "Chapter 5: Budget & Flow Audit" = "demos/office/05-finops-audit.md" },
+            { "Chapter 6: End-of-Day Wind-Down" = "demos/office/06-wind-down.md" },
+            { "Summary Matrix" = "demos/office/summary.md" }
+        ]}
+    ]},
     { "Guides" = [
         "guides/server-topologies.md",
         "guides/workload-submission.md",
-        "guides/submission.md",
         "guides/scheduling-explainability.md",
         "guides/pytest-distributed-execution.md",
-        "guides/github-actions-runner.md",
+        { "GitHub Action: Cloud Mesh Setup" = "guides/github-action.md" },
+        { "GitHub Actions Dynamic Runner Autoscaler" = "guides/github-actions-runner.md" },
+        "guides/gitlab-runner.md",
+        "guides/kueue-integration.md",
         "guides/environment-and-configuration.md",
         "guides/authentication-and-secrets.md",
         "guides/rbac-roles-and-permissions.md",
