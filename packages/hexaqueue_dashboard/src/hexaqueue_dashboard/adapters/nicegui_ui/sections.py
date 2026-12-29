@@ -24,6 +24,7 @@ from hexaqueue_dashboard.adapters.nicegui_ui.snapshot import (
     _render_kpi_cards,
     _resolve_is_admin_view,
 )
+from hexaqueue_dashboard.adapters.ui.audit_view import render_audit_trail_section
 from hexaqueue_dashboard.adapters.ui.collateral_view import render_collateral_section
 from hexaqueue_dashboard.adapters.ui.fairshare_view import render_fairshare_section
 from hexaqueue_dashboard.adapters.ui.history_view import render_history_section
@@ -145,6 +146,13 @@ _TAB_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
         "Switch to Teams and Memberships view",
         ("runs.read.any", "jobs.read.own", "jobs.read.project", "jobs.read.any"),
     ),
+    (
+        "audit",
+        "Audit Trail",
+        "policy",
+        "Switch to Audit Trail and Compliance view",
+        ("audit.read",),
+    ),
 )
 
 
@@ -172,7 +180,10 @@ _TAB_GROUPS: tuple[
     ),
     (
         "Organization & Governance",
-        (_TAB_SPECS[6],),
+        (
+            _TAB_SPECS[6],
+            _TAB_SPECS[7],
+        ),
     ),
 )
 
@@ -386,6 +397,10 @@ async def _render_cluster_body_content(
             authz,
             on_mutated=on_refresh,
         )
+        return
+
+    if tab == "audit" and (is_admin_view or "auditor" in authz.roles):
+        render_audit_trail_section(ui, ())
         return
 
     if tab == "collateral":

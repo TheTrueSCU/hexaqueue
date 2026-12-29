@@ -45,6 +45,7 @@ from hexaqueue_core.domain.rbac import AuthzContext, Permission
 from hexaqueue_core.domain.run import RunSpec
 from hexaqueue_server.adapters.api.auth import get_auth_context, get_authz_context
 from hexaqueue_server.adapters.api.common import _dispatch
+from hexaqueue_server.adapters.api.job_controls import create_job_controls_router
 from hexaqueue_server.domain.fairshare import rank_pending_jobs_by_fairshare
 from hexaqueue_server.domain.memento import PlacementSimulationReport
 from hexaqueue_server.domain.models import (
@@ -410,6 +411,7 @@ def create_jobs_router() -> APIRouter:
         )
         return _dispatch(pipeline, effective_qry)
 
+    router.include_router(create_job_controls_router())
     return router
 
 
