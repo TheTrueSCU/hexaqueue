@@ -6,7 +6,8 @@ Notes/Architectural Intent:
     resizing.
 """
 
-import contextlib
+import json
+import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +23,59 @@ from hexaqueue_core.domain.pool import (
 from hexaqueue_core.ports.freetier import FreeTierGovernorPort
 from hexaqueue_core.ports.pool import InstancePoolGovernorPort
 from hexaqueue_core.utils.imports import optional_dependency
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _build_compute_client(
+    client_cls: Any,
+    credentials: GcpCredentialsConfig | None,
+) -> Any | None:
+    """Construct a GCP Compute client from explicit credentials or ADC.
+
+    Args:
+        client_cls: Compute Engine client class (e.g. InstanceGroupManagersClient).
+        credentials: Optional GCP credentials configuration.
+
+    Returns:
+        Instantiated Compute client, or None if unavailable or initialization fails.
+
+    Notes/Architectural Intent:
+        Honors service_account_json and service_account_file explicitly before
+        falling back to Application Default Credentials (ADC) so callers do not
+        silently drop into simulation mode when key files are configured without
+        GOOGLE_APPLICATION_CREDENTIALS.
+    """
+    if credentials is None or not credentials.is_configured:
+        return None
+
+    try:
+        sa_json = credentials.service_account_json
+        sa_file = credentials.service_account_file
+        if sa_json is not None or sa_file:
+            sa_mod = optional_dependency("google.oauth2.service_account")
+            if sa_mod is None:
+                _LOGGER.warning(
+                    "google-auth service_account module unavailable; "
+                    "falling back to GCP simulation mode"
+                )
+                return None
+            if sa_json is not None:
+                info = json.loads(sa_json.get_secret_value())
+                sa_creds = sa_mod.Credentials.from_service_account_info(info)
+            else:
+                sa_creds = sa_mod.Credentials.from_service_account_file(sa_file)
+            return client_cls(credentials=sa_creds)
+
+        return client_cls()
+    except Exception as err:
+        _LOGGER.warning(
+            "Failed to initialize GCP compute client %s: %s; "
+            "falling back to simulation mode",
+            getattr(client_cls, "__name__", repr(client_cls)),
+            err,
+        )
+        return None
 
 
 class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
@@ -89,13 +143,11 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
         )
 
         compute_mod = optional_dependency("google.cloud.compute_v1")
-        if (
-            compute_mod is not None
-            and credentials is not None
-            and credentials.is_configured
-        ):
-            with contextlib.suppress(Exception):
-                client = compute_mod.InstanceGroupManagersClient()
+        if compute_mod is not None:
+            client = _build_compute_client(
+                compute_mod.InstanceGroupManagersClient,
+                credentials,
+            )
 
         return cls(compute_client=client, project=target_project, zone=target_zone)
 
@@ -308,13 +360,11 @@ class GcpInstancePoolAdapter(InstancePoolGovernorPort):
         )
 
         compute_mod = optional_dependency("google.cloud.compute_v1")
-        if (
-            compute_mod is not None
-            and credentials is not None
-            and credentials.is_configured
-        ):
-            with contextlib.suppress(Exception):
-                client = compute_mod.InstancesClient()
+        if compute_mod is not None:
+            client = _build_compute_client(
+                compute_mod.InstancesClient,
+                credentials,
+            )
 
         return cls(
             instances_client=client,
