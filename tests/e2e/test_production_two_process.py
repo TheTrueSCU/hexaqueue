@@ -272,6 +272,10 @@ async def test_two_process_production_stack_e2e(
                     await _verify_seeded_views(page)
                     await _verify_live_events_and_views(page, client)
 
+                    # Let any Quasar tooltip exit transition settle before axe-core scans contrast.
+                    await page.evaluate(
+                        "() => Promise.all(document.getAnimations({subtree: true}).map(a => a.finished.catch(() => {})))"
+                    )
                     violations = await _run_axe_scan(page)
                     critical = [
                         v
