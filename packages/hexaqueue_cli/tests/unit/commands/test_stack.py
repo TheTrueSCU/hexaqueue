@@ -156,3 +156,58 @@ def test_stack_plan_rejects_non_mapping_manifest(tmp_path: Path) -> None:
     result = runner.invoke(app, ["stack", "plan", str(bad_path)])
     assert result.exit_code == 1
     assert "mapping" in result.output
+
+
+def test_stack_plan_supports_live_comparison_and_redact(tmp_path: Path) -> None:
+    base_path = _write_yaml(tmp_path / "base.yaml", _base_manifest())
+    target_path = _write_yaml(tmp_path / "target.yaml", _target_manifest())
+    live_path = _write_yaml(
+        tmp_path / "live.yaml",
+        {
+            "name": "live",
+            "nodes": [
+                {
+                    "id": "oci-ctrl",
+                    "kind": "controller",
+                    "provider": "OCI",
+                    "label": "OCI Controller",
+                },
+                {
+                    "id": "gcp-w1",
+                    "kind": "worker_pool",
+                    "provider": "GCP",
+                    "label": "gcp-worker-secret-1",
+                },
+            ],
+        },
+    )
+    mermaid_path = tmp_path / "redacted.mmd"
+
+    result = runner.invoke(
+        app,
+        [
+            "stack",
+            "plan",
+            str(target_path),
+            "--diff",
+            str(base_path),
+            "--live",
+            str(live_path),
+            "--redact",
+            "--mermaid-out",
+            str(mermaid_path),
+            "--format",
+            "json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    parsed = json.loads(result.output)
+    assert parsed["redacted"] is True
+    assert parsed["comparison"] is not None
+    assert parsed["comparison"]["deployed_drift"]["pools"][0]["status"] == (
+        "undeclared_provider"
+    )
+    mermaid_text = mermaid_path.read_text(encoding="utf-8")
+    assert "us-west4" not in mermaid_text
+    assert "GCP Spillover" not in mermaid_text
+    assert "Controller" in mermaid_text

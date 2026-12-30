@@ -22,9 +22,14 @@ from rich.table import Table
 from hexaqueue_core.adapters.topology import render_topology_diagram
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.topology import (
+    TopologyComparisonMatrix,
     TopologyDiff,
+    TopologyDriftReport,
     TopologyManifest,
+    assess_capacity_drift,
+    compare_stack_and_live,
     diff_topologies,
+    redact_topology_manifest,
     render_tofu_tfvars,
     render_tofu_tfvars_hcl,
     render_topology_mermaid,
@@ -92,6 +97,60 @@ def _print_plan_table(
     console.print(table)
 
 
+def _print_drift_table(title: str, report: TopologyDriftReport) -> None:
+    """Render a Rich table showing per-provider live count vs envelope bounds."""
+    table = Table(title=title)
+    table.add_column("Provider", style="cyan")
+    table.add_column("Live")
+    table.add_column("Min")
+    table.add_column("Max")
+    table.add_column("Status")
+    table.add_column("Drain")
+    for pool in report.pools:
+        max_txt = str(pool.max_nodes) if pool.max_nodes is not None else "unbounded"
+        table.add_row(
+            pool.provider.value,
+            str(pool.live_nodes),
+            str(pool.min_nodes),
+            max_txt,
+            pool.status.value,
+            str(pool.disruptive_drain),
+        )
+    console.print(table)
+
+
+def _write_tfvars_output(
+    tfvars_out: Path,
+    manifest: TopologyManifest,
+    provider: CspProvider | None,
+) -> None:
+    """Write ``.tfvars`` (HCL) or ``.tfvars.json`` output."""
+    tfvars_out.parent.mkdir(parents=True, exist_ok=True)
+    if tfvars_out.suffix == ".tfvars":
+        tfvars_out.write_text(
+            render_tofu_tfvars_hcl(manifest, provider=provider),
+            encoding="utf-8",
+        )
+        return
+    data = render_tofu_tfvars(manifest, provider=provider)
+    tfvars_out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _compute_live_comparison(
+    manifest: TopologyManifest,
+    base_manifest: TopologyManifest | None,
+    live_path: Path | None,
+) -> tuple[TopologyDriftReport | None, TopologyComparisonMatrix | None]:
+    """Compute envelope drift/impact report and optional 3-way matrix."""
+    if live_path is None:
+        return None, None
+    live_manifest = _load_manifest(live_path)
+    if base_manifest is not None:
+        matrix = compare_stack_and_live(base_manifest, manifest, live_manifest)
+        return matrix.proposed_impact, matrix
+    return assess_capacity_drift(manifest, live_manifest, mode="impact"), None
+
+
 def _write_diagram_output(
     diagram: Path,
     manifest: TopologyManifest,
@@ -136,6 +195,18 @@ def plan_cmd(
         exists=True,
         readable=True,
     ),
+    live_path: Path | None = typer.Option(
+        None,
+        "--live",
+        help="Observed live topology manifest for envelope drift/impact checks.",
+        exists=True,
+        readable=True,
+    ),
+    redact: bool = typer.Option(
+        False,
+        "--redact",
+        help="Replace concrete CSP names/IDs/ports with role aliases in diagrams.",
+    ),
     provider: CspProvider | None = typer.Option(
         None,
         "--provider",
@@ -167,6 +238,8 @@ def plan_cmd(
     Args:
         manifest_path: Target topology manifest YAML/JSON path.
         diff_base: Optional baseline manifest path for diffing.
+        live_path: Optional observed live topology manifest for drift/impact checks.
+        redact: Replace concrete CSP names, IDs, and ports with role aliases.
         provider: Optional CSP filter for rendered OpenTofu variables.
         tfvars_out: Optional output path for `.tfvars` or `.tfvars.json`.
         diagram: Optional output path for SVG, PNG, or Mermaid diagram.
@@ -184,29 +257,33 @@ def plan_cmd(
             console.print(f"[red]Validation error:[/red] {err}")
         raise typer.Exit(code=1)
 
-    diff: TopologyDiff | None = None
-    if diff_base is not None:
-        base_manifest = _load_manifest(diff_base)
-        diff = diff_topologies(base_manifest, manifest)
+    base_manifest = _load_manifest(diff_base) if diff_base is not None else None
+    diff = diff_topologies(base_manifest, manifest) if base_manifest else None
+    impact, matrix = _compute_live_comparison(manifest, base_manifest, live_path)
 
     if tfvars_out is not None:
-        tfvars_out.parent.mkdir(parents=True, exist_ok=True)
-        if tfvars_out.suffix == ".tfvars":
-            tfvars_out.write_text(
-                render_tofu_tfvars_hcl(manifest, provider=provider),
-                encoding="utf-8",
-            )
-        else:
-            data = render_tofu_tfvars(manifest, provider=provider)
-            tfvars_out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        _write_tfvars_output(tfvars_out, manifest, provider)
 
-    mermaid_text = render_topology_mermaid(manifest, diff=diff)
+    render_manifest = (
+        redact_topology_manifest(manifest, allow_csp_details=False)
+        if redact
+        else manifest
+    )
+    render_diff = (
+        diff_topologies(
+            redact_topology_manifest(base_manifest, allow_csp_details=False),
+            render_manifest,
+        )
+        if redact and base_manifest is not None
+        else diff
+    )
+    mermaid_text = render_topology_mermaid(render_manifest, diff=render_diff)
     if mermaid_out is not None:
         mermaid_out.parent.mkdir(parents=True, exist_ok=True)
         mermaid_out.write_text(mermaid_text + "\n", encoding="utf-8")
 
     if diagram is not None:
-        _write_diagram_output(diagram, manifest, diff, mermaid_text)
+        _write_diagram_output(diagram, render_manifest, render_diff, mermaid_text)
 
     if output_format.lower() == "json":
         summary: dict[str, Any] = {
@@ -215,16 +292,25 @@ def plan_cmd(
             "node_count": len(manifest.nodes),
             "edge_count": len(manifest.edges),
             "valid": True,
+            "redacted": redact,
             "diff": diff.model_dump() if diff is not None else None,
+            "impact": impact.model_dump() if impact is not None else None,
+            "comparison": matrix.model_dump() if matrix is not None else None,
         }
         console.print(json.dumps(summary, indent=2))
-    else:
-        _print_plan_table(manifest, diff)
-        if diff is not None:
-            console.print(
-                f"Summary: +{diff.added_count} added, ~{diff.modified_count} modified, "
-                f"-{diff.removed_count} removed"
-            )
+        return
+
+    _print_plan_table(render_manifest, render_diff)
+    if diff is not None:
+        console.print(
+            f"Summary: +{diff.added_count} added, ~{diff.modified_count} modified, "
+            f"-{diff.removed_count} removed"
+        )
+    if matrix is not None:
+        _print_drift_table("Deployed Drift (live vs deployed)", matrix.deployed_drift)
+        _print_drift_table("Apply Impact (live vs proposed)", matrix.proposed_impact)
+    elif impact is not None:
+        _print_drift_table("Apply Impact (live vs proposed)", impact)
 
 
 __all__ = [
