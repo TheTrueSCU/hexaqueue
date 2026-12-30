@@ -8,6 +8,14 @@ Notes/Architectural Intent:
 """
 
 from hexaqueue_core.domain.topology.diff import diff_topologies
+from hexaqueue_core.domain.topology.drift import (
+    CapacityDriftStatus,
+    PoolEnvelopeDrift,
+    TopologyComparisonMatrix,
+    TopologyDriftReport,
+    assess_capacity_drift,
+    compare_stack_and_live,
+)
 from hexaqueue_core.domain.topology.models import (
     ComponentKind,
     LinkTransport,
@@ -19,6 +27,7 @@ from hexaqueue_core.domain.topology.models import (
     TopologyNode,
     TopologyNodeDiff,
 )
+from hexaqueue_core.domain.topology.redaction import redact_topology_manifest
 from hexaqueue_core.domain.topology.renderers import (
     DIFF_BADGES,
     DIFF_EDGE_COLORS,
@@ -37,7 +46,10 @@ from hexaqueue_core.domain.topology.renderers import (
 from hexaqueue_core.domain.topology.validation import validate_topology
 
 __all__ = [
+    "assess_capacity_drift",
+    "CapacityDriftStatus",
     "collect_topology_diff_nodes",
+    "compare_stack_and_live",
     "component_icon_role",
     "ComponentKind",
     "DIFF_BADGES",
@@ -45,8 +57,10 @@ __all__ = [
     "DIFF_FILL_STROKE",
     "diff_topologies",
     "LinkTransport",
+    "PoolEnvelopeDrift",
     "PROVIDER_BOX_COLORS",
     "PROVIDER_LABELS",
+    "redact_topology_manifest",
     "render_tofu_tfvars",
     "render_tofu_tfvars_hcl",
     "render_topology_mermaid",
@@ -54,7 +68,9 @@ __all__ = [
     "TofuScalar",
     "TofuValue",
     "TopologyChangeKind",
+    "TopologyComparisonMatrix",
     "TopologyDiff",
+    "TopologyDriftReport",
     "TopologyEdge",
     "TopologyEdgeDiff",
     "TopologyManifest",

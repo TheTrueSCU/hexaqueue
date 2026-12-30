@@ -426,6 +426,7 @@ def _render_other_cloud_and_local(
     other_cloud_pools: dict[str, list[NodeTelemetryPulse]],
     local_by_tier: dict[str, list[NodeTelemetryPulse]],
     *,
+    cas: Any | None = None,
     desired_by_provider: dict[str, int] | None = None,
     scaling: ClusterScalingSnapshot | None = None,
 ) -> None:
@@ -450,7 +451,14 @@ def _render_other_cloud_and_local(
         )
         with Cluster(cluster_label):
             for pulse in prov_nodes:
-                controller >> Edge(label="Tailscale mesh") >> icon_cls(pulse.worker_id)
+                worker_node = icon_cls(pulse.worker_id)
+                controller >> Edge(label="Tailscale mesh") >> worker_node
+                if cas is not None:
+                    (
+                        worker_node
+                        >> Edge(label="HTTPS PAR (presigned URL)", style="dashed")
+                        >> cas
+                    )
             for idx in range(missing_count):
                 suffix = (
                     " [STALLED]"
@@ -570,6 +578,7 @@ def generate_cluster_topology_svg(
                     controller,
                     other_cloud_pools,
                     local_by_tier,
+                    cas=cas,
                     desired_by_provider=desired_by_provider,
                     scaling=scaling,
                 )
