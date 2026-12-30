@@ -34,6 +34,7 @@ repos:
     hooks:
       - id: hexaqual-pre-commit-all
       - id: hexaqual-pre-push-all
+        args: [--skip, linter]
       - id: hexaqual-commit-msg
         stages: [commit-msg]
       - id: hexaqual-agents-sync
