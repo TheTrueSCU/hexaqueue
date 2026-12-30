@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v0.19.0 (2026-12-29)
+
+### Multi-Cloud GCP Spillover, Durable Audit Governance & Single-Loop Control Plane
+
+* **Track D — Multi-Cloud GCP Spillover & Stack Planning (`#182`, `#314`, `#481`, `#483`–`#489`, `#492`, `#493`)**:
+  * Added scale-to-zero GCP Compute Engine MIG OpenTofu module (`deploy/tofu/gcp/`), generalized `worker_bootstrap.sh`, and **ADR-015** cross-cloud architecture (Tailscale mesh, presigned CAS URLs, Spot `STOP` action, default worker port `8001`) (`#483`, `#487`).
+  * Added typed `topology/` manifest model, `hq stack plan` CLI (`--diff`, `--diagram [svg|png|mmd]`), and reusable `.github/actions/stack-plan/action.yml` dogfood workflow (`#484`, `#485`).
+  * Wired optional GCP spillover governor into `bootstrap.py` (`HEXAQUEUE_GCP_MIG_NAME`), propagated `HEXAQUEUE_WORKER_PROVIDER` into worker labels, and updated `GcpManagedInstanceGroupAdapter.from_credentials()` / `GcpInstancePoolAdapter.from_credentials()` to honor explicit service account JSON/file credentials and log init failures instead of suppressing them (`#486`, `#488`, `#489`).
+  * Added `get_csp_icon()` lookup, per-CSP topology bounding boxes, per-CSP provisioning ghosts in both Graphviz and fallback SVG renderers, and universal connection-type edge labels (`mTLS / ADB`, `presigned URL`, `Tailscale mesh`, `Tailscale`) (`#481`, `#492`, `#493`).
+* **Track C — Governance, Audit Trail & Control-Plane Reliability (`#234`, `#458`, `#459`, `#461`–`#465`, `#469`–`#474`, `#490`–`#493`)**:
+  * Served control (`:8000`) and worker (`:8001`) listeners on a single uvicorn event loop, unblocked dashboard event-loop queries with bounded idle polling, and added webhook run cancellation (`#461`–`#463`).
+  * Added durable boundary audit logger, `GET /v1/audit`, searchable **Audit Trail** tab, node `cordon`/`uncordon`/`drain`/`quarantine` REST & CLI commands, and job priority-bump / force-requeue controls (`#470`–`#474`).
+  * Added daily redacted journald log anomaly digest via Gemini Flash (`#464`/`#465`) and performance regression guards (`#469`).
+  * Fixed Oracle ADB active-lease leak on `reclaim_expired_leases()` (`#492`), added stale worker TTL pruning in `hydrate_from_store()` (`HEXAQUEUE_STALE_WORKER_TTL_SECONDS`, closes `#490`), and updated zero-cost local workstation detail drawers to show resetting heartbeat expiry with `(♥)` instead of cloud scale-down TTL labels (closes `#491`).
+* **Documentation & Quality (`#476`, `#478`)**:
+  * Chapterized office demo pages, consolidated guides, added GitLab Runner / Kueue WIP stubs, and addressed automated test-gap/ADR/docstring audit findings.
+
 ## v0.18.0 (2026-12-26)
 
 ### `hexaqueue-client` SDK (Sync + Async), Full Workspace Realignment & HTTP Codec Negotiation
