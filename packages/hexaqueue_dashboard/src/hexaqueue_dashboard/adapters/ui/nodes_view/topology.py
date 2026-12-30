@@ -21,9 +21,6 @@ from hexaqueue_core.adapters.topology import (
 from hexaqueue_core.domain.job import JobSpec
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.topology import PROVIDER_LABELS as _PROVIDER_LABELS
-from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
-    build_cluster_topology_manifest,
-)
 from hexaqueue_dashboard.adapters.ui.nodes_view.rows import (
     _is_baseline_worker,
     _total_desired_nodes,
@@ -695,7 +692,6 @@ __all__ = [
     "_inline_svg_images",
     "_resolve_node_provider",
     "_TOPOLOGY_SVG_CACHE",
-    "build_cluster_topology_manifest",
     "build_node_metrics_histogram_svg",
     "generate_cluster_topology_svg",
     "get_csp_icon",

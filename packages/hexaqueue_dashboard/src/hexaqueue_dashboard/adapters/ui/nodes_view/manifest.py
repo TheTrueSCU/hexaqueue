@@ -18,6 +18,10 @@ from hexaqueue_core.domain.topology import (
     TopologyManifest,
     TopologyNode,
 )
+from hexaqueue_dashboard.adapters.ui.nodes_view.topology import (
+    _desired_nodes_by_provider,
+    _group_topology_nodes,
+)
 from hexaqueue_worker.domain.telemetry import NodeTelemetryPulse
 
 _PROVIDER_MAP: dict[str, CspProvider] = {
@@ -132,11 +136,6 @@ def build_cluster_topology_manifest(
         Typed ``TopologyManifest`` compatible with ``diff_topologies``,
         ``redact_topology_manifest``, and ``render_topology_diagram``.
     """
-    from hexaqueue_dashboard.adapters.ui.nodes_view.topology import (
-        _desired_nodes_by_provider,
-        _group_topology_nodes,
-    )
-
     baseline_nodes, oci_pool_nodes, other_cloud_pools, local_by_tier = (
         _group_topology_nodes(nodes)
     )
