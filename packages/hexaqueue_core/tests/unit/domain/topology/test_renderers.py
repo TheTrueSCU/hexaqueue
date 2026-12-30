@@ -10,9 +10,12 @@ from hexaqueue_core.domain.topology.models import (
     TopologyNode,
 )
 from hexaqueue_core.domain.topology.renderers import (
+    PROVIDER_LABELS,
+    component_icon_role,
     render_tofu_tfvars,
     render_tofu_tfvars_hcl,
     render_topology_mermaid,
+    render_topology_svg,
 )
 
 
@@ -97,3 +100,24 @@ def test_render_topology_mermaid_with_diff() -> None:
     removed_mermaid = render_topology_mermaid(base, diff=diff_topologies(target, base))
     assert "class gcp_burst removed;" in removed_mermaid
     assert "-.->" in removed_mermaid
+
+
+def test_component_icon_role_maps_kinds() -> None:
+    assert component_icon_role(ComponentKind.DATABASE) == "database"
+    assert component_icon_role(ComponentKind.STORAGE_CAS) == "storage"
+    assert component_icon_role(ComponentKind.CONTROLLER) == "compute"
+    assert component_icon_role(ComponentKind.WORKER_POOL) == "compute"
+
+
+def test_render_topology_svg_with_diff() -> None:
+    base, target = _sample_manifests()
+    svg = render_topology_svg(target, diff=diff_topologies(base, target))
+    assert "<svg" in svg
+    assert 'role="img"' in svg
+    assert PROVIDER_LABELS["oci"] in svg
+    assert PROVIDER_LABELS["gcp"] in svg
+    assert "GCP Burst Pool (worker_pool) [+]" in svg
+
+    removed_svg = render_topology_svg(base, diff=diff_topologies(target, base))
+    assert "GCP Burst Pool (worker_pool) [-]" in removed_svg
+    assert 'stroke-dasharray="5 3"' in removed_svg

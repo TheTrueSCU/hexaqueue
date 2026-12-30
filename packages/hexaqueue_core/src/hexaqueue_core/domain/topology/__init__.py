@@ -20,21 +20,37 @@ from hexaqueue_core.domain.topology.models import (
     TopologyNodeDiff,
 )
 from hexaqueue_core.domain.topology.renderers import (
+    DIFF_BADGES,
+    DIFF_EDGE_COLORS,
+    DIFF_FILL_STROKE,
+    PROVIDER_BOX_COLORS,
+    PROVIDER_LABELS,
     TofuScalar,
     TofuValue,
+    collect_topology_diff_nodes,
+    component_icon_role,
     render_tofu_tfvars,
     render_tofu_tfvars_hcl,
     render_topology_mermaid,
+    render_topology_svg,
 )
 from hexaqueue_core.domain.topology.validation import validate_topology
 
 __all__ = [
+    "collect_topology_diff_nodes",
+    "component_icon_role",
     "ComponentKind",
+    "DIFF_BADGES",
+    "DIFF_EDGE_COLORS",
+    "DIFF_FILL_STROKE",
     "diff_topologies",
     "LinkTransport",
+    "PROVIDER_BOX_COLORS",
+    "PROVIDER_LABELS",
     "render_tofu_tfvars",
     "render_tofu_tfvars_hcl",
     "render_topology_mermaid",
+    "render_topology_svg",
     "TofuScalar",
     "TofuValue",
     "TopologyChangeKind",
