@@ -134,9 +134,9 @@ systemctl daemon-reload
 systemctl enable --now hexaqueue-worker-log-shipper.service
 
 # Ensure oracle-cloud-agent (Unified Monitoring Agent) is running to ship logs via hq-worker-dg.
-if systemctl list-unit-files | grep -q '^snap.oracle-cloud-agent.oracle-cloud-agent.service'; then
+if grep -q '^snap.oracle-cloud-agent.oracle-cloud-agent.service' < <(systemctl list-unit-files); then
   systemctl enable --now snap.oracle-cloud-agent.oracle-cloud-agent.service || true
-elif systemctl list-unit-files | grep -q '^oracle-cloud-agent.service'; then
+elif grep -q '^oracle-cloud-agent.service' < <(systemctl list-unit-files); then
   systemctl enable --now oracle-cloud-agent.service || true
 fi
 fi

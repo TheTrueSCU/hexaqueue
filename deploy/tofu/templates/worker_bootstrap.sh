@@ -11,6 +11,24 @@ CLOUD_PROVIDER="${cloud_provider}"
 
 echo "==> Bootstrapping Hexaqueue Worker node (provider=$CLOUD_PROVIDER)..."
 
+# Start optional Tailscale apt install concurrently with uv/clone/sync
+# Uses Tailscale's signed apt repository instead of `curl | sh`.
+TAILSCALE_INSTALL_PID=""
+# shellcheck disable=SC2154
+if [ -n "${tailscale_auth_key}" ] && ! command -v tailscale &>/dev/null; then
+  echo "==> Installing Tailscale from signed apt repository (background)..."
+  (
+    . /etc/os-release
+    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$${VERSION_CODENAME}.noarmor.gpg" \
+      -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$${VERSION_CODENAME}.tailscale-keyring.list" \
+      -o /etc/apt/sources.list.d/tailscale.list
+    apt-get update -qq
+    apt-get install -y -qq tailscale
+  ) &
+  TAILSCALE_INSTALL_PID=$!
+fi
+
 # Install uv (SHA-256 verified) if missing
 if ! command -v uv &>/dev/null; then
   echo "==> Installing uv 0.13.12 (SHA-256 verified)..."
@@ -38,33 +56,25 @@ if ! command -v uv &>/dev/null; then
   rm -rf "$UV_TARBALL" "/tmp/$UV_TARGET"
 fi
 
-# Clone or update hexaqueue repository
+# Clone or update hexaqueue repository (shallow to minimize boot time)
 if [ ! -d "/opt/hexaqueue" ]; then
-  echo "==> Cloning hexaqueue repository..."
-  git clone https://github.com/TheTrueSCU/hexaqueue.git /opt/hexaqueue
+  echo "==> Cloning hexaqueue repository (shallow)..."
+  git clone --depth 1 https://github.com/TheTrueSCU/hexaqueue.git /opt/hexaqueue
 else
-  echo "==> Updating hexaqueue repository..."
-  cd /opt/hexaqueue && git fetch origin main && git reset --hard origin/main
+  echo "==> Updating hexaqueue repository (shallow)..."
+  cd /opt/hexaqueue && git fetch --depth 1 origin main && git reset --hard origin/main
 fi
 
 # Sync worker dependencies
 echo "==> Syncing worker environment via uv..."
 cd /opt/hexaqueue
-/usr/local/bin/uv sync --all-packages --all-extras --all-groups
+/usr/local/bin/uv sync --locked --all-packages --all-extras --all-groups
 
-# Optional Tailscale cross-cloud mesh join (ephemeral single-use tag:hq-worker key)
-# Uses Tailscale's signed apt repository instead of `curl | sh`.
+# Wait for background Tailscale install (if started) and join cross-cloud mesh
 # shellcheck disable=SC2154
 if [ -n "${tailscale_auth_key}" ]; then
-  if ! command -v tailscale &>/dev/null; then
-    echo "==> Installing Tailscale from signed apt repository..."
-    . /etc/os-release
-    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$${VERSION_CODENAME}.noarmor.gpg" \
-      -o /usr/share/keyrings/tailscale-archive-keyring.gpg
-    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$${VERSION_CODENAME}.tailscale-keyring.list" \
-      -o /etc/apt/sources.list.d/tailscale.list
-    apt-get update -qq
-    apt-get install -y -qq tailscale
+  if [ -n "$TAILSCALE_INSTALL_PID" ]; then
+    wait "$TAILSCALE_INSTALL_PID"
   fi
   tailscale up --authkey="${tailscale_auth_key}" --advertise-tags=tag:hq-worker --accept-routes --ssh=false || true
 fi
@@ -122,7 +132,9 @@ Type=simple
 User=root
 WorkingDirectory=/opt/hexaqueue
 EnvironmentFile=/etc/hexaqueue/worker.env
-ExecStart=/usr/local/bin/uv run python -m hexaqueue_worker.adapters.agent
+Environment=VIRTUAL_ENV=/opt/hexaqueue/.venv
+Environment=PATH=/opt/hexaqueue/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/hexaqueue/.venv/bin/python -m hexaqueue_worker.adapters.agent
 Restart=always
 RestartSec=5
 
@@ -170,9 +182,9 @@ EOF
   systemctl daemon-reload
   systemctl enable --now hexaqueue-worker-log-shipper.service
 
-  if systemctl list-unit-files | grep -q '^snap.oracle-cloud-agent.oracle-cloud-agent.service'; then
+  if grep -q '^snap.oracle-cloud-agent.oracle-cloud-agent.service' < <(systemctl list-unit-files); then
     systemctl enable --now snap.oracle-cloud-agent.oracle-cloud-agent.service || true
-  elif systemctl list-unit-files | grep -q '^oracle-cloud-agent.service'; then
+  elif grep -q '^oracle-cloud-agent.service' < <(systemctl list-unit-files); then
     systemctl enable --now oracle-cloud-agent.service || true
   fi
 fi
