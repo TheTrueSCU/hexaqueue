@@ -195,6 +195,14 @@ def build_cluster_topology_manifest(
                     edge_label=edge_label,
                     attributes={"role": "burst"},
                 )
+                manifest_edges.append(
+                    TopologyEdge(
+                        source=pulse.worker_id,
+                        target="oci-cas",
+                        transport=LinkTransport.PUBLIC,
+                        label="HTTPS PAR (presigned URL)",
+                    )
+                )
 
         missing = max(0, desired_by_provider.get(prov_key, 0) - live_count)
         for idx in range(missing):

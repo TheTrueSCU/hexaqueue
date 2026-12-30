@@ -46,3 +46,7 @@ edges:
     target: gcp-spillover
     transport: tailscale
     label: tailscale (UDP 41641)
+  - source: gcp-spillover
+    target: oci-cas
+    transport: public
+    label: HTTPS PAR (presigned URL)

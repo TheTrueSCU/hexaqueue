@@ -37,6 +37,7 @@ def test_build_cluster_topology_manifest_projects_live_and_ghosts() -> None:
     """Verify live nodes, CSP ghosts, and local workstations project cleanly."""
     nodes = [
         _pulse("baseline-controller-01", trust_tier="SHARED"),
+        _pulse("gcp-worker-1", labels={"provider": "gcp"}),
         _pulse(
             "frank-laptop",
             labels={"workstation": "true", "trust_tier": "PERSONAL"},
@@ -59,8 +60,8 @@ def test_build_cluster_topology_manifest_projects_live_and_ghosts() -> None:
                 provider=CspProvider.GCP,
                 min_nodes=0,
                 max_nodes=2,
-                desired_nodes=1,
-                current_nodes=0,
+                desired_nodes=2,
+                current_nodes=1,
             ),
         },
         scaling_status="SCALING_UP",
@@ -72,9 +73,18 @@ def test_build_cluster_topology_manifest_projects_live_and_ghosts() -> None:
     by_id = {n.id: n for n in manifest.nodes}
     assert by_id["oci-controller"].provider == CspProvider.OCI
     assert by_id["baseline-controller-01"].provider == CspProvider.OCI
+    assert by_id["gcp-worker-1"].provider == CspProvider.GCP
     assert by_id["frank-laptop"].provider == CspProvider.LOCAL
     assert by_id["gcp-provisioning-1"].provider == CspProvider.GCP
     assert "[PROVISIONING]" in by_id["gcp-provisioning-1"].label
+
+    adb_sources = {e.source for e in manifest.edges if e.target == "oci-adb"}
+    assert adb_sources == {"oci-controller"}
+    cas_edges = {
+        (e.source, e.target): e.label for e in manifest.edges if e.target == "oci-cas"
+    }
+    assert ("gcp-worker-1", "oci-cas") in cas_edges
+    assert "PAR" in cas_edges[("gcp-worker-1", "oci-cas")]
 
     redacted = redact_topology_manifest(manifest, allow_csp_details=False)
     mermaid = render_topology_mermaid(redacted)
