@@ -141,6 +141,34 @@ Used when running the controller or worker daemons on AWS EC2 or utilizing S3 CA
 | `HEXAQUEUE_SSH_USER` | `hexaqueue-ci` | Unprivileged OpenSSH tunnel account used to reach the cluster host (`ADR-007`). |
 | `HEXAQUEUE_SSH_KEY` | `~/.ssh/id_ed25519` | Private SSH key path for cluster node management. |
 | `HEXAQUEUE_CLUSTER_HOST` | *(None)* | Public IP address or DNS hostname of the primary bastion / controller node. |
+| `HEXAQUEUE_STALE_WORKER_TTL_SECONDS` | `3600` | Heartbeat age threshold after which idle workers without active leases are pruned from `HEXAQUEUE_LEASE_WORKERS` on startup (`<= 0` disables pruning). |
+
+---
+
+## 3a. Optional Multi-Cloud Spillover (GCP) & Stack Planning
+
+To enable the optional GCP Managed Instance Group (MIG) spillover governor alongside primary OCI pools (`ADR-015`), configure the following on the controller:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `HEXAQUEUE_GCP_MIG_NAME` | *(None)* | GCP Managed Instance Group name (e.g. `hq-gcp-worker-pool`); alias: `HEXAQUEUE_GCP_POOL_ID`. |
+| `HEXAQUEUE_GCP_PROJECT_ID` | *(None)* | GCP project hosting the spillover MIG (e.g. `hexaqueue-gcp-poc`). |
+| `HEXAQUEUE_GCP_ZONE` | `us-central1-a` | Compute Engine zone of the target MIG (e.g. `us-west4-a`). |
+| `HEXAQUEUE_GCP_WORKLOAD_IDENTITY` | `false` | Set `true` to use ambient Application Default Credentials (ADC). |
+| `HEXAQUEUE_GCP_SERVICE_ACCOUNT_FILE` | *(None)* | Optional path to a GCP service account JSON key file (honored directly by `GcpManagedInstanceGroupAdapter.from_credentials()`). |
+| `HEXAQUEUE_GCP_SERVICE_ACCOUNT_JSON` | *(None)* | Optional inline service account JSON payload. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | *(None)* | Standard ADC key path when `HEXAQUEUE_GCP_WORKLOAD_IDENTITY=true`. |
+
+**Least-privilege governor IAM role**: grant the controller service account only the three permissions required by `GcpManagedInstanceGroupAdapter`:
+`compute.instanceGroupManagers.get`, `compute.instanceGroupManagers.list`, and `compute.instanceGroupManagers.update`.
+
+**Declarative stack planning**: validate multi-cloud topology manifests, render Terraform/OpenTofu variables, and preview Mermaid/SVG/PNG diffs locally or in CI:
+
+```bash
+uv run hq stack plan deploy/stacks/oci-gcp-poc.yaml --diagram topology.mmd
+```
+
+PRs touching stack or `deploy/tofu/**` files automatically run the reusable `.github/actions/stack-plan/action.yml` workflow.
 
 ---
 

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from hexastack_auth.domain.models import Identity
-from hexastack_cqrs.infra.pipeline import ExecutionPipeline
+
+if TYPE_CHECKING:
+    from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 
 from hexaqueue_core.domain.cqrs import ClusterStatsReport
 from hexaqueue_dashboard.adapters.nicegui_ui.snapshot import (
