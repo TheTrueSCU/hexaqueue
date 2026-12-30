@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from diagrams import Cluster, Diagram
+from diagrams import Cluster, Diagram, Edge
 from diagrams.aws import compute as aws_compute
 from diagrams.aws import database as aws_db
 from diagrams.aws import storage as aws_storage
@@ -227,6 +227,8 @@ def _append_fallback_local_tiers(
         y_cursor += 34
         for wid in tier_ids:
             sections.append(
+                f'<text x="444" y="{y_cursor + 16}" text-anchor="end" '
+                'fill="#64748b" font-size="9">Tailscale</text>'
                 f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
                 f'fill="{row_fill}"/>'
                 f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
@@ -286,6 +288,8 @@ def _append_fallback_other_clouds(
             )
             label = f"{prov_key}-provisioning-{idx + 1}{suffix}"
             sections.append(
+                f'<text x="444" y="{y_cursor + 16}" text-anchor="end" '
+                'fill="#64748b" font-size="9">Tailscale mesh</text>'
                 f'<rect x="450" y="{y_cursor}" width="170" height="24" rx="4" '
                 'fill="#1e293b" stroke="#f59e0b" stroke-dasharray="4 3"/>'
                 f'<text x="535" y="{y_cursor + 16}" text-anchor="middle" '
@@ -394,9 +398,13 @@ def _fallback_topology_svg(
         '<rect x="20" y="50" width="160" height="60" rx="6" fill="#1d4ed8"/>'
         '<text x="100" y="85" text-anchor="middle" fill="#ffffff" font-size="13">'
         "Controller</text>"
+        '<text x="210" y="50" text-anchor="middle" fill="#475569" font-size="9">'
+        "mTLS / ADB</text>"
         '<rect x="240" y="20" width="160" height="50" rx="6" fill="#0f766e"/>'
         '<text x="320" y="50" text-anchor="middle" fill="#ffffff" font-size="13">'
         "Oracle ADB</text>"
+        '<text x="210" y="108" text-anchor="middle" fill="#475569" font-size="9">'
+        "presigned URL</text>"
         '<rect x="240" y="90" width="160" height="50" rx="6" fill="#374151"/>'
         '<text x="320" y="120" text-anchor="middle" fill="#ffffff" font-size="13">'
         "Object Storage</text>"
@@ -426,7 +434,11 @@ def _render_burst_pool_cluster(
     with Cluster(cluster_title):
         for pulse in pool_nodes:
             provider = _resolve_node_provider(pulse)
-            controller >> get_csp_icon(provider, "compute")(pulse.worker_id)
+            (
+                controller
+                >> Edge(label="private VCN")
+                >> get_csp_icon(provider, "compute")(pulse.worker_id)
+            )
         missing_count = max(0, desired_nodes - len(pool_nodes))
         for idx in range(missing_count):
             suffix = (
@@ -434,9 +446,17 @@ def _render_burst_pool_cluster(
                 if scaling is not None and scaling.scaling_status == "STALLED"
                 else " [PROVISIONING]"
             )
-            controller >> oci_compute.VM(f"provisioning-{idx + 1}{suffix}")
+            (
+                controller
+                >> Edge(label="private VCN", style="dashed")
+                >> oci_compute.VM(f"provisioning-{idx + 1}{suffix}")
+            )
         if not pool_nodes and missing_count == 0 and has_pool:
-            controller >> oci_compute.VM("Scale-to-zero\n(0 nodes)")
+            (
+                controller
+                >> Edge(label="private VCN", style="dashed")
+                >> oci_compute.VM("Scale-to-zero\n(0 nodes)")
+            )
 
 
 def _group_topology_nodes(
@@ -521,14 +541,18 @@ def _render_other_cloud_and_local(
         )
         with Cluster(cluster_label):
             for pulse in prov_nodes:
-                controller >> icon_cls(pulse.worker_id)
+                controller >> Edge(label="Tailscale mesh") >> icon_cls(pulse.worker_id)
             for idx in range(missing_count):
                 suffix = (
                     " [STALLED]"
                     if scaling is not None and scaling.scaling_status == "STALLED"
                     else " [PROVISIONING]"
                 )
-                controller >> icon_cls(f"{prov_key}-provisioning-{idx + 1}{suffix}")
+                (
+                    controller
+                    >> Edge(label="Tailscale mesh", style="dashed")
+                    >> icon_cls(f"{prov_key}-provisioning-{idx + 1}{suffix}")
+                )
 
     if any(local_by_tier.values()):
         with Cluster(_PROVIDER_LABELS["local"]):
@@ -538,7 +562,11 @@ def _render_other_cloud_and_local(
                 tier_nodes.sort(key=lambda n: n.worker_id)
                 with Cluster(f"{tier_name.title()} ({len(tier_nodes)})"):
                     for pulse in tier_nodes:
-                        controller >> get_csp_icon("local", "compute")(pulse.worker_id)
+                        (
+                            controller
+                            >> Edge(label="Tailscale")
+                            >> get_csp_icon("local", "compute")(pulse.worker_id)
+                        )
 
 
 def generate_cluster_topology_svg(
@@ -608,14 +636,16 @@ def generate_cluster_topology_svg(
                     )
                     adb = get_csp_icon("oci", "database")("Oracle ADB\n(hexaqueue_tp)")
                     cas = get_csp_icon("oci", "storage")("Collateral CAS\n(OCI Bucket)")
-                    controller >> adb
-                    controller >> cas
+                    controller >> Edge(label="mTLS / ADB") >> adb
+                    controller >> Edge(label="presigned URL") >> cas
 
                     if baseline_nodes:
                         with Cluster(f"Baseline Workers ({len(baseline_nodes)})"):
                             for pulse in baseline_nodes:
-                                controller >> get_csp_icon("oci", "compute")(
-                                    pulse.worker_id
+                                (
+                                    controller
+                                    >> Edge(label="localhost / VCN")
+                                    >> get_csp_icon("oci", "compute")(pulse.worker_id)
                                 )
                     if oci_pool_nodes or has_oci_pool:
                         _render_burst_pool_cluster(

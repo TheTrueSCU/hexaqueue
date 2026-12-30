@@ -34,6 +34,7 @@ from hexaqueue_dashboard.adapters.ui.nodes_view.rows import (
     filter_nodes_for_identity,
 )
 from hexaqueue_dashboard.adapters.ui.nodes_view.topology import (
+    _classify_local_tier,
     build_node_metrics_histogram_svg,
     generate_cluster_topology_svg,
     record_node_metrics_samples,
@@ -197,15 +198,25 @@ async def open_node_inspection_drawer(
             if pulse.idle_since is not None
             else "N/A"
         )
-        pool_ttl_str = (
-            f"{pulse.idle_ttl_seconds}s"
-            if pulse.idle_ttl_seconds is not None
-            else "N/A"
-        )
+        is_local_workstation = _classify_local_tier(pulse) is not None
+        if is_local_workstation:
+            hb_display = (
+                f"{hb_str} (♥)" if pulse.heartbeat_ttl_seconds is not None else hb_str
+            )
+            scale_down_ttl_str = "N/A (0-cost, ♥ heartbeat)"
+            pool_ttl_str = "N/A"
+        else:
+            hb_display = hb_str
+            scale_down_ttl_str = pulse.format_scale_down_ttl()
+            pool_ttl_str = (
+                f"{pulse.idle_ttl_seconds}s"
+                if pulse.idle_ttl_seconds is not None
+                else "N/A"
+            )
         render_kv_strip(
             [
-                ("Scale-Down TTL", pulse.format_scale_down_ttl()),
-                ("Heartbeat Expiry", hb_str),
+                ("Scale-Down TTL", scale_down_ttl_str),
+                ("Heartbeat Expiry", hb_display),
                 ("Idle Since", idle_since_str),
                 ("Warm-Idle Pool TTL", pool_ttl_str),
             ],
