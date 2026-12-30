@@ -56,7 +56,7 @@ def _get_bg_loop() -> asyncio.AbstractEventLoop:
 
 
 def run_coro_sync[T](coro: Coroutine[Any, Any, T]) -> T:
-    """Execute an asynchronous coroutine synchronously, handling running loops safely.
+    """Execute an asynchronous coroutine synchronously on the shared CQRS loop.
 
     Args:
         coro: The coroutine to execute.
@@ -65,19 +65,12 @@ def run_coro_sync[T](coro: Coroutine[Any, Any, T]) -> T:
         The evaluated result of the coroutine.
 
     Notes/Architectural Intent:
-        Prevents 'Event loop is already running' deadlocks by scheduling on a
-        single shared daemon event-loop thread (preserving ``contextvars``) when
-        called from within an active asyncio loop. Reusing one loop avoids
-        per-call thread/loop churn and lets adapters cache persistent clients.
+        Always schedules onto the single shared daemon event-loop thread
+        (preserving ``contextvars``) whether or not the caller thread has an
+        active loop. Avoids per-call ``asyncio.run()`` loop churn that would
+        orphan cached per-loop ``httpx.AsyncClient`` instances and leak
+        ``CLOSE-WAIT`` sockets until ephemeral ports are exhausted.
     """
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-
-    if not loop.is_running():
-        return loop.run_until_complete(coro)
-
     bg_loop = _get_bg_loop()
     ctx = contextvars.copy_context()
     future: concurrent.futures.Future[T] = concurrent.futures.Future()
