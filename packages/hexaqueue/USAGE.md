@@ -2669,6 +2669,9 @@ Usage: hq stack plan [OPTIONS] {manifest_path}
  Args:
      manifest_path: Target topology manifest YAML/JSON path.
      diff_base: Optional baseline manifest path for diffing.
+     live_path: Optional observed live topology manifest for drift/impact
+ checks.
+     redact: Replace concrete CSP names, IDs, and ports with role aliases.
      provider: Optional CSP filter for rendered OpenTofu variables.
      tfvars_out: Optional output path for `.tfvars` or `.tfvars.json`.
      diagram: Optional output path for SVG, PNG, or Mermaid diagram.
@@ -2687,6 +2690,12 @@ Usage: hq stack plan [OPTIONS] {manifest_path}
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
 │ --diff               <path>                      Baseline topology manifest  │
 │                                                  to diff against.            │
+│ --live               <path>                      Observed live topology      │
+│                                                  manifest for envelope       │
+│                                                  drift/impact checks.        │
+│ --redact             <bool>                      Replace concrete CSP        │
+│                                                  names/IDs/ports with role   │
+│                                                  aliases in diagrams.        │
 │ --provider           <AWS|AZURE|GCP|LOCAL|OCI|O  Optional CSP filter when    │
 │                      NPREM>                      rendering OpenTofu          │
 │                                                  variables.                  │
