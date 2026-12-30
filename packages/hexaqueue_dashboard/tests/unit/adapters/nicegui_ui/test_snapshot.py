@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import pytest
 from hexastack_auth.domain.models import Identity
-
-if TYPE_CHECKING:
-    from hexastack_cqrs.infra.pipeline import ExecutionPipeline
 
 from hexaqueue_core.domain.cqrs import ClusterStatsReport
 from hexaqueue_dashboard.adapters.nicegui_ui.snapshot import (
@@ -57,7 +54,7 @@ async def test_dispatch_query_offloop_keeps_event_loop_responsive() -> None:
 
     ticker_task = asyncio.create_task(_ticker())
     try:
-        pipeline = cast("ExecutionPipeline", _BlockingPipeline())
+        pipeline = cast("Any", _BlockingPipeline())
         result = await _dispatch_query_offloop(pipeline, "stats")
     finally:
         stop.set()
