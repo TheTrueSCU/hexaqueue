@@ -25,6 +25,17 @@ def test_run_coro_sync_standard() -> None:
     assert val == 7
 
 
+def test_run_coro_sync_reuses_shared_loop_outside_running_loop() -> None:
+    """Verify sequential sync calls share one loop instead of calling asyncio.run()."""
+
+    async def _current_loop() -> asyncio.AbstractEventLoop:
+        return asyncio.get_running_loop()
+
+    first = run_coro_sync(_current_loop())
+    second = run_coro_sync(_current_loop())
+    assert first is second
+
+
 @pytest.mark.asyncio
 async def test_run_coro_sync_inside_running_loop() -> None:
     """Verify run_coro_sync executes safely via ThreadPoolExecutor when called within a running loop."""
