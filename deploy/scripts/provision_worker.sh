@@ -96,6 +96,9 @@ if ! command -v tailscale &>/dev/null; then
   apt-get update -qq
   apt-get install -y -qq tailscale
 fi
+# Ensure no auto-generated machine key / tailnet state is baked into the golden image
+systemctl stop tailscaled >/dev/null 2>&1 || true
+rm -f /var/lib/tailscale/tailscaled.state
 
 # 3. Install uv (SHA-256 verified)
 if ! command -v uv &>/dev/null; then
