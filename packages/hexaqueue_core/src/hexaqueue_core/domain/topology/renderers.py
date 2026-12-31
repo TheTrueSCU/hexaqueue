@@ -40,6 +40,7 @@ PROVIDER_BOX_COLORS: dict[str, str] = {
 
 DIFF_BADGES: dict[TopologyChangeKind, str] = {
     TopologyChangeKind.ADDED: " [+]",
+    TopologyChangeKind.IMPLIED: " [i]",
     TopologyChangeKind.MODIFIED: " [~]",
     TopologyChangeKind.REMOVED: " [-]",
     TopologyChangeKind.UNCHANGED: "",
@@ -47,6 +48,7 @@ DIFF_BADGES: dict[TopologyChangeKind, str] = {
 
 DIFF_EDGE_COLORS: dict[TopologyChangeKind, str] = {
     TopologyChangeKind.ADDED: "#16a34a",
+    TopologyChangeKind.IMPLIED: "#0284c7",
     TopologyChangeKind.MODIFIED: "#d97706",
     TopologyChangeKind.REMOVED: "#dc2626",
     TopologyChangeKind.UNCHANGED: "#64748b",
@@ -54,6 +56,7 @@ DIFF_EDGE_COLORS: dict[TopologyChangeKind, str] = {
 
 DIFF_FILL_STROKE: dict[TopologyChangeKind, tuple[str, str, str]] = {
     TopologyChangeKind.ADDED: ("#dcfce7", "#16a34a", "#14532d"),
+    TopologyChangeKind.IMPLIED: ("#e0f2fe", "#0284c7", "#0c4a6e"),
     TopologyChangeKind.MODIFIED: ("#fef3c7", "#d97706", "#78350f"),
     TopologyChangeKind.REMOVED: ("#fee2e2", "#dc2626", "#7f1d1d"),
     TopologyChangeKind.UNCHANGED: ("#f1f5f9", "#475569", "#0f172a"),

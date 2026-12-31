@@ -42,6 +42,7 @@ class TopologyChangeKind(StrEnum):
     """Diff classification for a topology node or edge."""
 
     ADDED = "added"
+    IMPLIED = "implied"
     MODIFIED = "modified"
     REMOVED = "removed"
     UNCHANGED = "unchanged"
@@ -184,6 +185,13 @@ class TopologyDiff(BaseModel):
         return sum(
             1 for n in self.nodes if n.kind == TopologyChangeKind.MODIFIED
         ) + sum(1 for e in self.edges if e.kind == TopologyChangeKind.MODIFIED)
+
+    @property
+    def implied_count(self) -> int:
+        """Return count of nodes and edges converted from explicit to implied."""
+        return sum(1 for n in self.nodes if n.kind == TopologyChangeKind.IMPLIED) + sum(
+            1 for e in self.edges if e.kind == TopologyChangeKind.IMPLIED
+        )
 
     @property
     def removed_count(self) -> int:

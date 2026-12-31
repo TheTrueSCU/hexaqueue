@@ -22,6 +22,7 @@ _ROLE_LABELS: dict[ComponentKind, str] = {
     ComponentKind.BASTION: "Bastion",
     ComponentKind.CONTROLLER: "Controller",
     ComponentKind.DATABASE: "Primary Database",
+    ComponentKind.IMAGE_STORE: "Image Store",
     ComponentKind.STORAGE_CAS: "CAS Storage",
     ComponentKind.TELEMETRY: "Telemetry",
     ComponentKind.WORKER_POOL: "Worker Pool",

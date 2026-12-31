@@ -118,4 +118,33 @@ def test_property_diff_identity_has_no_changes(
     assert diff.has_changes is False
     assert diff.added_count == 0
     assert diff.modified_count == 0
+    assert diff.implied_count == 0
+
+
+def test_diff_topologies_marks_explicit_to_inferred_as_implied() -> None:
+    """Converting explicit node/edge to inferred classifies both as IMPLIED."""
+    explicit_node = TopologyNode(
+        id="gcp-us-west4-images",
+        kind=ComponentKind.IMAGE_STORE,
+        provider=CspProvider.GCP,
+        region="us-west4",
+        inferred=False,
+    )
+    explicit_edge = TopologyEdge(
+        source="gcp-us-west4-images",
+        target="gcp-burst",
+        transport=LinkTransport.PRIVATE_VCN,
+        inferred=False,
+    )
+    base = TopologyManifest(name="stack", nodes=[explicit_node], edges=[explicit_edge])
+    target = TopologyManifest(
+        name="stack",
+        nodes=[explicit_node.model_copy(update={"inferred": True})],
+        edges=[explicit_edge.model_copy(update={"inferred": True})],
+    )
+    diff = diff_topologies(base, target)
+    assert diff.has_changes is True
+    assert diff.implied_count == 2
+    assert diff.nodes[0].kind == TopologyChangeKind.IMPLIED
+    assert diff.edges[0].kind == TopologyChangeKind.IMPLIED
     assert diff.removed_count == 0
