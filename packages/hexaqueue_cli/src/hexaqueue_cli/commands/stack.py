@@ -19,6 +19,7 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
+from hexaqueue_cli.commands import stack_image
 from hexaqueue_core.adapters.topology import render_topology_diagram
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.topology import (
@@ -42,6 +43,7 @@ app = typer.Typer(
     help="Validate, diff, and plan declarative multi-CSP Hexaqueue stacks.",
     no_args_is_help=True,
 )
+app.add_typer(stack_image.app, name="image")
 console = Console()
 
 

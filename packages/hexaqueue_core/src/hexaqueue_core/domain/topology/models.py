@@ -84,6 +84,7 @@ class TopologyNode(BaseModel):
     spot: bool = False
     transport: LinkTransport = LinkTransport.PRIVATE_VCN
     attributes: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    inferred: bool = False
 
     def display_label(self) -> str:
         """Return the normalized human-readable label for this component.
@@ -108,6 +109,7 @@ class TopologyEdge(BaseModel):
     target: str = Field(min_length=1)
     transport: LinkTransport = LinkTransport.PRIVATE_VCN
     label: str = ""
+    inferred: bool = False
 
 
 class TopologyManifest(BaseModel):
