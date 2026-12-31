@@ -168,15 +168,19 @@ jobs:
             "${SUBNET_ARGS[@]}"
 
           echo "Waiting for SSH readiness via IAP tunnel..."
-          for i in $(seq 1 12); do
+          for i in $(seq 1 15); do
             if gcloud compute ssh "$TEMP_VM_NAME" \
               --project="$GCP_PROJECT_ID" \
               --zone="$GCP_ZONE" \
               --tunnel-through-iap \
-              --command="true" >/dev/null 2>&1; then
+              --quiet \
+              --ssh-flag="-o StrictHostKeyChecking=no" \
+              --ssh-flag="-o ConnectTimeout=10" \
+              --command="true"; then
               echo "SSH ready on attempt ${i}."
               exit 0
             fi
+            echo "SSH attempt ${i} not ready yet; retrying in 10s..."
             sleep 10
           done
           echo "::error::Timed out waiting for SSH on ${TEMP_VM_NAME}."
@@ -193,19 +197,25 @@ jobs:
             "${TEMP_VM_NAME}:/tmp/provision_worker.sh" \
             --project="$GCP_PROJECT_ID" \
             --zone="$GCP_ZONE" \
-            --tunnel-through-iap
+            --tunnel-through-iap \
+            --quiet \
+            --scp-flag="-o StrictHostKeyChecking=no"
 
           gcloud compute ssh "$TEMP_VM_NAME" \
             --project="$GCP_PROJECT_ID" \
             --zone="$GCP_ZONE" \
             --tunnel-through-iap \
+            --quiet \
+            --ssh-flag="-o StrictHostKeyChecking=no" \
             --command="sudo /bin/bash /tmp/provision_worker.sh --role '${ROLE}' --git-ref '${GIT_REF}' --max-critical '${MAX_CRITICAL}'"
 
           gcloud compute scp "${TEMP_VM_NAME}:/etc/hexaqueue/image-scan-summary.json" \
             /tmp/image-scan-summary.json \
             --project="$GCP_PROJECT_ID" \
             --zone="$GCP_ZONE" \
-            --tunnel-through-iap
+            --tunnel-through-iap \
+            --quiet \
+            --scp-flag="-o StrictHostKeyChecking=no"
 
           RESOLVED_SHA="$(jq -r '.git_sha' /tmp/image-scan-summary.json)"
           GIT_SHA_SHORT="${RESOLVED_SHA:0:12}"
