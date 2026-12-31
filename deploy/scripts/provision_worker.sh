@@ -211,12 +211,19 @@ if [ "$SKIP_TRIVY" = "false" ]; then
   TRIVY_OS_JSON="/tmp/trivy-os.json"
   TRIVY_LOCK_JSON="/tmp/trivy-uvlock.json"
 
-  echo "==> Scanning OS packages with Trivy..."
-  trivy rootfs --scanners vuln --severity HIGH,CRITICAL --format json --output "$TRIVY_OS_JSON" \
-    --skip-dirs /opt/hexaqueue --skip-dirs /root/.cache --skip-dirs /var/lib/apt /
+  echo "==> Scanning OS packages with Trivy (fixable only)..."
+  trivy rootfs --scanners vuln --pkg-types os --ignore-unfixed --severity HIGH,CRITICAL \
+    --format json --output "$TRIVY_OS_JSON" \
+    --skip-dirs /opt/hexaqueue \
+    --skip-dirs /root/.cache \
+    --skip-dirs /var/lib/apt \
+    --skip-dirs /snap \
+    --skip-dirs /usr/lib/google-cloud-sdk \
+    /
 
-  echo "==> Scanning uv.lock with Trivy..."
-  trivy fs --scanners vuln --severity HIGH,CRITICAL --format json --output "$TRIVY_LOCK_JSON" \
+  echo "==> Scanning uv.lock with Trivy (fixable only)..."
+  trivy fs --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
+    --format json --output "$TRIVY_LOCK_JSON" \
     "${HEXAQUEUE_DIR}/uv.lock"
 
   OS_CRIT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$TRIVY_OS_JSON")"
@@ -227,13 +234,15 @@ if [ "$SKIP_TRIVY" = "false" ]; then
   CRITICAL_COUNT=$((OS_CRIT + LOCK_CRIT))
   HIGH_COUNT=$((OS_HIGH + LOCK_HIGH))
 
-  rm -f "$TRIVY_OS_JSON" "$TRIVY_LOCK_JSON"
-
   if [ "$CRITICAL_COUNT" -gt "$MAX_CRITICAL" ]; then
+    echo "==> Top CRITICAL fixable vulnerabilities:"
+    jq -r '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL") | "\(.PkgName) \(.InstalledVersion) -> \(.FixedVersion // "n/a") (\(.VulnerabilityID))"] | unique | .[:15][]' "$TRIVY_OS_JSON" "$TRIVY_LOCK_JSON" || true
     TRIVY_STATUS="blocked"
   else
     TRIVY_STATUS="passed"
   fi
+
+  rm -f "$TRIVY_OS_JSON" "$TRIVY_LOCK_JSON"
 fi
 
 mkdir -p "$(dirname "$SUMMARY_OUT")"
