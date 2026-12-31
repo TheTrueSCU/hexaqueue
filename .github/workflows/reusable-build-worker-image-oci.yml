@@ -1,0 +1,223 @@
+name: Reusable Build Worker Image (OCI)
+
+on:
+  workflow_call:
+    inputs:
+      trigger:
+        description: "Build trigger label (routine or change)"
+        required: true
+        type: string
+      role:
+        description: "Image role (worker; controller DR deferred)"
+        required: false
+        type: string
+        default: "worker"
+      arch:
+        description: "CPU architecture (arm64 or amd64)"
+        required: false
+        type: string
+        default: "arm64"
+      git_ref:
+        description: "Git ref or commit SHA to bake into the golden image"
+        required: false
+        type: string
+        default: "main"
+      region:
+        description: "OCI region identifier"
+        required: false
+        type: string
+        default: "us-phoenix-1"
+      candidate_retention:
+        description: "Number of newest hq-state=candidate images to retain (active/previous never pruned)"
+        required: false
+        type: number
+        default: 2
+      max_critical:
+        description: "Maximum allowed Trivy CRITICAL vulnerabilities before blocking image capture"
+        required: false
+        type: number
+        default: 0
+      dry_run:
+        description: "Validate inputs and scripts without launching cloud VMs"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      OCI_CLI_USER:
+        required: false
+      OCI_CLI_TENANCY:
+        required: false
+      OCI_CLI_FINGERPRINT:
+        required: false
+      OCI_CLI_KEY_CONTENT:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-oci:
+    name: Build OCI Golden Image (${{ inputs.role }} / ${{ inputs.arch }} / ${{ inputs.trigger }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TRIGGER: ${{ inputs.trigger }}
+      ROLE: ${{ inputs.role }}
+      OCI_ARCH: ${{ inputs.arch }}
+      GIT_REF: ${{ inputs.git_ref }}
+      OCI_REGION: ${{ inputs.region }}
+      OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
+      OCI_SUBNET_OCID: ${{ vars.OCI_WORKER_SUBNET_OCID }}
+      OCI_AVAILABILITY_DOMAIN: ${{ vars.OCI_AVAILABILITY_DOMAIN }}
+      OCI_SOURCE_IMAGE_OCID: ${{ inputs.arch == 'amd64' && vars.OCI_UBUNTU_X86_IMAGE_OCID || vars.OCI_UBUNTU_ARM64_IMAGE_OCID }}
+      OCI_SHAPE: ${{ inputs.arch == 'amd64' && 'VM.Standard.E5.Flex' || 'VM.Standard.A1.Flex' }}
+      CANDIDATE_RETENTION: ${{ inputs.candidate_retention }}
+      MAX_CRITICAL: ${{ inputs.max_critical }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs and OCI configuration
+        id: validate
+        env:
+          HAS_OCI_KEY: ${{ secrets.OCI_CLI_KEY_CONTENT != '' }}
+          HAS_OCI_USER: ${{ secrets.OCI_CLI_USER != '' }}
+        run: |
+          set -euo pipefail
+          case "$TRIGGER" in
+            routine|change) ;;
+            *)
+              echo "::error::Invalid trigger '$TRIGGER' (expected 'routine' or 'change')."
+              exit 1
+              ;;
+          esac
+          case "$OCI_ARCH" in
+            arm64|amd64) ;;
+            *)
+              echo "::error::Invalid arch '$OCI_ARCH' (expected 'arm64' or 'amd64')."
+              exit 1
+              ;;
+          esac
+          bash -n deploy/scripts/provision_worker.sh
+          bash -n deploy/scripts/build_oci_worker_image.sh
+          bash -n deploy/tofu/templates/worker_bootstrap.sh
+
+          BUILD_DATE_LABEL="$(date -u +%Y%m%d-%H%M%S)"
+          echo "build_date_label=${BUILD_DATE_LABEL}" >> "$GITHUB_OUTPUT"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run enabled; skipping OCI authentication and VM build."
+            exit 0
+          fi
+          if [ -z "$OCI_COMPARTMENT_OCID" ] || [ -z "$OCI_SUBNET_OCID" ] || [ -z "$OCI_AVAILABILITY_DOMAIN" ] || [ -z "$OCI_SOURCE_IMAGE_OCID" ]; then
+            echo "::error::Missing OCI_* repository variables (OCI_COMPARTMENT_OCID, OCI_WORKER_SUBNET_OCID, OCI_AVAILABILITY_DOMAIN, OCI_UBUNTU_*_IMAGE_OCID)."
+            exit 1
+          fi
+          if [ "$HAS_OCI_KEY" != "true" ] || [ "$HAS_OCI_USER" != "true" ]; then
+            echo "::error::Missing OCI_CLI_USER / OCI_CLI_KEY_CONTENT secrets."
+            exit 1
+          fi
+
+      - name: Install uv
+        if: inputs.dry_run != true
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install and configure OCI CLI
+        if: inputs.dry_run != true
+        env:
+          OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+          OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+          OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+          OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+        run: |
+          set -euo pipefail
+          uv tool install "oci-cli==3.99.1"
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_CLI_KEY_CONTENT" > ~/.oci/oci_api_key.pem
+          chmod 600 ~/.oci/oci_api_key.pem
+          cat <<EOF > ~/.oci/config
+          [DEFAULT]
+          user=${OCI_CLI_USER}
+          fingerprint=${OCI_CLI_FINGERPRINT}
+          tenancy=${OCI_CLI_TENANCY}
+          region=${OCI_REGION}
+          key_file=${HOME}/.oci/oci_api_key.pem
+          EOF
+          chmod 600 ~/.oci/config
+
+      - name: Build and capture OCI candidate image
+        id: build
+        if: inputs.dry_run != true
+        env:
+          BUILD_DATE_LABEL: ${{ steps.validate.outputs.build_date_label }}
+        run: /bin/bash deploy/scripts/build_oci_worker_image.sh
+
+      - name: Pin-safe candidate pruning
+        id: prune
+        if: inputs.dry_run != true
+        run: |
+          set -euo pipefail
+          CANDIDATES_JSON="$(oci compute image list \
+            --compartment-id "$OCI_COMPARTMENT_OCID" \
+            --sort-by TIMECREATED \
+            --sort-order DESC \
+            --all \
+            --query "data[?\"freeform-tags\".\"hq-state\" == 'candidate' && \"freeform-tags\".\"hq-role\" == '${ROLE}' && \"freeform-tags\".\"hq-arch\" == '${OCI_ARCH}'].{id:id,name:\"display-name\",state:\"freeform-tags\".\"hq-state\"}")"
+
+          TOTAL="$(echo "$CANDIDATES_JSON" | jq 'length')"
+          PRUNED_COUNT=0
+          if [ "$TOTAL" -gt "$CANDIDATE_RETENTION" ]; then
+            while read -r row; do
+              IMG_ID="$(echo "$row" | jq -r '.id')"
+              STATE="$(echo "$row" | jq -r '.state // ""')"
+              if [ "$STATE" != "candidate" ]; then
+                continue
+              fi
+              echo "Pruning old OCI candidate image: ${IMG_ID}"
+              oci compute image delete --image-id "$IMG_ID" --force
+              PRUNED_COUNT=$((PRUNED_COUNT + 1))
+            done < <(echo "$CANDIDATES_JSON" | jq -c ".[${CANDIDATE_RETENTION}:][]")
+          fi
+          echo "pruned_count=${PRUNED_COUNT}" >> "$GITHUB_OUTPUT"
+
+      - name: Write workflow summary
+        if: always()
+        env:
+          IMAGE_NAME: ${{ steps.build.outputs.image_name }}
+          IMAGE_OCID: ${{ steps.build.outputs.image_ocid }}
+          RESOLVED_SHA: ${{ steps.build.outputs.resolved_sha }}
+          TRIVY_STATUS: ${{ steps.build.outputs.trivy_status }}
+          TRIVY_CRITICAL: ${{ steps.build.outputs.trivy_critical }}
+          TRIVY_HIGH: ${{ steps.build.outputs.trivy_high }}
+          PRUNED_COUNT: ${{ steps.prune.outputs.pruned_count }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "$DRY_RUN" = "true" ] && [ "$JOB_STATUS" = "success" ]; then
+            STATE_LABEL="dry-run"
+          elif [ "$TRIVY_STATUS" = "blocked" ]; then
+            STATE_LABEL="blocked (Trivy critical threshold exceeded)"
+          elif [ "$JOB_STATUS" != "success" ]; then
+            STATE_LABEL="failed"
+          else
+            STATE_LABEL="candidate (never auto-promoted)"
+          fi
+          {
+            echo "### Worker Golden Image Build (oci / ${ROLE} / ${OCI_ARCH})"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Trigger | \`${TRIGGER}\` |"
+            echo "| Dry Run | \`${DRY_RUN}\` |"
+            echo "| Region / Shape | \`${OCI_REGION}\` / \`${OCI_SHAPE}\` |"
+            echo "| Git Ref | \`${GIT_REF}\` |"
+            echo "| Resolved SHA | \`${RESOLVED_SHA:-n/a}\` |"
+            echo "| Candidate Image | \`${IMAGE_NAME:-n/a}\` (\`${IMAGE_OCID:-n/a}\`) |"
+            echo "| Trivy Status | \`${TRIVY_STATUS:-n/a}\` (critical=${TRIVY_CRITICAL:-n/a}, high=${TRIVY_HIGH:-n/a}) |"
+            echo "| Pruned Candidates | \`${PRUNED_COUNT:-0}\` |"
+            echo "| State | \`${STATE_LABEL}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

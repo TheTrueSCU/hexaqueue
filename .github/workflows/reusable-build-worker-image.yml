@@ -42,6 +42,14 @@ on:
         required: false
       GCP_SERVICE_ACCOUNT:
         required: false
+      OCI_CLI_USER:
+        required: false
+      OCI_CLI_TENANCY:
+        required: false
+      OCI_CLI_FINGERPRINT:
+        required: false
+      OCI_CLI_KEY_CONTENT:
+        required: false
 
 permissions:
   contents: read
@@ -63,9 +71,26 @@ jobs:
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
+  oci:
+    name: Dispatch OCI Build
+    if: inputs.csp == 'oci'
+    uses: ./.github/workflows/reusable-build-worker-image-oci.yml
+    with:
+      trigger: ${{ inputs.trigger }}
+      role: ${{ inputs.role }}
+      git_ref: ${{ inputs.git_ref }}
+      candidate_retention: ${{ inputs.candidate_retention }}
+      max_critical: ${{ inputs.max_critical }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets:
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+
   unsupported-csp:
     name: Unsupported or Deferred CSP
-    if: inputs.csp != 'gcp'
+    if: inputs.csp != 'gcp' && inputs.csp != 'oci'
     runs-on: ubuntu-latest
     env:
       CSP: ${{ inputs.csp }}
