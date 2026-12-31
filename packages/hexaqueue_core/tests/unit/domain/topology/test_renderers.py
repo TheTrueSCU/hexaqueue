@@ -5,11 +5,15 @@ from hexaqueue_core.domain.topology.diff import diff_topologies
 from hexaqueue_core.domain.topology.models import (
     ComponentKind,
     LinkTransport,
+    TopologyChangeKind,
     TopologyEdge,
     TopologyManifest,
     TopologyNode,
 )
 from hexaqueue_core.domain.topology.renderers import (
+    DIFF_BADGES,
+    DIFF_EDGE_COLORS,
+    DIFF_FILL_STROKE,
     PROVIDER_LABELS,
     component_icon_role,
     render_tofu_tfvars,
@@ -105,8 +109,36 @@ def test_render_topology_mermaid_with_diff() -> None:
 def test_component_icon_role_maps_kinds() -> None:
     assert component_icon_role(ComponentKind.DATABASE) == "database"
     assert component_icon_role(ComponentKind.STORAGE_CAS) == "storage"
+    assert component_icon_role(ComponentKind.IMAGE_STORE) == "storage"
     assert component_icon_role(ComponentKind.CONTROLLER) == "compute"
     assert component_icon_role(ComponentKind.WORKER_POOL) == "compute"
+
+
+def test_implied_diff_styling_and_svg_badge() -> None:
+    """Explicit-to-inferred transitions render with the IMPLIED [i] badge and palette."""
+    assert DIFF_BADGES[TopologyChangeKind.IMPLIED] == " [i]"
+    assert DIFF_EDGE_COLORS[TopologyChangeKind.IMPLIED] == "#0284c7"
+    assert DIFF_FILL_STROKE[TopologyChangeKind.IMPLIED] == (
+        "#e0f2fe",
+        "#0284c7",
+        "#0c4a6e",
+    )
+
+    _base, explicit = _sample_manifests()
+    inferred = explicit.model_copy(
+        update={
+            "nodes": [
+                n.model_copy(update={"inferred": True}) if n.id == "gcp-burst" else n
+                for n in explicit.nodes
+            ],
+            "edges": [e.model_copy(update={"inferred": True}) for e in explicit.edges],
+        }
+    )
+    svg = render_topology_svg(inferred, diff=diff_topologies(explicit, inferred))
+    assert "GCP Burst Pool (worker_pool) [i]" in svg
+    assert "#e0f2fe" in svg
+    assert "#0284c7" in svg
+    assert "#0c4a6e" in svg
 
 
 def test_render_topology_svg_with_diff() -> None:
