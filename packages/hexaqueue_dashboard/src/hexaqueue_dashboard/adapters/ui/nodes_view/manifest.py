@@ -10,6 +10,7 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 from hexaqueue_core.domain.config import CspProvider
+from hexaqueue_core.domain.images import ImagePointerCatalog
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.topology import (
     ComponentKind,
@@ -119,11 +120,96 @@ def _append_worker_node(
     )
 
 
+def _append_image_stores_and_idle_pools(
+    manifest_nodes: list[TopologyNode],
+    manifest_edges: list[TopologyEdge],
+    image_catalog: ImagePointerCatalog | None,
+) -> None:
+    """Ensure every configured regional image store and pool stays visible."""
+    if image_catalog is None:
+        return
+
+    existing_worker_ids_by_csp: dict[CspProvider, list[str]] = {}
+    for node in manifest_nodes:
+        if node.kind == ComponentKind.WORKER_POOL and node.attributes.get("role") != (
+            "workstation"
+        ):
+            existing_worker_ids_by_csp.setdefault(node.provider, []).append(node.id)
+
+    for pointer in image_catalog.pointers.values():
+        csp = pointer.csp
+        csp_key = csp.value.lower()
+        region_slug = pointer.region.replace("_", "-")
+        store_id = f"{csp_key}-{region_slug}-images"
+        pin_label = pointer.active_image_id or "unpinned"
+        store_label = f"{csp.value} Custom Images ({pointer.region})\n{pin_label}"
+        transport = (
+            LinkTransport.PRIVATE_VCN
+            if csp == CspProvider.OCI
+            else LinkTransport.PUBLIC
+        )
+        manifest_nodes.append(
+            TopologyNode(
+                id=store_id,
+                kind=ComponentKind.IMAGE_STORE,
+                provider=csp,
+                region=pointer.region,
+                label=store_label,
+                transport=LinkTransport.PRIVATE_VCN,
+                inferred=True,
+                attributes={"active_image_id": pin_label},
+            )
+        )
+        manifest_edges.append(
+            TopologyEdge(
+                source="oci-controller",
+                target=store_id,
+                transport=transport,
+                label="manage images",
+                inferred=True,
+            )
+        )
+
+        pool_targets = existing_worker_ids_by_csp.get(csp, [])
+        if not pool_targets:
+            idle_id = f"{csp_key}-pool-idle"
+            edge_transport = (
+                LinkTransport.PRIVATE_VCN
+                if csp == CspProvider.OCI
+                else LinkTransport.TAILSCALE
+            )
+            edge_label = "private VCN" if csp == CspProvider.OCI else "Tailscale mesh"
+            _append_worker_node(
+                manifest_nodes,
+                manifest_edges,
+                node_id=idle_id,
+                provider=csp,
+                transport=edge_transport,
+                edge_label=edge_label,
+                label=f"{csp.value} Pool (0 idle)",
+                attributes={"idle": True},
+            )
+            pool_targets = [idle_id]
+            existing_worker_ids_by_csp[csp] = pool_targets
+
+        for target_id in pool_targets:
+            manifest_edges.append(
+                TopologyEdge(
+                    source=store_id,
+                    target=target_id,
+                    transport=LinkTransport.PRIVATE_VCN,
+                    label="pinned image",
+                    inferred=True,
+                )
+            )
+
+
 def build_cluster_topology_manifest(
     nodes: list[NodeTelemetryPulse],
     scaling: ClusterScalingSnapshot | None = None,
     *,
     name: str = "live-cluster",
+    image_catalog: ImagePointerCatalog | None = None,
 ) -> TopologyManifest:
     """Project live worker telemetry and scaling state into a ``TopologyManifest``.
 
@@ -131,6 +217,9 @@ def build_cluster_topology_manifest(
         nodes: Active worker ``NodeTelemetryPulse`` records.
         scaling: Optional ``ClusterScalingSnapshot`` supplying desired pool counts.
         name: Logical manifest name (defaults to ``"live-cluster"``).
+        image_catalog: Optional ``ImagePointerCatalog`` keeping regional image
+            stores and idle pools enclosed inside their CSP boxes even when
+            scaled to zero.
 
     Returns:
         Typed ``TopologyManifest`` compatible with ``diff_topologies``,
@@ -229,6 +318,7 @@ def build_cluster_topology_manifest(
                 attributes={"role": "workstation", "tier": tier_name},
             )
 
+    _append_image_stores_and_idle_pools(manifest_nodes, manifest_edges, image_catalog)
     return TopologyManifest(name=name, nodes=manifest_nodes, edges=manifest_edges)
 
 

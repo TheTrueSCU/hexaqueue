@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 from hexaqueue_core.domain.config import CspProvider
+from hexaqueue_core.domain.images import ImagePointerCatalog, PinnedImagePointer
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot, InstancePoolState
 from hexaqueue_core.domain.topology import (
     redact_topology_manifest,
@@ -90,3 +91,52 @@ def test_build_cluster_topology_manifest_projects_live_and_ghosts() -> None:
     mermaid = render_topology_mermaid(redacted)
     assert "frank-laptop" not in mermaid
     assert "hexaqueue_tp" not in mermaid
+
+
+def test_build_cluster_topology_manifest_includes_gcp_store_and_idle_pool() -> None:
+    """Scale-to-zero GCP image store and idle pool stay enclosed in GCP box."""
+    catalog = ImagePointerCatalog(
+        pointers={
+            "gcp:us-west4:worker:amd64": PinnedImagePointer(
+                csp=CspProvider.GCP,
+                region="us-west4",
+                active_image_id="hq-worker-f1cb60b9",
+            )
+        }
+    )
+    manifest = build_cluster_topology_manifest([], scaling=None, image_catalog=catalog)
+    assert validate_topology(manifest) == []
+
+    by_id = {n.id: n for n in manifest.nodes}
+    assert "gcp-us-west4-images" in by_id
+    assert by_id["gcp-us-west4-images"].provider == CspProvider.GCP
+    assert "hq-worker-f1cb60b9" in by_id["gcp-us-west4-images"].label
+    assert "gcp-pool-idle" in by_id
+    assert by_id["gcp-pool-idle"].provider == CspProvider.GCP
+
+    pairs = {(e.source, e.target): e for e in manifest.edges}
+    assert pairs[("gcp-us-west4-images", "gcp-pool-idle")].label == "pinned image"
+    assert pairs[("oci-controller", "gcp-us-west4-images")].label == "manage images"
+
+
+def test_build_cluster_topology_manifest_links_store_to_live_gcp_worker() -> None:
+    """Active GCP worker links directly from its image store without idle ghost."""
+    catalog = ImagePointerCatalog(
+        pointers={
+            "gcp:us-west4:worker:amd64": PinnedImagePointer(
+                csp=CspProvider.GCP,
+                region="us-west4",
+                active_image_id="hq-worker-f1cb60b9",
+            )
+        }
+    )
+    nodes = [
+        _pulse("gcp-worker-live", labels={"provider": "gcp", "role": "burst"}),
+    ]
+    manifest = build_cluster_topology_manifest(
+        nodes, scaling=None, image_catalog=catalog
+    )
+    by_id = {n.id: n for n in manifest.nodes}
+    assert "gcp-pool-idle" not in by_id
+    pairs = {(e.source, e.target): e for e in manifest.edges}
+    assert pairs[("gcp-us-west4-images", "gcp-worker-live")].label == "pinned image"
