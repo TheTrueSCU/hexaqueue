@@ -27,6 +27,12 @@ variable "machine_type" {
   default     = "e2-standard-4"
 }
 
+variable "worker_image" {
+  description = "Pinned Compute Engine boot image URI or family for spillover workers (e.g. projects/hexaqueue-gcp-poc/global/images/<id>)"
+  type        = string
+  default     = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+}
+
 variable "spot" {
   description = "Use Spot (preemptible) VMs for cost-efficient burst capacity"
   type        = bool

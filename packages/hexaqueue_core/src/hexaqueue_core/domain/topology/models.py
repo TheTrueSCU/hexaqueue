@@ -22,6 +22,7 @@ class ComponentKind(StrEnum):
     BASTION = "bastion"
     CONTROLLER = "controller"
     DATABASE = "database"
+    IMAGE_STORE = "image_store"
     STORAGE_CAS = "storage_cas"
     TELEMETRY = "telemetry"
     WORKER_POOL = "worker_pool"

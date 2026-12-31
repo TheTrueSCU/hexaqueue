@@ -1,0 +1,17 @@
+# Authoritative active/previous worker golden-image pointers per CSP/region/role/arch (#504).
+# Automated CI builds ONLY create hq-state=candidate images and never mutate this file.
+# Promotions and rollbacks are manual, admin-gated operations (hq stack image promote|rollback).
+version: "1"
+pointers:
+  gcp:us-west4:worker:amd64:
+    csp: GCP
+    region: us-west4
+    role: worker
+    arch: amd64
+    # Proven Slice 1 candidates (not yet promoted to live MIG):
+    #   - hq-worker-a9d622d8c286-20261231-071830 (routine, trivy passed: critical=0, high=0)
+    #   - hq-worker-a9d622d8c286-20261231-071601 (change,  trivy passed: critical=0, high=0)
+    active_image_id: null
+    previous_image_id: null
+    updated_at: null
+    updated_by: null
