@@ -20,7 +20,44 @@ def test_storage_volume_port_is_abstract() -> None:
 def test_presigned_storage_port_is_abstract() -> None:
     """Verify PresignedStoragePort is an abstract interface."""
     assert inspect.isabstract(PresignedStoragePort)
+    assert "storage_provider" in PresignedStoragePort.__abstractmethods__
+    assert "storage_region" in PresignedStoragePort.__abstractmethods__
     assert "generate_presigned_upload_url" in PresignedStoragePort.__abstractmethods__
+    assert "put_object_bytes" in PresignedStoragePort.__abstractmethods__
+    assert "get_object_bytes" in PresignedStoragePort.__abstractmethods__
+    assert "list_objects" in PresignedStoragePort.__abstractmethods__
+
+
+def test_presigned_storage_port_requires_cas_methods() -> None:
+    """Verify concrete subclasses must implement all abstract CAS methods."""
+
+    class _IncompleteAdapter(PresignedStoragePort):
+        async def generate_presigned_upload_url(
+            self,
+            key: str,
+            content_type: str | None = None,
+            expires_in_seconds: int = 3600,
+        ) -> str:
+            return f"https://example/{key}"
+
+        async def generate_presigned_download_url(
+            self,
+            key: str,
+            expires_in_seconds: int = 3600,
+        ) -> str:
+            return f"https://example/{key}"
+
+        async def object_exists(self, key: str) -> bool:
+            return False
+
+        async def get_object_metadata(self, key: str) -> dict[str, str]:
+            return {}
+
+        async def delete_object(self, key: str) -> None:
+            return None
+
+    with pytest.raises(TypeError, match="abstract"):
+        _IncompleteAdapter()  # type: ignore[abstract]  # ty: ignore[abstract-class-instantiation]
 
 
 def test_volume_allocation_model() -> None:

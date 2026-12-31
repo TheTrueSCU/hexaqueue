@@ -81,9 +81,15 @@ def _resolve_storage_port(
     if provider == "OCI" or pool_id:
         creds = OciCredentialsConfig(use_instance_principals=True)
         bucket = os.environ.get("HEXAQUEUE_COLLATERAL_BUCKET") or "hexaqueue-collateral"
+        namespace = (os.environ.get("HEXAQUEUE_OCI_NAMESPACE") or "").strip() or None
+        region = (
+            os.environ.get("HEXAQUEUE_OCI_REGION") or os.environ.get("OCI_REGION") or ""
+        ).strip() or None
         storage_port = OciPresignedStorageAdapter.from_credentials(
             credentials=creds,
+            namespace=namespace,
             bucket_name=bucket,
+            region=region,
         )
     else:
         storage_port = InMemoryPresignedStorageAdapter()

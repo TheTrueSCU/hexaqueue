@@ -177,6 +177,14 @@ class SliceTaskDescriptor(BaseModel):
     session_id: str = Field(description="Parent test session or run identifier")
     slice_id: str = Field(description="Unique test slice or job identifier")
     slice_index: int = Field(default=0, ge=0, description="Slice zero-index")
+    storage_provider: str | None = Field(
+        default=None,
+        description="Lowercase CSP/backend identifier hosting presigned storage objects",
+    )
+    storage_region: str | None = Field(
+        default=None,
+        description="Optional region identifier hosting presigned storage objects",
+    )
     task_type: str = Field(
         default="test", description="Task classification ('test' or 'job')"
     )
@@ -191,6 +199,22 @@ class SliceTaskDescriptor(BaseModel):
     total_slices: int = Field(
         default=1, ge=1, description="Total slices in session or run"
     )
+
+    def is_same_storage_csp(self, worker_provider: str | None) -> bool | None:
+        """Check whether a worker executes in the same CSP as this task's storage.
+
+        Args:
+            worker_provider: Worker CSP label (e.g. ``'oci'``, ``'gcp'``, ``'aws'``).
+
+        Returns:
+            ``True`` if both CSPs match, ``False`` if they differ, or ``None`` if
+            either side is unset.
+        """
+        storage_csp = (self.storage_provider or "").strip().lower()
+        worker_csp = (worker_provider or "").strip().lower()
+        if not storage_csp or not worker_csp:
+            return None
+        return storage_csp == worker_csp
 
 
 class SliceLease(BaseModel):

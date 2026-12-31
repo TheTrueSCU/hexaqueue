@@ -484,14 +484,7 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             if leased_ev is not None and not leased_ev.is_set():
                 leased_ev.set()
 
-        if task.collateral_id and self._collateral_service is not None:
-            fresh_url = await self._resolve_collateral_url(task.collateral_id)
-            if fresh_url:
-                task = task.model_copy(update={"collateral_download_url": fresh_url})
-                lease = lease.model_copy(update={"task": task})
-                async with self._condition:
-                    if lease.lease_id in self._active_leases:
-                        self._active_leases[lease.lease_id] = lease
+        lease, task = await self._refresh_lease_presigned_urls(lease, task)
 
         await self._persist_lease_grant(task.slice_id, lease)
 
@@ -499,6 +492,39 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             await self._mark_job_running(task.slice_id, worker_id)
 
         return lease
+
+    async def _refresh_lease_presigned_urls(
+        self, lease: SliceLease, task: SliceTaskDescriptor
+    ) -> tuple[SliceLease, SliceTaskDescriptor]:
+        """Refresh short-lived collateral download and coverage upload URLs at lease grant."""
+        task_updates: dict[str, str] = {}
+        if self._storage_port is not None:
+            storage_csp = getattr(self._storage_port, "storage_provider", None)
+            if isinstance(storage_csp, str) and storage_csp.strip():
+                task_updates["storage_provider"] = storage_csp.strip().lower()
+            storage_reg = getattr(self._storage_port, "storage_region", None)
+            if isinstance(storage_reg, str) and storage_reg.strip():
+                task_updates["storage_region"] = storage_reg.strip().lower()
+        if task.collateral_id and self._collateral_service is not None:
+            fresh_url = await self._resolve_collateral_url(task.collateral_id)
+            if fresh_url:
+                task_updates["collateral_download_url"] = fresh_url
+        if task.coverage_sources and self._storage_port is not None:
+            cov_key = f"coverage/{task.session_id}/{task.slice_id}.coverage"
+            with contextlib.suppress(Exception):
+                fresh_cov_url = await self._storage_port.generate_presigned_upload_url(
+                    key=cov_key,
+                    expires_in_seconds=3600,
+                )
+                if fresh_cov_url:
+                    task_updates["coverage_upload_url"] = fresh_cov_url
+        if task_updates:
+            task = task.model_copy(update=task_updates)
+            lease = lease.model_copy(update={"task": task})
+            async with self._condition:
+                if lease.lease_id in self._active_leases:
+                    self._active_leases[lease.lease_id] = lease
+        return lease, task
 
     async def _mark_job_running(self, job_id: str, worker_id: str) -> None:
         """Notify the scheduler controller when a job slice begins execution."""

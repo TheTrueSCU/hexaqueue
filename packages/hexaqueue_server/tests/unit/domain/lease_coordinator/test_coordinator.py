@@ -604,6 +604,42 @@ async def test_lease_slice_falls_back_to_initial_collateral_url_on_refresh_error
 
 
 @pytest.mark.asyncio
+async def test_lease_slice_refreshes_coverage_upload_url() -> None:
+    """Verify lease_slice refreshes coverage upload PAR URL right before handoff."""
+    mock_storage = MagicMock()
+    mock_storage.storage_provider = "OCI"
+    mock_storage.storage_region = "us-phoenix-1"
+    mock_storage.generate_presigned_upload_url = AsyncMock(
+        side_effect=["https://cov-par-stale", "https://cov-par-fresh"]
+    )
+    coord = SliceLeaseCoordinator(storage_port=mock_storage)
+    slices = [
+        TestSliceDispatch(
+            slice_id="slice-cov-1",
+            slice_index=0,
+            total_slices=1,
+            test_nodeids=["t::a"],
+        )
+    ]
+    await coord.enqueue_session_slices(
+        session_id="sess-cov-refresh",
+        slices=slices,
+        coverage_sources=["pkg"],
+    )
+
+    lease = await coord.lease_slice("worker-cov-1")
+    assert lease is not None
+
+    leased_cov_url = lease.task.coverage_upload_url
+    assert leased_cov_url == "https://cov-par-fresh"
+    assert lease.task.storage_provider == "oci"
+    assert lease.task.storage_region == "us-phoenix-1"
+
+    stored_cov_url = coord._active_leases[lease.lease_id].task.coverage_upload_url
+    assert stored_cov_url == "https://cov-par-fresh"
+
+
+@pytest.mark.asyncio
 async def test_cancel_task_records_only_cancelled_lease_ids() -> None:
     """Verify cancel_task records evicted active leases without flagging completed ones."""
     coord = SliceLeaseCoordinator()

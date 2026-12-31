@@ -91,6 +91,16 @@ class PresignedStoragePort(ABC):
         stores using time-bounded preauthenticated URLs.
     """
 
+    @property
+    @abstractmethod
+    def storage_provider(self) -> str:
+        """Return the lowercase CSP/backend identifier hosting this store (e.g. ``'oci'``, ``'aws'``, ``'gcp'``)."""
+
+    @property
+    @abstractmethod
+    def storage_region(self) -> str | None:
+        """Return the optional region identifier hosting this store, or ``None`` for local/in-memory stores."""
+
     @abstractmethod
     async def generate_presigned_upload_url(
         self,
@@ -165,6 +175,57 @@ class PresignedStoragePort(ABC):
 
         Raises:
             HexaqueueError: If object deletion encounters a transport error.
+        """
+
+    @abstractmethod
+    async def put_object_bytes(
+        self,
+        key: str,
+        data: bytes,
+        content_type: str | None = None,
+        metadata: dict[str, str] | None = None,
+    ) -> None:
+        """Upload raw bytes directly into object storage.
+
+        Args:
+            key: Target object key.
+            data: Binary payload bytes to store.
+            content_type: Optional MIME content type.
+            metadata: Optional custom key/value metadata pairs.
+
+        Raises:
+            HexaqueueError: If upload fails.
+
+        Notes/Architectural Intent:
+            Provides a single provider-neutral async contract implemented by OCI,
+            local, and in-memory adapters (and reusable by future S3/GCS adapters)
+            without colliding with synchronous test helpers named ``put_object``.
+        """
+
+    @abstractmethod
+    async def get_object_bytes(self, key: str) -> bytes:
+        """Retrieve raw bytes of an object from storage.
+
+        Args:
+            key: Target object key.
+
+        Returns:
+            Binary object payload bytes.
+
+        Raises:
+            HexaqueueError: If object is missing or retrieval fails.
+        """
+
+    @abstractmethod
+    async def list_objects(self, prefix: str = "") -> list[dict[str, str | int]]:
+        """List object keys, sizes, and timestamps matching a prefix.
+
+        Args:
+            prefix: Optional key prefix filter (e.g. ``"collateral/"``).
+
+        Returns:
+            List of dictionaries containing ``key``, ``size_bytes``, and
+            optional ``time_created`` / ``time_modified`` entries.
         """
 
 

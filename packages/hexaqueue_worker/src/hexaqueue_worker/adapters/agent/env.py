@@ -431,6 +431,19 @@ class WorkerAgentConfig:
         )
         if raw_provider:
             labels["provider"] = raw_provider
+        raw_region = (
+            (
+                os.environ.get("HEXAQUEUE_WORKER_REGION")
+                or os.environ.get("OCI_REGION")
+                or os.environ.get("AWS_REGION")
+                or os.environ.get("GOOGLE_CLOUD_REGION")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
+        if raw_region:
+            labels["region"] = raw_region
 
         return cls(
             controller_url=controller_url,

@@ -112,3 +112,34 @@ async def test_local_presigned_storage_path_traversal_rejection() -> None:
         adapter = LocalPresignedStorageAdapter(base_dir=tmpdir)
         with pytest.raises(HexaqueueError, match="Path traversal detected"):
             await adapter.generate_presigned_upload_url("../../../etc/passwd")
+
+
+@pytest.mark.asyncio
+async def test_uniform_cas_methods_in_memory_and_local() -> None:
+    """Verify uniform put_object_bytes/get_object_bytes/list_objects across adapters."""
+    mem = InMemoryPresignedStorageAdapter()
+    assert mem.storage_provider == "memory"
+    assert mem.storage_region is None
+    await mem.put_object_bytes(
+        "collateral/abc/pkg.tar.gz", b"mem-bytes", metadata={"owner": "alice"}
+    )
+    raw_mem = await mem.get_object_bytes("collateral/abc/pkg.tar.gz")
+    assert raw_mem == b"mem-bytes"
+    listed_mem = await mem.list_objects("collateral/")
+    assert len(listed_mem) == 1
+    assert listed_mem[0]["key"] == "collateral/abc/pkg.tar.gz"
+    assert listed_mem[0]["size_bytes"] == len(b"mem-bytes")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        local = LocalPresignedStorageAdapter(base_dir=tmpdir)
+        await local.put_object_bytes(
+            "collateral/def/pkg.tar.gz", b"disk-bytes", metadata={"owner": "bob"}
+        )
+        raw_local = await local.get_object_bytes("collateral/def/pkg.tar.gz")
+        assert raw_local == b"disk-bytes"
+        listed_local = await local.list_objects("collateral/")
+        assert len(listed_local) == 1
+        assert listed_local[0]["key"] == "collateral/def/pkg.tar.gz"
+        assert listed_local[0]["size_bytes"] == len(b"disk-bytes")
+        with pytest.raises(HexaqueueError, match="not found"):
+            await local.get_object_bytes("collateral/missing.tar.gz")

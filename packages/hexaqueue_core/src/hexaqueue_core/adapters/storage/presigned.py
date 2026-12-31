@@ -33,6 +33,16 @@ class InMemoryPresignedStorageAdapter(PresignedStoragePort):
         self._objects: dict[str, bytes] = {}
         self._metadata: dict[str, dict[str, str]] = {}
 
+    @property
+    def storage_provider(self) -> str:
+        """Return the backend identifier for in-memory storage."""
+        return "memory"
+
+    @property
+    def storage_region(self) -> str | None:
+        """Return ``None`` because in-memory storage is not tied to a cloud region."""
+        return None
+
     async def generate_presigned_upload_url(
         self,
         key: str,
@@ -123,6 +133,72 @@ class InMemoryPresignedStorageAdapter(PresignedStoragePort):
         self._objects.pop(clean_key, None)
         self._metadata.pop(clean_key, None)
 
+    async def put_object_bytes(
+        self,
+        key: str,
+        data: bytes,
+        content_type: str | None = None,
+        metadata: dict[str, str] | None = None,
+    ) -> None:
+        """Store raw bytes asynchronously using the uniform PresignedStoragePort method.
+
+        Args:
+            key: Target object key.
+            data: Binary payload bytes.
+            content_type: Optional MIME content type.
+            metadata: Optional custom key/value metadata pairs.
+        """
+        clean_key = key.lstrip("/")
+        now_iso = datetime.now(UTC).isoformat()
+        self._objects[clean_key] = data
+        meta: dict[str, str] = {
+            "content-length": str(len(data)),
+            "content-type": content_type or "application/octet-stream",
+            "time-created": now_iso,
+            "time-modified": now_iso,
+        }
+        if metadata:
+            for k, v in metadata.items():
+                meta[str(k)] = str(v)
+        self._metadata[clean_key] = meta
+
+    async def get_object_bytes(self, key: str) -> bytes:
+        """Retrieve raw bytes asynchronously from in-memory storage.
+
+        Args:
+            key: Target object key.
+
+        Returns:
+            Binary payload bytes.
+
+        Raises:
+            HexaqueueError: If object is not found.
+        """
+        return self.get_object(key)
+
+    async def list_objects(self, prefix: str = "") -> list[dict[str, str | int]]:
+        """List stored object keys, sizes, and timestamps matching a prefix.
+
+        Args:
+            prefix: Optional key prefix filter.
+
+        Returns:
+            List of dictionaries with ``key``, ``size_bytes``, and optional timestamps.
+        """
+        clean_prefix = prefix.lstrip("/")
+        items: list[dict[str, str | int]] = []
+        for k, v in sorted(self._objects.items()):
+            if not k.startswith(clean_prefix):
+                continue
+            meta = self._metadata.get(k, {})
+            entry: dict[str, str | int] = {"key": k, "size_bytes": len(v)}
+            if meta.get("time-created"):
+                entry["time_created"] = meta["time-created"]
+            if meta.get("time-modified"):
+                entry["time_modified"] = meta["time-modified"]
+            items.append(entry)
+        return items
+
     # Test helper methods
     def put_object(
         self,
@@ -179,6 +255,16 @@ class LocalPresignedStorageAdapter(PresignedStoragePort):
             Path(base_dir) if base_dir else Path.home() / ".hexaqueue" / "storage"
         )
         self._base_dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def storage_provider(self) -> str:
+        """Return the backend identifier for local POSIX storage."""
+        return "local"
+
+    @property
+    def storage_region(self) -> str | None:
+        """Return ``None`` because local storage is not tied to a cloud region."""
+        return None
 
     def _get_path(self, key: str) -> Path:
         """Resolve safe local path for key without traversal.
@@ -297,6 +383,85 @@ class LocalPresignedStorageAdapter(PresignedStoragePort):
         meta_file = target.with_suffix(target.suffix + ".meta.json")
         if meta_file.is_file():
             meta_file.unlink()
+
+    async def put_object_bytes(
+        self,
+        key: str,
+        data: bytes,
+        content_type: str | None = None,
+        metadata: dict[str, str] | None = None,
+    ) -> None:
+        """Write raw bytes and optional sidecar metadata to local storage.
+
+        Args:
+            key: Target object key.
+            data: Binary payload bytes.
+            content_type: Optional MIME content type.
+            metadata: Optional custom key/value metadata pairs.
+        """
+        target = self._get_path(key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        now_iso = datetime.now(UTC).isoformat()
+        meta: dict[str, str] = {
+            "content-length": str(len(data)),
+            "content-type": content_type or "application/octet-stream",
+            "time-created": now_iso,
+            "time-modified": now_iso,
+        }
+        if metadata:
+            for k, v in metadata.items():
+                meta[str(k)] = str(v)
+        meta_file = target.with_suffix(target.suffix + ".meta.json")
+        meta_file.write_text(json.dumps(meta), encoding="utf-8")
+
+    async def get_object_bytes(self, key: str) -> bytes:
+        """Read raw bytes from local storage.
+
+        Args:
+            key: Target object key.
+
+        Returns:
+            Binary payload bytes.
+
+        Raises:
+            HexaqueueError: If file does not exist locally.
+        """
+        target = self._get_path(key)
+        if not target.is_file():
+            msg = f"Object '{key}' not found at local storage path '{target}'"
+            raise HexaqueueError(msg)
+        return target.read_bytes()
+
+    async def list_objects(self, prefix: str = "") -> list[dict[str, str | int]]:
+        """List local storage files matching a prefix.
+
+        Args:
+            prefix: Optional key prefix filter.
+
+        Returns:
+            List of dictionaries with ``key``, ``size_bytes``, and ``time_modified``.
+        """
+        clean_prefix = prefix.lstrip("/")
+        root = self._base_dir.resolve()
+        items: list[dict[str, str | int]] = []
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.name.endswith(".meta.json"):
+                continue
+            rel_key = path.relative_to(root).as_posix()
+            if not rel_key.startswith(clean_prefix):
+                continue
+            stat = path.stat()
+            items.append(
+                {
+                    "key": rel_key,
+                    "size_bytes": int(stat.st_size),
+                    "time_modified": datetime.fromtimestamp(
+                        stat.st_mtime, UTC
+                    ).isoformat(),
+                }
+            )
+        return items
 
 
 __all__ = [
