@@ -1,0 +1,342 @@
+name: Reusable Build Worker Image (GCP)
+
+on:
+  workflow_call:
+    inputs:
+      trigger:
+        description: "Build trigger label (routine or change)"
+        required: true
+        type: string
+      role:
+        description: "Image role (worker; controller DR deferred)"
+        required: false
+        type: string
+        default: "worker"
+      git_ref:
+        description: "Git ref or commit SHA to bake into the golden image"
+        required: false
+        type: string
+        default: "main"
+      project_id:
+        description: "GCP project ID for Compute Engine custom images"
+        required: false
+        type: string
+        default: ""
+      region:
+        description: "GCP region for custom image storage location"
+        required: false
+        type: string
+        default: "us-west4"
+      zone:
+        description: "GCP zone for the temporary build VM"
+        required: false
+        type: string
+        default: "us-west4-a"
+      machine_type:
+        description: "GCP machine type for the temporary build VM"
+        required: false
+        type: string
+        default: "e2-standard-4"
+      subnet:
+        description: "Optional GCP subnetwork name for the temporary build VM"
+        required: false
+        type: string
+        default: ""
+      candidate_retention:
+        description: "Number of newest hq-state=candidate images to retain (active/previous never pruned)"
+        required: false
+        type: number
+        default: 2
+      max_critical:
+        description: "Maximum allowed Trivy CRITICAL vulnerabilities before blocking image capture"
+        required: false
+        type: number
+        default: 0
+      dry_run:
+        description: "Validate inputs and provisioning script without launching cloud VMs"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      GCP_WORKLOAD_IDENTITY_PROVIDER:
+        required: false
+      GCP_SERVICE_ACCOUNT:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-gcp:
+    name: Build GCP Golden Image (${{ inputs.role }} / ${{ inputs.trigger }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TRIGGER: ${{ inputs.trigger }}
+      ROLE: ${{ inputs.role }}
+      GIT_REF: ${{ inputs.git_ref }}
+      GCP_PROJECT_ID: ${{ inputs.project_id || vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ inputs.region }}
+      GCP_ZONE: ${{ inputs.zone }}
+      GCP_MACHINE_TYPE: ${{ inputs.machine_type }}
+      GCP_SUBNET: ${{ inputs.subnet }}
+      CANDIDATE_RETENTION: ${{ inputs.candidate_retention }}
+      MAX_CRITICAL: ${{ inputs.max_critical }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs and GCP configuration
+        id: validate
+        env:
+          HAS_WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+          HAS_SA: ${{ secrets.GCP_SERVICE_ACCOUNT != '' }}
+        run: |
+          set -euo pipefail
+          case "$TRIGGER" in
+            routine|change) ;;
+            *)
+              echo "::error::Invalid trigger '$TRIGGER' (expected 'routine' or 'change')."
+              exit 1
+              ;;
+          esac
+          if [ "$ROLE" != "worker" ]; then
+            echo "::error::Unsupported role '$ROLE' (only 'worker' is currently supported)."
+            exit 1
+          fi
+          bash -n deploy/scripts/provision_worker.sh
+          bash -n deploy/tofu/templates/worker_bootstrap.sh
+
+          BUILD_DATE_LABEL="$(date -u +%Y%m%d-%H%M%S)"
+          TEMP_VM_NAME="hq-img-build-${RUN_ID}-${RUN_ATTEMPT}"
+          {
+            echo "build_date_label=${BUILD_DATE_LABEL}"
+            echo "temp_vm_name=${TEMP_VM_NAME}"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run enabled; skipping cloud authentication and VM build."
+            exit 0
+          fi
+
+          if [ -z "$GCP_PROJECT_ID" ]; then
+            echo "::error::GCP_PROJECT_ID is not set (pass input project_id or set repository variable GCP_PROJECT_ID)."
+            exit 1
+          fi
+          if [ "$HAS_WIF_PROVIDER" != "true" ] || [ "$HAS_SA" != "true" ]; then
+            echo "::error::Missing GCP_WORKLOAD_IDENTITY_PROVIDER or GCP_SERVICE_ACCOUNT secret for keyless WIF authentication."
+            exit 1
+          fi
+
+      - name: Authenticate to GCP (Workload Identity Federation)
+        if: inputs.dry_run != true
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          project_id: ${{ inputs.project_id || vars.GCP_PROJECT_ID }}
+
+      - name: Launch temporary build VM
+        if: inputs.dry_run != true
+        env:
+          TEMP_VM_NAME: ${{ steps.validate.outputs.temp_vm_name }}
+        run: |
+          set -euo pipefail
+          SUBNET_ARGS=()
+          if [ -n "$GCP_SUBNET" ]; then
+            SUBNET_ARGS+=(--subnet="$GCP_SUBNET")
+          fi
+          gcloud compute instances create "$TEMP_VM_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --machine-type="$GCP_MACHINE_TYPE" \
+            --image-family=ubuntu-2404-lts-amd64 \
+            --image-project=ubuntu-os-cloud \
+            --boot-disk-size=40GB \
+            --boot-disk-type=pd-balanced \
+            --no-service-account \
+            --no-scopes \
+            --shielded-secure-boot \
+            --metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE \
+            --labels="hq-state=building,hq-trigger=${TRIGGER},hq-role=${ROLE}" \
+            "${SUBNET_ARGS[@]}"
+
+          echo "Waiting for SSH readiness via IAP tunnel..."
+          for i in $(seq 1 12); do
+            if gcloud compute ssh "$TEMP_VM_NAME" \
+              --project="$GCP_PROJECT_ID" \
+              --zone="$GCP_ZONE" \
+              --tunnel-through-iap \
+              --command="true" >/dev/null 2>&1; then
+              echo "SSH ready on attempt ${i}."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Timed out waiting for SSH on ${TEMP_VM_NAME}."
+          exit 1
+
+      - name: Provision, smoke-test, and Trivy-scan temp VM
+        id: provision
+        if: inputs.dry_run != true
+        env:
+          TEMP_VM_NAME: ${{ steps.validate.outputs.temp_vm_name }}
+        run: |
+          set -euo pipefail
+          gcloud compute scp deploy/scripts/provision_worker.sh \
+            "${TEMP_VM_NAME}:/tmp/provision_worker.sh" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --tunnel-through-iap
+
+          gcloud compute ssh "$TEMP_VM_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --tunnel-through-iap \
+            --command="sudo /bin/bash /tmp/provision_worker.sh --role '${ROLE}' --git-ref '${GIT_REF}' --max-critical '${MAX_CRITICAL}'"
+
+          gcloud compute scp "${TEMP_VM_NAME}:/etc/hexaqueue/image-scan-summary.json" \
+            /tmp/image-scan-summary.json \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --tunnel-through-iap
+
+          RESOLVED_SHA="$(jq -r '.git_sha' /tmp/image-scan-summary.json)"
+          GIT_SHA_SHORT="${RESOLVED_SHA:0:12}"
+          TRIVY_STATUS="$(jq -r '.trivy_status' /tmp/image-scan-summary.json)"
+          TRIVY_CRITICAL="$(jq -r '.critical' /tmp/image-scan-summary.json)"
+          TRIVY_HIGH="$(jq -r '.high' /tmp/image-scan-summary.json)"
+
+          {
+            echo "resolved_sha=${RESOLVED_SHA}"
+            echo "git_sha_short=${GIT_SHA_SHORT}"
+            echo "trivy_status=${TRIVY_STATUS}"
+            echo "trivy_critical=${TRIVY_CRITICAL}"
+            echo "trivy_high=${TRIVY_HIGH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Capture immutable GCP candidate image
+        id: capture
+        if: inputs.dry_run != true
+        env:
+          TEMP_VM_NAME: ${{ steps.validate.outputs.temp_vm_name }}
+          BUILD_DATE_LABEL: ${{ steps.validate.outputs.build_date_label }}
+          GIT_SHA_SHORT: ${{ steps.provision.outputs.git_sha_short }}
+          TRIVY_STATUS: ${{ steps.provision.outputs.trivy_status }}
+          TRIVY_CRITICAL: ${{ steps.provision.outputs.trivy_critical }}
+          TRIVY_HIGH: ${{ steps.provision.outputs.trivy_high }}
+        run: |
+          set -euo pipefail
+          IMAGE_NAME="hq-${ROLE}-${GIT_SHA_SHORT}-${BUILD_DATE_LABEL}"
+          gcloud compute instances stop "$TEMP_VM_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --quiet
+
+          gcloud compute images create "$IMAGE_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --source-disk="$TEMP_VM_NAME" \
+            --source-disk-zone="$GCP_ZONE" \
+            --storage-location="$GCP_REGION" \
+            --description="Hexaqueue ${ROLE} golden image candidate (${GIT_SHA_SHORT}, trigger=${TRIGGER}, trivy=${TRIVY_STATUS})" \
+            --labels="hq-state=candidate,hq-trigger=${TRIGGER},hq-role=${ROLE},git-sha=${GIT_SHA_SHORT},build-date=${BUILD_DATE_LABEL},trivy-status=${TRIVY_STATUS},trivy-critical=${TRIVY_CRITICAL},trivy-high=${TRIVY_HIGH}"
+
+          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Pin-safe candidate pruning
+        id: prune
+        if: inputs.dry_run != true
+        run: |
+          set -euo pipefail
+          CANDIDATES_JSON="$(gcloud compute images list \
+            --project="$GCP_PROJECT_ID" \
+            --filter="labels.hq-state=candidate AND labels.hq-role=${ROLE}" \
+            --sort-by="~creationTimestamp" \
+            --format="json(name,labels.hq-state,creationTimestamp)")"
+
+          TOTAL="$(echo "$CANDIDATES_JSON" | jq 'length')"
+          echo "Found ${TOTAL} candidate image(s) for role=${ROLE} (retention=${CANDIDATE_RETENTION})."
+          PRUNED_COUNT=0
+          PRUNED_NAMES=""
+          if [ "$TOTAL" -gt "$CANDIDATE_RETENTION" ]; then
+            while read -r row; do
+              NAME="$(echo "$row" | jq -r '.name')"
+              STATE="$(echo "$row" | jq -r '.labels["hq-state"] // ""')"
+              if [ "$STATE" != "candidate" ]; then
+                echo "Skipping ${NAME} because hq-state='${STATE}' (must be 'candidate')."
+                continue
+              fi
+              echo "Pruning old candidate image: ${NAME}"
+              gcloud compute images delete "$NAME" --project="$GCP_PROJECT_ID" --quiet
+              PRUNED_COUNT=$((PRUNED_COUNT + 1))
+              if [ -n "$PRUNED_NAMES" ]; then
+                PRUNED_NAMES="${PRUNED_NAMES}, ${NAME}"
+              else
+                PRUNED_NAMES="${NAME}"
+              fi
+            done < <(echo "$CANDIDATES_JSON" | jq -c ".[${CANDIDATE_RETENTION}:][]")
+          else
+            echo "Nothing to prune."
+          fi
+
+          {
+            echo "pruned_count=${PRUNED_COUNT}"
+            echo "pruned_names=${PRUNED_NAMES}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write workflow summary
+        if: always()
+        env:
+          IMAGE_NAME: ${{ steps.capture.outputs.image_name }}
+          RESOLVED_SHA: ${{ steps.provision.outputs.resolved_sha }}
+          TRIVY_STATUS: ${{ steps.provision.outputs.trivy_status }}
+          TRIVY_CRITICAL: ${{ steps.provision.outputs.trivy_critical }}
+          TRIVY_HIGH: ${{ steps.provision.outputs.trivy_high }}
+          PRUNED_COUNT: ${{ steps.prune.outputs.pruned_count }}
+          PRUNED_NAMES: ${{ steps.prune.outputs.pruned_names }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "$DRY_RUN" = "true" ] && [ "$JOB_STATUS" = "success" ]; then
+            STATE_LABEL="dry-run"
+          elif [ "$TRIVY_STATUS" = "blocked" ]; then
+            STATE_LABEL="blocked (Trivy critical threshold exceeded)"
+          elif [ "$JOB_STATUS" != "success" ]; then
+            STATE_LABEL="failed"
+          else
+            STATE_LABEL="candidate (never auto-promoted)"
+          fi
+          {
+            echo "### Worker Golden Image Build (gcp / ${ROLE})"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Trigger | \`${TRIGGER}\` |"
+            echo "| Dry Run | \`${DRY_RUN}\` |"
+            echo "| Region / Zone | \`${GCP_REGION}\` / \`${GCP_ZONE}\` |"
+            echo "| Git Ref | \`${GIT_REF}\` |"
+            echo "| Resolved SHA | \`${RESOLVED_SHA:-n/a}\` |"
+            echo "| Candidate Image | \`${IMAGE_NAME:-n/a}\` |"
+            echo "| Trivy Status | \`${TRIVY_STATUS:-n/a}\` (critical=${TRIVY_CRITICAL:-n/a}, high=${TRIVY_HIGH:-n/a}) |"
+            echo "| Pruned Candidates | \`${PRUNED_COUNT:-0}\`${PRUNED_NAMES:+ (\`${PRUNED_NAMES}\`)} |"
+            echo "| State | \`${STATE_LABEL}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete temporary build VM
+        if: always() && inputs.dry_run != true
+        env:
+          TEMP_VM_NAME: ${{ steps.validate.outputs.temp_vm_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TEMP_VM_NAME" ] && [ -n "$GCP_PROJECT_ID" ]; then
+            gcloud compute instances delete "$TEMP_VM_NAME" \
+              --project="$GCP_PROJECT_ID" \
+              --zone="$GCP_ZONE" \
+              --delete-disks=all \
+              --quiet || true
+          fi

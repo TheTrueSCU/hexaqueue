@@ -1,0 +1,76 @@
+name: Reusable Build Worker Image
+
+on:
+  workflow_call:
+    inputs:
+      csp:
+        description: "Target cloud provider (gcp; oci/aws/azure sub-workflows added in later slices)"
+        required: false
+        type: string
+        default: "gcp"
+      trigger:
+        description: "Build trigger label (routine or change)"
+        required: true
+        type: string
+      role:
+        description: "Image role (worker; controller DR deferred)"
+        required: false
+        type: string
+        default: "worker"
+      git_ref:
+        description: "Git ref or commit SHA to bake into the golden image"
+        required: false
+        type: string
+        default: "main"
+      candidate_retention:
+        description: "Number of newest hq-state=candidate images to retain (active/previous never pruned)"
+        required: false
+        type: number
+        default: 2
+      max_critical:
+        description: "Maximum allowed Trivy CRITICAL vulnerabilities before blocking image capture"
+        required: false
+        type: number
+        default: 0
+      dry_run:
+        description: "Validate inputs and provisioning script without launching cloud VMs"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      GCP_WORKLOAD_IDENTITY_PROVIDER:
+        required: false
+      GCP_SERVICE_ACCOUNT:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  gcp:
+    name: Dispatch GCP Build
+    if: inputs.csp == 'gcp'
+    uses: ./.github/workflows/reusable-build-worker-image-gcp.yml
+    with:
+      trigger: ${{ inputs.trigger }}
+      role: ${{ inputs.role }}
+      git_ref: ${{ inputs.git_ref }}
+      candidate_retention: ${{ inputs.candidate_retention }}
+      max_critical: ${{ inputs.max_critical }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets:
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+  unsupported-csp:
+    name: Unsupported or Deferred CSP
+    if: inputs.csp != 'gcp'
+    runs-on: ubuntu-latest
+    env:
+      CSP: ${{ inputs.csp }}
+    steps:
+      - name: Report CSP status
+        run: |
+          echo "::error::CSP '${CSP}' does not yet have a reusable-build-worker-image-${CSP}.yml sub-workflow (OCI is tracked in hexaqueue#504 Slice 3)."
+          exit 1
