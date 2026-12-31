@@ -6,7 +6,9 @@ import asyncio
 import base64
 import contextlib
 import io
+import logging
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -18,7 +20,11 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from hexaqueue_core.domain.lease import SliceLease, SliceReportPayload
+from hexaqueue_core.domain.lease import (
+    SliceLease,
+    SliceReportPayload,
+    SliceTaskDescriptor,
+)
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_worker.adapters.agent.env import (
     _build_task_env,
@@ -29,6 +35,30 @@ from hexaqueue_worker.adapters.agent.env import (
 
 if TYPE_CHECKING:
     from hexaqueue_worker.adapters.agent.env import WorkerAgentConfig
+
+_logger = logging.getLogger(__name__)
+_PAR_TOKEN_RE = re.compile(r"(/p/)[^/]+(/)")
+
+
+def _redact_presigned_url(url: str) -> str:
+    """Mask presigned/PAR bearer tokens and query strings for safe logging.
+
+    Args:
+        url: Raw presigned or PAR URL string (OCI PAR, S3 SigV4, GCS, Azure SAS).
+
+    Returns:
+        Sanitized URL string safe for logs and failure reports.
+
+    Notes/Architectural Intent:
+        Cross-cloud workers receive short-lived presigned URLs whose OCI
+        ``/p/<token>/`` path segment or signed query string grants bearer access
+        to CAS objects; redacting prevents token leakage into job reports,
+        databases, and operator dashboards.
+    """
+    redacted = _PAR_TOKEN_RE.sub(r"\1***REDACTED***\2", url)
+    if "?" in redacted:
+        redacted = redacted.split("?", 1)[0] + "?***REDACTED***"
+    return redacted
 
 
 class _WorkerExecutionMixin:
@@ -51,19 +81,41 @@ class _WorkerExecutionMixin:
         async def heartbeat(self, client: httpx.AsyncClient) -> bool:
             raise NotImplementedError
 
+    def _storage_locality_label(self, task: SliceTaskDescriptor) -> str:
+        """Classify whether this worker executes in the same CSP as task storage."""
+        worker_provider = (
+            self.config.labels.get("provider")
+            if isinstance(self.config.labels, dict)
+            else None
+        )
+        same_csp = task.is_same_storage_csp(worker_provider)
+        if same_csp is True:
+            return "same-csp"
+        if same_csp is False:
+            return "cross-csp"
+        return "unknown"
+
     async def _unpack_collateral(
         self, download_url: str, target_workspace: Path
     ) -> bool:
         """Download and unpack collateral workspace archive via PAR.
 
         Args:
-            download_url: Pre-authenticated GET URL.
+            download_url: Pre-authenticated HTTP(S) GET URL.
             target_workspace: Target directory for unpacked code.
 
         Returns:
             True if extraction succeeded, False otherwise.
         """
+        if not download_url.startswith(("http://", "https://")):
+            _logger.warning(
+                "Rejected non-HTTP(S) collateral URL scheme: %s",
+                _redact_presigned_url(download_url),
+            )
+            return False
+
         target_workspace.mkdir(parents=True, exist_ok=True)
+        safe_url = _redact_presigned_url(download_url)
 
         def _fetch() -> bool:
             try:
@@ -74,7 +126,12 @@ class _WorkerExecutionMixin:
                 with tarfile.open(fileobj=io.BytesIO(content), mode="r:*") as tar:
                     tar.extractall(path=target_workspace, filter="data")
                 return True
-            except Exception:
+            except Exception as exc:
+                _logger.warning(
+                    "Failed to fetch/unpack collateral from %s: %s",
+                    safe_url,
+                    exc,
+                )
                 return False
 
         return await asyncio.to_thread(_fetch)
@@ -95,6 +152,7 @@ class _WorkerExecutionMixin:
             return False
 
         payload_bytes = coverage_path.read_bytes()
+        safe_url = _redact_presigned_url(upload_url)
 
         def _put() -> bool:
             try:
@@ -105,8 +163,21 @@ class _WorkerExecutionMixin:
                     method="PUT",
                 )
                 with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
-                    return int(resp.status) in (200, 201)
-            except Exception:
+                    status_code = int(resp.status)
+                    if status_code not in (200, 201):
+                        _logger.warning(
+                            "Coverage upload to %s returned HTTP %d",
+                            safe_url,
+                            status_code,
+                        )
+                        return False
+                    return True
+            except Exception as exc:
+                _logger.warning(
+                    "Failed to upload coverage to %s: %s",
+                    safe_url,
+                    exc,
+                )
                 return False
 
         return await asyncio.to_thread(_put)
@@ -434,11 +505,23 @@ class _WorkerExecutionMixin:
 
         try:
             if task.collateral_download_url:
+                locality = self._storage_locality_label(task)
+                _logger.info(
+                    "Fetching collateral for slice %s (%s, storage=%s/%s): %s",
+                    task.slice_id,
+                    locality,
+                    task.storage_provider or "unknown",
+                    task.storage_region or "unknown",
+                    _redact_presigned_url(task.collateral_download_url),
+                )
                 extracted = await self._unpack_collateral(
                     task.collateral_download_url, workspace
                 )
                 if not extracted:
-                    error_msg = f"Failed to download or extract collateral from {task.collateral_download_url}"
+                    error_msg = (
+                        "Failed to download or extract collateral from "
+                        f"{_redact_presigned_url(task.collateral_download_url)}"
+                    )
                     exit_code = 1
 
             if exit_code == 0 and lease.lease_id not in self._cancelled_leases:

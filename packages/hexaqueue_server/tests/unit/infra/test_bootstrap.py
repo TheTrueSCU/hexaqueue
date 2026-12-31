@@ -81,6 +81,8 @@ def test_bootstrap_server_container_oci_configured() -> None:
         "HEXAQUEUE_CSP_PROVIDER": "OCI",
         "HEXAQUEUE_OCI_INSTANCE_POOL_ID": "ocid1.instancepool.oc1.phx..mock",
         "HEXAQUEUE_COLLATERAL_BUCKET": "mock-bucket",
+        "HEXAQUEUE_OCI_NAMESPACE": "custom-ns",
+        "HEXAQUEUE_OCI_REGION": "us-ashburn-1",
     }
     with (
         patch.dict("os.environ", env_vars, clear=False),
@@ -95,6 +97,10 @@ def test_bootstrap_server_container_oci_configured() -> None:
         coord = di.resolve(SliceLeaseCoordinator)
         autoscaler_active = coord.has_autoscaler
         assert autoscaler_active is True
+        storage = di.resolve(PresignedStoragePort)
+        assert getattr(storage, "bucket_name", None) == "mock-bucket"
+        assert getattr(storage, "namespace", None) == "custom-ns"
+        assert getattr(storage, "region", None) == "us-ashburn-1"
 
 
 def test_bootstrap_server_container_wires_scheduler_storage(

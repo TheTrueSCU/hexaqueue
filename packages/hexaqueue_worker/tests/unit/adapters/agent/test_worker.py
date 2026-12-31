@@ -213,6 +213,54 @@ async def test_worker_agent_unpack_collateral(tmp_path: Path) -> None:
         exists = target_file.exists()
         assert exists is True
 
+    # Non-HTTP(S) schemes (e.g. file://) must be rejected fail-closed
+    res_file = await agent._unpack_collateral("file:///etc/passwd", workspace)
+    assert res_file is False
+
+
+@pytest.mark.asyncio
+async def test_worker_agent_redacts_par_token_in_error(tmp_path: Path) -> None:
+    """Verify OCI PAR bearer token is redacted from failure error_message."""
+    cfg = WorkerAgentConfig(worker_id="w-redact", scratch_dir=tmp_path)
+    agent = WorkerAgent(cfg)
+    secret_url = (
+        "https://objectstorage.us-phoenix-1.oraclecloud.com"
+        "/p/super-secret-par-token/n/ns/b/bucket/o/collateral/pkg.tar.gz?expires=60"
+    )
+    lease = _make_dummy_lease("sl-redact", collateral_url=secret_url)
+
+    with patch.object(agent, "_unpack_collateral", return_value=False):
+        report = await agent.execute_slice(lease)
+        err = report.error_message or ""
+        assert report.exit_code == 1
+        assert "super-secret-par-token" not in err
+        assert "expires=60" not in err
+        assert "/p/***REDACTED***/" in err
+
+
+def test_worker_agent_storage_locality_classification() -> None:
+    """Verify worker classifies same-csp, cross-csp, and unknown storage locality."""
+    oci_agent = WorkerAgent(
+        WorkerAgentConfig(worker_id="w-oci", labels={"provider": "oci"})
+    )
+    gcp_agent = WorkerAgent(
+        WorkerAgentConfig(worker_id="w-gcp", labels={"provider": "gcp"})
+    )
+    local_agent = WorkerAgent(WorkerAgentConfig(worker_id="w-local", labels={}))
+
+    oci_task = _make_dummy_lease("sl-loc").task.model_copy(
+        update={"storage_provider": "oci", "storage_region": "us-phoenix-1"}
+    )
+    unknown_task = _make_dummy_lease("sl-unk").task
+
+    assert oci_task.is_same_storage_csp("OCI") is True
+    assert oci_task.is_same_storage_csp("gcp") is False
+    assert oci_task.is_same_storage_csp(None) is None
+    assert oci_agent._storage_locality_label(oci_task) == "same-csp"
+    assert gcp_agent._storage_locality_label(oci_task) == "cross-csp"
+    assert local_agent._storage_locality_label(oci_task) == "unknown"
+    assert oci_agent._storage_locality_label(unknown_task) == "unknown"
+
 
 @pytest.mark.asyncio
 async def test_worker_agent_upload_coverage(tmp_path: Path) -> None:

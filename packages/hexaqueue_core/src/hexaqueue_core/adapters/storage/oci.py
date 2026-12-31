@@ -68,6 +68,33 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
         """Return the configured OCI region identifier."""
         return self._region
 
+    @property
+    def storage_provider(self) -> str:
+        """Return the lowercase CSP identifier for OCI Object Storage."""
+        return "oci"
+
+    @property
+    def storage_region(self) -> str | None:
+        """Return the OCI region hosting this Object Storage bucket."""
+        return self._region
+
+    @staticmethod
+    def _resolve_instance_principal_region(
+        signer: Any,
+        credentials: OciCredentialsConfig,
+        explicit_region: str | None,
+        default_region: str,
+    ) -> str:
+        """Resolve region for instance-principal clients without hardcoding when available."""
+        if explicit_region:
+            return explicit_region
+        signer_region = getattr(signer, "region", None)
+        if isinstance(signer_region, str) and signer_region.strip():
+            return signer_region.strip()
+        if credentials.region:
+            return credentials.region
+        return default_region
+
     @classmethod
     def from_credentials(
         cls,
@@ -111,6 +138,12 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
                     )
                     client = oci_mod.object_storage.ObjectStorageClient(
                         config={}, signer=signer
+                    )
+                    r_name = cls._resolve_instance_principal_region(
+                        signer=signer,
+                        credentials=credentials,
+                        explicit_region=region,
+                        default_region=r_name,
                     )
                 elif (
                     credentials.key_content is not None
@@ -425,6 +458,31 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
                 sim_meta[str(k)] = str(v)
         self._simulated_metadata[clean_key] = sim_meta
 
+    async def put_object_bytes(
+        self,
+        key: str,
+        data: bytes,
+        content_type: str | None = None,
+        metadata: dict[str, str] | None = None,
+    ) -> None:
+        """Upload raw bytes directly into OCI Object Storage via the uniform port method.
+
+        Args:
+            key: Target object key.
+            data: Binary payload to upload.
+            content_type: Optional MIME content type.
+            metadata: Optional custom key/value metadata persisted as OCI ``opc_meta``.
+
+        Raises:
+            HexaqueueError: If direct upload fails.
+        """
+        await self.put_object(
+            key=key,
+            data=data,
+            content_type=content_type,
+            metadata=metadata,
+        )
+
     async def get_object_bytes(self, key: str) -> bytes:
         """Directly retrieve raw bytes of an object from OCI Object Storage.
 
@@ -472,7 +530,7 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
             return value.strip()
         return None
 
-    async def list_objects(self, prefix: str = "") -> list[dict[str, Any]]:
+    async def list_objects(self, prefix: str = "") -> list[dict[str, str | int]]:
         """List object keys, sizes, and timestamps matching a prefix in OCI Object Storage.
 
         Args:
@@ -493,12 +551,12 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
                     fields="name,size,timeCreated,timeModified",
                 )
                 objects = getattr(getattr(resp, "data", None), "objects", None) or []
-                items: list[dict[str, Any]] = []
+                items: list[dict[str, str | int]] = []
                 for obj in objects:
                     name = getattr(obj, "name", None)
                     if not name:
                         continue
-                    entry: dict[str, Any] = {
+                    entry: dict[str, str | int] = {
                         "key": str(name),
                         "size_bytes": int(getattr(obj, "size", 0) or 0),
                     }
@@ -513,7 +571,7 @@ class OciPresignedStorageAdapter(PresignedStoragePort):
             except Exception:
                 return []
 
-        results: list[dict[str, Any]] = []
+        results: list[dict[str, str | int]] = []
         for k, v in sorted(self._simulated_objects.items()):
             if not k.startswith(clean_prefix):
                 continue

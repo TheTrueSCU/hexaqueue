@@ -98,8 +98,12 @@ async def test_oci_storage_from_credentials_factory(
     )
 
     ip_creds = OciCredentialsConfig(use_instance_principals=True)
+    mock_oci.auth.signers.InstancePrincipalsSecurityTokenSigner.return_value.region = (
+        "us-ashburn-1"
+    )
     ip_adapter = OciPresignedStorageAdapter.from_credentials(ip_creds)
     assert ip_adapter._client is not None
+    assert ip_adapter.region == "us-ashburn-1"
     assert mock_oci.auth.signers.InstancePrincipalsSecurityTokenSigner.call_count == 1
 
     # Key file and key content branch

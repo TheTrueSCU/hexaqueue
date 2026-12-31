@@ -497,9 +497,6 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         self, bundle: CollateralBundle, active_path: Path
     ) -> None:
         """Upload a promoted CAS artifact to remote storage with owner metadata when supported."""
-        put_fn = getattr(self._storage_port, "put_object", None)
-        if not callable(put_fn):
-            return
         remote_key = f"collateral/{bundle.sha256_checksum}/{bundle.filename}"
         payload_bytes = active_path.read_bytes()
         put_meta = {
@@ -509,18 +506,18 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
             "kind": str(bundle.kind),
             "tier": str(bundle.tier),
         }
-        try:
-            sig = inspect.signature(put_fn)
-            accepts_meta = "metadata" in sig.parameters
-        except (TypeError, ValueError):
-            accepts_meta = False
-        put_res = (
-            put_fn(remote_key, payload_bytes, metadata=put_meta)
-            if accepts_meta
-            else put_fn(remote_key, payload_bytes)
-        )
-        if inspect.isawaitable(put_res):
-            await put_res
+        put_bytes_fn = getattr(self._storage_port, "put_object_bytes", None)
+        if callable(put_bytes_fn):
+            res = put_bytes_fn(remote_key, payload_bytes, metadata=put_meta)
+            if inspect.isawaitable(res):
+                await res
+            return
+        put_fn = getattr(self._storage_port, "put_object", None)
+        if not callable(put_fn):
+            return
+        res = put_fn(remote_key, payload_bytes, metadata=put_meta)
+        if inspect.isawaitable(res):
+            await res
 
     async def process_quarantine(self, collateral_id: str) -> CollateralBundle:
         """Execute security inspection and promote or isolate collateral."""
