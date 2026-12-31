@@ -164,7 +164,9 @@ jobs:
             echo "HQ_BUILD_SUMMARY=\${SUMMARY_COMPACT}" | tee /dev/ttyS0 || true
           fi
           echo "HQ_BUILD_STATUS=\${STATUS}" | tee /dev/ttyS0 || true
+          # Give the runner poll loop time to capture final serial output before poweroff
           sync
+          sleep 20
           poweroff
           EOF
 
@@ -189,24 +191,26 @@ jobs:
             "${SUBNET_ARGS[@]}"
 
           echo "Waiting for startup provisioner to complete and power off ${TEMP_VM_NAME}..."
+          SERIAL_LOG="/tmp/hq-serial.log"
+          : > "$SERIAL_LOG"
           VM_STATUS=""
-          for i in $(seq 1 60); do
+          for i in $(seq 1 90); do
             VM_STATUS="$(gcloud compute instances describe "$TEMP_VM_NAME" \
               --project="$GCP_PROJECT_ID" \
               --zone="$GCP_ZONE" \
               --format="value(status)")"
-            echo "Poll ${i}/60: status=${VM_STATUS}"
+            if [ "$VM_STATUS" = "RUNNING" ]; then
+              gcloud compute instances get-serial-port-output "$TEMP_VM_NAME" \
+                --project="$GCP_PROJECT_ID" \
+                --zone="$GCP_ZONE" \
+                --port=1 > "${SERIAL_LOG}.tmp" 2>/dev/null && mv "${SERIAL_LOG}.tmp" "$SERIAL_LOG" || true
+            fi
+            echo "Poll ${i}/90: status=${VM_STATUS}"
             if [ "$VM_STATUS" = "TERMINATED" ]; then
               break
             fi
-            sleep 15
+            sleep 10
           done
-
-          SERIAL_LOG="/tmp/hq-serial.log"
-          gcloud compute instances get-serial-port-output "$TEMP_VM_NAME" \
-            --project="$GCP_PROJECT_ID" \
-            --zone="$GCP_ZONE" \
-            --port=1 > "$SERIAL_LOG" || true
 
           if [ "$VM_STATUS" != "TERMINATED" ]; then
             echo "::error::Timed out waiting for ${TEMP_VM_NAME} to power off (last status=${VM_STATUS})."
