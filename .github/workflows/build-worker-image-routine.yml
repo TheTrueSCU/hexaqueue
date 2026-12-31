@@ -1,0 +1,46 @@
+name: Build Worker Image (Routine)
+
+on:
+  schedule:
+    # Weekly OS security-patch rebuild (Mondays at 06:00 UTC)
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      csp:
+        description: "Target cloud provider"
+        required: false
+        type: choice
+        options:
+          - gcp
+        default: gcp
+      git_ref:
+        description: "Git ref or commit SHA to bake"
+        required: false
+        type: string
+        default: main
+      dry_run:
+        description: "Validate inputs and scripts without launching cloud VMs"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: build-worker-image-routine-${{ inputs.csp || 'gcp' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/reusable-build-worker-image.yml
+    with:
+      csp: ${{ inputs.csp || 'gcp' }}
+      trigger: "routine"
+      role: "worker"
+      git_ref: ${{ inputs.git_ref || 'main' }}
+      dry_run: ${{ inputs.dry_run || false }}
+    secrets:
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}

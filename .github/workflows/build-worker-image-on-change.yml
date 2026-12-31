@@ -1,0 +1,36 @@
+name: Build Worker Image (On Change)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "packages/hexaqueue_worker/**"
+      - "packages/hexaqueue_core/**"
+      - "packages/hexaqueue_collateral/**"
+      - "uv.lock"
+      - "deploy/scripts/provision_worker.sh"
+      - "deploy/tofu/templates/worker_bootstrap.sh"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    concurrency:
+      group: build-worker-image-change-${{ matrix.csp }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        csp: [gcp]
+    uses: ./.github/workflows/reusable-build-worker-image.yml
+    with:
+      csp: ${{ matrix.csp }}
+      trigger: "change"
+      role: "worker"
+      git_ref: ${{ github.sha }}
+    secrets:
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
