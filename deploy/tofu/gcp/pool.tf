@@ -5,7 +5,7 @@ resource "google_compute_instance_template" "worker_template" {
   tags         = ["hq-worker"]
 
   disk {
-    source_image = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+    source_image = var.worker_image
     auto_delete  = true
     boot         = true
     disk_size_gb = 40

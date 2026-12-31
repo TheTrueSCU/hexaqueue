@@ -76,7 +76,7 @@ def component_icon_role(kind: ComponentKind) -> str:
     """
     if kind == ComponentKind.DATABASE:
         return "database"
-    if kind == ComponentKind.STORAGE_CAS:
+    if kind in {ComponentKind.STORAGE_CAS, ComponentKind.IMAGE_STORE}:
         return "storage"
     return "compute"
 

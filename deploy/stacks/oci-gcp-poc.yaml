@@ -21,6 +21,12 @@ nodes:
     region: us-phoenix-1
     label: OCI Object Storage CAS
     transport: private_vcn
+  - id: gcp-images
+    kind: image_store
+    provider: GCP
+    region: us-west4
+    label: GCP Custom Images
+    transport: private_vcn
   - id: gcp-spillover
     kind: worker_pool
     provider: GCP
@@ -46,6 +52,10 @@ edges:
     target: gcp-spillover
     transport: tailscale
     label: tailscale (UDP 41641)
+  - source: gcp-images
+    target: gcp-spillover
+    transport: private_vcn
+    label: pinned image
   - source: gcp-spillover
     target: oci-cas
     transport: public
