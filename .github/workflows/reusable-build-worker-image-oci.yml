@@ -121,6 +121,12 @@ jobs:
             exit 1
           fi
 
+      - name: Install uv
+        if: inputs.dry_run != true
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
       - name: Install and configure OCI CLI
         if: inputs.dry_run != true
         env:
@@ -130,7 +136,7 @@ jobs:
           OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
         run: |
           set -euo pipefail
-          pip install --quiet oci-cli
+          uv tool install "oci-cli==3.99.1"
           mkdir -p ~/.oci
           printf '%s\n' "$OCI_CLI_KEY_CONTENT" > ~/.oci/oci_api_key.pem
           chmod 600 ~/.oci/oci_api_key.pem
