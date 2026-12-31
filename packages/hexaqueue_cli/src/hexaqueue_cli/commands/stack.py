@@ -30,6 +30,7 @@ from hexaqueue_core.domain.topology import (
     assess_capacity_drift,
     compare_stack_and_live,
     diff_topologies,
+    infer_topology,
     redact_topology_manifest,
     render_tofu_tfvars,
     render_tofu_tfvars_hcl,
@@ -252,14 +253,16 @@ def plan_cmd(
         typer.Exit: With exit code 1 if manifest validation fails or PNG
             rendering is requested without Graphviz/``diagrams``.
     """
-    manifest = _load_manifest(manifest_path)
+    manifest = infer_topology(_load_manifest(manifest_path))
     errors = validate_topology(manifest)
     if errors:
         for err in errors:
             console.print(f"[red]Validation error:[/red] {err}")
         raise typer.Exit(code=1)
 
-    base_manifest = _load_manifest(diff_base) if diff_base is not None else None
+    base_manifest = (
+        infer_topology(_load_manifest(diff_base)) if diff_base is not None else None
+    )
     diff = diff_topologies(base_manifest, manifest) if base_manifest else None
     impact, matrix = _compute_live_comparison(manifest, base_manifest, live_path)
 
@@ -304,9 +307,12 @@ def plan_cmd(
 
     _print_plan_table(render_manifest, render_diff)
     if diff is not None:
+        implied_suffix = (
+            f", [i]{diff.implied_count} implied" if diff.implied_count else ""
+        )
         console.print(
             f"Summary: +{diff.added_count} added, ~{diff.modified_count} modified, "
-            f"-{diff.removed_count} removed"
+            f"-{diff.removed_count} removed{implied_suffix}"
         )
     if matrix is not None:
         _print_drift_table("Deployed Drift (live vs deployed)", matrix.deployed_drift)
