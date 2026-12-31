@@ -2655,7 +2655,27 @@ Usage: hq stack [OPTIONS] COMMAND [ARGS]...
 │ --help        <bool>  Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ plan  Validate a stack manifest, compute diffs, and render tfvars/diagrams.  │
+│ plan   Validate a stack manifest, compute diffs, and render tfvars/diagrams. │
+│ image  List, promote, and roll back pinned worker golden images.             │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+#### `hq stack image`
+
+```text
+Usage: hq stack image [OPTIONS] COMMAND [ARGS]...
+
+ List, promote, and roll back pinned worker golden images.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ list      List pinned active/previous pointers and optional live cloud       │
+│           images.                                                            │
+│ promote   Promote a candidate image to active and rotate prior active to     │
+│           previous.                                                          │
+│ rollback  Swap the active image pointer back to ``previous_image_id``.       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 

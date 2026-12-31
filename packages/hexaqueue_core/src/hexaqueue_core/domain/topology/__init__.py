@@ -16,6 +16,7 @@ from hexaqueue_core.domain.topology.drift import (
     assess_capacity_drift,
     compare_stack_and_live,
 )
+from hexaqueue_core.domain.topology.inference import infer_topology
 from hexaqueue_core.domain.topology.models import (
     ComponentKind,
     LinkTransport,
@@ -56,6 +57,7 @@ __all__ = [
     "DIFF_EDGE_COLORS",
     "DIFF_FILL_STROKE",
     "diff_topologies",
+    "infer_topology",
     "LinkTransport",
     "PoolEnvelopeDrift",
     "PROVIDER_BOX_COLORS",
