@@ -65,10 +65,11 @@ else
   cd /opt/hexaqueue && git fetch --depth 1 origin main && git reset --hard origin/main
 fi
 
-# Sync worker dependencies
+# Sync only worker daemon dependencies; CI/test/mutation tasks provision their own
+# workspace venv inside the extracted collateral directory via uv run --project.
 echo "==> Syncing worker environment via uv..."
 cd /opt/hexaqueue
-/usr/local/bin/uv sync --locked --all-packages --all-extras --all-groups
+/usr/local/bin/uv sync --locked --package hexaqueue-worker
 
 # Wait for background Tailscale install (if started) and join cross-cloud mesh
 # shellcheck disable=SC2154
