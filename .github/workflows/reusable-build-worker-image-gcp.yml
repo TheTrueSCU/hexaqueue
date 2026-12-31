@@ -142,12 +142,32 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           project_id: ${{ inputs.project_id || vars.GCP_PROJECT_ID }}
 
-      - name: Launch temporary build VM
+      - name: Launch temporary build VM and run provisioner
+        id: provision
         if: inputs.dry_run != true
         env:
           TEMP_VM_NAME: ${{ steps.validate.outputs.temp_vm_name }}
         run: |
           set -euo pipefail
+          PROVISION_B64="$(base64 -w0 deploy/scripts/provision_worker.sh)"
+          cat <<EOF > /tmp/hq-startup-wrapper.sh
+          #!/bin/bash
+          set -uo pipefail
+          STATUS="failed"
+          echo "${PROVISION_B64}" | base64 -d > /tmp/provision_worker.sh
+          if /bin/bash /tmp/provision_worker.sh --role '${ROLE}' --git-ref '${GIT_REF}' --max-critical '${MAX_CRITICAL}'; then
+            STATUS="ok"
+          fi
+          rm -f /tmp/provision_worker.sh
+          if [ -f /etc/hexaqueue/image-scan-summary.json ]; then
+            SUMMARY_COMPACT="\$(tr -d '\n ' < /etc/hexaqueue/image-scan-summary.json)"
+            echo "HQ_BUILD_SUMMARY=\${SUMMARY_COMPACT}" | tee /dev/ttyS0 || true
+          fi
+          echo "HQ_BUILD_STATUS=\${STATUS}" | tee /dev/ttyS0 || true
+          sync
+          poweroff
+          EOF
+
           SUBNET_ARGS=()
           if [ -n "$GCP_SUBNET" ]; then
             SUBNET_ARGS+=(--subnet="$GCP_SUBNET")
@@ -163,73 +183,63 @@ jobs:
             --no-service-account \
             --no-scopes \
             --shielded-secure-boot \
-            --metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE \
+            --metadata=block-project-ssh-keys=TRUE \
+            --metadata-from-file=startup-script=/tmp/hq-startup-wrapper.sh \
             --labels="hq-state=building,hq-trigger=${TRIGGER},hq-role=${ROLE}" \
             "${SUBNET_ARGS[@]}"
 
-          echo "Waiting for SSH readiness via IAP tunnel..."
-          for i in $(seq 1 15); do
-            if gcloud compute ssh "$TEMP_VM_NAME" \
+          echo "Waiting for startup provisioner to complete and power off ${TEMP_VM_NAME}..."
+          VM_STATUS=""
+          for i in $(seq 1 60); do
+            VM_STATUS="$(gcloud compute instances describe "$TEMP_VM_NAME" \
               --project="$GCP_PROJECT_ID" \
               --zone="$GCP_ZONE" \
-              --tunnel-through-iap \
-              --quiet \
-              --ssh-flag="-o StrictHostKeyChecking=no" \
-              --ssh-flag="-o ConnectTimeout=10" \
-              --command="true"; then
-              echo "SSH ready on attempt ${i}."
-              exit 0
+              --format="value(status)")"
+            echo "Poll ${i}/60: status=${VM_STATUS}"
+            if [ "$VM_STATUS" = "TERMINATED" ]; then
+              break
             fi
-            echo "SSH attempt ${i} not ready yet; retrying in 10s..."
-            sleep 10
+            sleep 15
           done
-          echo "::error::Timed out waiting for SSH on ${TEMP_VM_NAME}."
-          exit 1
 
-      - name: Provision, smoke-test, and Trivy-scan temp VM
-        id: provision
-        if: inputs.dry_run != true
-        env:
-          TEMP_VM_NAME: ${{ steps.validate.outputs.temp_vm_name }}
-        run: |
-          set -euo pipefail
-          gcloud compute scp deploy/scripts/provision_worker.sh \
-            "${TEMP_VM_NAME}:/tmp/provision_worker.sh" \
+          SERIAL_LOG="/tmp/hq-serial.log"
+          gcloud compute instances get-serial-port-output "$TEMP_VM_NAME" \
             --project="$GCP_PROJECT_ID" \
             --zone="$GCP_ZONE" \
-            --tunnel-through-iap \
-            --quiet \
-            --scp-flag="-o StrictHostKeyChecking=no"
+            --port=1 > "$SERIAL_LOG" || true
 
-          gcloud compute ssh "$TEMP_VM_NAME" \
-            --project="$GCP_PROJECT_ID" \
-            --zone="$GCP_ZONE" \
-            --tunnel-through-iap \
-            --quiet \
-            --ssh-flag="-o StrictHostKeyChecking=no" \
-            --command="sudo /bin/bash /tmp/provision_worker.sh --role '${ROLE}' --git-ref '${GIT_REF}' --max-critical '${MAX_CRITICAL}'"
+          if [ "$VM_STATUS" != "TERMINATED" ]; then
+            echo "::error::Timed out waiting for ${TEMP_VM_NAME} to power off (last status=${VM_STATUS})."
+            tail -n 120 "$SERIAL_LOG" || true
+            exit 1
+          fi
 
-          gcloud compute scp "${TEMP_VM_NAME}:/etc/hexaqueue/image-scan-summary.json" \
-            /tmp/image-scan-summary.json \
-            --project="$GCP_PROJECT_ID" \
-            --zone="$GCP_ZONE" \
-            --tunnel-through-iap \
-            --quiet \
-            --scp-flag="-o StrictHostKeyChecking=no"
+          BUILD_STATUS="$(grep -oE 'HQ_BUILD_STATUS=(ok|failed)' "$SERIAL_LOG" | tail -n 1 | cut -d= -f2 || true)"
+          SUMMARY_LINE="$(grep -oE 'HQ_BUILD_SUMMARY=\{[^}]+\}' "$SERIAL_LOG" | tail -n 1 | sed 's/^HQ_BUILD_SUMMARY=//' || true)"
 
-          RESOLVED_SHA="$(jq -r '.git_sha' /tmp/image-scan-summary.json)"
-          GIT_SHA_SHORT="${RESOLVED_SHA:0:12}"
-          TRIVY_STATUS="$(jq -r '.trivy_status' /tmp/image-scan-summary.json)"
-          TRIVY_CRITICAL="$(jq -r '.critical' /tmp/image-scan-summary.json)"
-          TRIVY_HIGH="$(jq -r '.high' /tmp/image-scan-summary.json)"
+          if [ -n "$SUMMARY_LINE" ]; then
+            echo "$SUMMARY_LINE" > /tmp/image-scan-summary.json
+            RESOLVED_SHA="$(jq -r '.git_sha // ""' /tmp/image-scan-summary.json)"
+            GIT_SHA_SHORT="${RESOLVED_SHA:0:12}"
+            TRIVY_STATUS="$(jq -r '.trivy_status // "unknown"' /tmp/image-scan-summary.json)"
+            TRIVY_CRITICAL="$(jq -r '.critical // 0' /tmp/image-scan-summary.json)"
+            TRIVY_HIGH="$(jq -r '.high // 0' /tmp/image-scan-summary.json)"
+            {
+              echo "resolved_sha=${RESOLVED_SHA}"
+              echo "git_sha_short=${GIT_SHA_SHORT}"
+              echo "trivy_status=${TRIVY_STATUS}"
+              echo "trivy_critical=${TRIVY_CRITICAL}"
+              echo "trivy_high=${TRIVY_HIGH}"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
-          {
-            echo "resolved_sha=${RESOLVED_SHA}"
-            echo "git_sha_short=${GIT_SHA_SHORT}"
-            echo "trivy_status=${TRIVY_STATUS}"
-            echo "trivy_critical=${TRIVY_CRITICAL}"
-            echo "trivy_high=${TRIVY_HIGH}"
-          } >> "$GITHUB_OUTPUT"
+          if [ "$BUILD_STATUS" != "ok" ] || [ -z "$SUMMARY_LINE" ]; then
+            echo "::error::Golden image provisioning failed (HQ_BUILD_STATUS=${BUILD_STATUS:-missing})."
+            tail -n 120 "$SERIAL_LOG" || true
+            exit 1
+          fi
+
+          echo "Provisioning succeeded: $(cat /tmp/image-scan-summary.json)"
 
       - name: Capture immutable GCP candidate image
         id: capture
@@ -244,11 +254,6 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE_NAME="hq-${ROLE}-${GIT_SHA_SHORT}-${BUILD_DATE_LABEL}"
-          gcloud compute instances stop "$TEMP_VM_NAME" \
-            --project="$GCP_PROJECT_ID" \
-            --zone="$GCP_ZONE" \
-            --quiet
-
           gcloud compute images create "$IMAGE_NAME" \
             --project="$GCP_PROJECT_ID" \
             --source-disk="$TEMP_VM_NAME" \
