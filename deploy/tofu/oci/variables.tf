@@ -125,9 +125,9 @@ variable "pool_size" {
 }
 
 variable "worker_image_ocid" {
-  description = "Canonical Ubuntu 24.04 aarch64 image OCID"
+  description = "Promoted Hexaqueue worker golden image OCID (Ubuntu 24.04 aarch64, Trivy c=0 h=0)"
   type        = string
-  default     = "ocid1.image.oc1.phx.aaaaaaaavvjouzivkqqwhwkrsb25lmqtibshn63gpy7dvvw4p5mk4c22kn3a"
+  default     = "ocid1.image.oc1.phx.aaaaaaaag7jg5wnmsn76tjtc5py6wua5h5y25i6nbpisgwtvitnwtnwzya5a"
 }
 
 variable "availability_domains" {
@@ -191,9 +191,9 @@ variable "worker_e5_memory_gbs" {
 }
 
 variable "worker_image_x86_ocid" {
-  description = "Canonical Ubuntu 24.04 x86_64 image OCID for E5.Flex burst workers"
+  description = "Promoted Hexaqueue worker golden image OCID (Ubuntu 24.04 x86_64, Trivy c=0 h=0) for E5.Flex burst workers"
   type        = string
-  default     = "ocid1.image.oc1.phx.aaaaaaaac4fywhiqjeemrjzi5sjyv6uuvcblywa5w3jefaym7bum52ugfzxq"
+  default     = "ocid1.image.oc1.phx.aaaaaaaa7sc2lu7n2ap2e2b3jrst445ud7vacawy5pmwt6khmeqr77tcikhq"
 }
 
 variable "worker_e5_availability_domains" {
