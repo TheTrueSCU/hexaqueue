@@ -1,6 +1,7 @@
 """Unit tests for hexaqueue_dashboard.adapters.ui.nodes_view.manifest."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.images import ImagePointerCatalog, PinnedImagePointer
@@ -119,7 +120,7 @@ def test_build_cluster_topology_manifest_includes_gcp_store_and_idle_pool() -> N
     assert pairs[("oci-controller", "gcp-us-west4-images")].label == "manage images"
 
 
-def test_load_default_topology_and_overlay_live_nodes() -> None:
+def test_load_default_topology_and_overlay_live_nodes(tmp_path: Path) -> None:
     """Single-SoT overlay preserves oci-vault, inferred image stores, and live pins."""
     from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
         image_catalog_to_records,
@@ -127,9 +128,72 @@ def test_load_default_topology_and_overlay_live_nodes() -> None:
         load_default_topology_manifest,
     )
 
-    base = load_default_topology_manifest()
+    topo_path = tmp_path / "oci-gcp.yaml"
+    topo_path.write_text(
+        """name: oci-gcp
+version: "1"
+defaults:
+  environment: prod
+nodes:
+  - id: oci-controller
+    kind: controller
+    provider: OCI
+    region: us-phoenix-1
+    label: Controller (hq-primary-vnic)
+    transport: tailscale
+  - id: oci-vault
+    kind: secret_store
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI Vault (hq-vault)
+    transport: private_vcn
+  - id: gcp-spillover
+    kind: worker_pool
+    provider: GCP
+    region: us-west4
+    zone: us-west4-a
+    label: GCP Spillover MIG (AMD64 Spot)
+    pool_size: 0
+    min_nodes: 0
+    max_nodes: 4
+    machine_type: e2-standard-4
+    spot: true
+    transport: tailscale
+    attributes:
+      arch: amd64
+      controller_port: 8000
+edges: []
+""",
+        encoding="utf-8",
+    )
+    images_path = tmp_path / "worker-images.yaml"
+    images_path.write_text(
+        """pointers:
+  gcp:us-west4:worker:amd64:
+    csp: GCP
+    region: us-west4
+    role: worker
+    arch: amd64
+    active_image_id: hq-worker-f1cb60b9a639-20261231-185404
+  oci:us-phoenix-1:worker:amd64:
+    csp: OCI
+    region: us-phoenix-1
+    role: worker
+    arch: amd64
+    active_image_id: ocid1.image.oc1.phx.amd64
+  oci:us-phoenix-1:worker:arm64:
+    csp: OCI
+    region: us-phoenix-1
+    role: worker
+    arch: arm64
+    active_image_id: ocid1.image.oc1.phx.arm64
+""",
+        encoding="utf-8",
+    )
+
+    base = load_default_topology_manifest(topo_path)
     assert base is not None
-    catalog = load_default_image_catalog()
+    catalog = load_default_image_catalog(images_path)
     assert catalog is not None
 
     records = image_catalog_to_records(catalog)
@@ -139,6 +203,18 @@ def test_load_default_topology_and_overlay_live_nodes() -> None:
 
     merged = build_cluster_topology_manifest(
         [_pulse("gcp-worker-live", labels={"provider": "gcp"})],
+        scaling=ClusterScalingSnapshot(
+            pool_states={
+                "hq-gcp-worker-pool": InstancePoolState(
+                    pool_id="hq-gcp-worker-pool",
+                    provider=CspProvider.GCP,
+                    min_nodes=0,
+                    max_nodes=4,
+                    desired_nodes=1,
+                    current_nodes=1,
+                )
+            }
+        ),
         base_manifest=base,
         image_catalog=catalog,
     )
@@ -146,7 +222,9 @@ def test_load_default_topology_and_overlay_live_nodes() -> None:
     by_id = {n.id: n for n in merged.nodes}
     assert "oci-vault" in by_id
     assert "gcp-us-west4-images" in by_id
-    assert "hq-worker-f1cb60b9a639" in by_id["gcp-us-west4-images"].label
+    assert "(1 pinned)" in by_id["gcp-us-west4-images"].label
+    assert "hq-worker-f1cb60b9a639" not in by_id["gcp-us-west4-images"].label
+    assert "[1/1 nodes]" in by_id["gcp-spillover"].label
     assert "gcp-worker-live" in by_id
 
 
