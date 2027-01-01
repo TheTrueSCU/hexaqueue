@@ -131,3 +131,35 @@ async def test_tailscale_validation_and_error_paths() -> None:
             await adapter.mint_worker_key(tags=("bad-tag",))
         with pytest.raises(HexaqueueError, match="HTTP 500"):
             await adapter.mint_worker_key()
+
+
+async def test_tailscale_sanitizes_key_description() -> None:
+    """Verify colons and invalid characters are stripped from key descriptions."""
+    seen_descriptions: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/oauth/token":
+            return httpx.Response(
+                200,
+                json={"access_token": "tok-1", "expires_in": 3600},
+            )
+        payload = json.loads(request.content.decode("utf-8"))
+        seen_descriptions.append(payload["description"])
+        return httpx.Response(
+            200,
+            json={"id": "k-1", "key": "tskey-auth-ok"},
+        )
+
+    store = InMemorySecretStoreAdapter({"sec": "s"})
+    async with _build_client(handler) as client:
+        adapter = TailscaleOAuthKeyAdapter(
+            secret_store=store,
+            client_id="cid",
+            client_secret_ref="sec",
+            http_client=client,
+        )
+        await adapter.mint_worker_key(
+            description="hq-scale-up:hq-gcp-worker-pool.us-west4-a"
+        )
+
+    assert seen_descriptions == ["hq-scale-up-hq-gcp-worker-pool-us-west4-a"]
