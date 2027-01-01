@@ -19,18 +19,56 @@ permissions:
 jobs:
   build:
     concurrency:
-      group: build-worker-image-change-${{ matrix.csp }}
+      group: build-worker-image-change-${{ matrix.csp }}-${{ matrix.arch }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
-        csp: [gcp]
+        include:
+          - csp: gcp
+            arch: amd64
+          - csp: oci
+            arch: arm64
+          - csp: oci
+            arch: amd64
     uses: ./.github/workflows/reusable-build-worker-image.yml
     with:
       csp: ${{ matrix.csp }}
       trigger: "change"
       role: "worker"
+      arch: ${{ matrix.arch }}
       git_ref: ${{ github.sha }}
     secrets:
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+
+  summary:
+    name: Golden Image Build Summary
+    needs: [build]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      BUILD_RESULT: ${{ needs.build.result }}
+    steps:
+      - name: Write consolidated step summary
+        run: |
+          set -euo pipefail
+          {
+            echo "### Worker Golden Image Build Summary (change)"
+            echo ""
+            echo "| Target | Trigger | Overall Status |"
+            echo "|---|---|---|"
+            echo "| \`gcp / amd64\` | \`change\` | \`${BUILD_RESULT}\` |"
+            echo "| \`oci / arm64\` | \`change\` | \`${BUILD_RESULT}\` |"
+            echo "| \`oci / amd64\` | \`change\` | \`${BUILD_RESULT}\` |"
+            echo ""
+            echo "Each individual matrix job above includes its exact candidate image ID, Trivy CVE counts, and wall time."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$BUILD_RESULT" != "success" ]; then
+            echo "::error::One or more golden image builds did not succeed (result=${BUILD_RESULT})."
+            exit 1
+          fi

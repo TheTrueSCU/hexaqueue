@@ -7,15 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       csp:
-        description: "Target cloud provider"
+        description: "Target cloud provider (all runs gcp/amd64, oci/arm64, oci/amd64 in parallel)"
         required: false
         type: choice
         options:
+          - all
           - gcp
           - oci
-        default: gcp
+        default: all
       arch:
-        description: "CPU architecture (arm64 or amd64; used by OCI)"
+        description: "CPU architecture (arm64 or amd64; used when csp=oci)"
         required: false
         type: choice
         options:
@@ -37,18 +38,52 @@ permissions:
   contents: read
   id-token: write
 
-concurrency:
-  group: build-worker-image-routine-${{ inputs.csp || 'gcp' }}-${{ inputs.arch || 'arm64' }}
-  cancel-in-progress: false
-
 jobs:
+  plan:
+    name: Select Image Targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - name: Build target matrix
+        id: targets
+        env:
+          INPUT_CSP: ${{ inputs.csp || 'all' }}
+          INPUT_ARCH: ${{ inputs.arch || 'arm64' }}
+        run: |
+          set -euo pipefail
+          case "$INPUT_CSP" in
+            all)
+              MATRIX='[{"csp":"gcp","arch":"amd64"},{"csp":"oci","arch":"arm64"},{"csp":"oci","arch":"amd64"}]'
+              ;;
+            gcp)
+              MATRIX='[{"csp":"gcp","arch":"amd64"}]'
+              ;;
+            oci)
+              MATRIX="[{\"csp\":\"oci\",\"arch\":\"${INPUT_ARCH}\"}]"
+              ;;
+            *)
+              echo "::error::Unsupported csp '$INPUT_CSP'"
+              exit 1
+              ;;
+          esac
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
+    concurrency:
+      group: build-worker-image-routine-${{ matrix.csp }}-${{ matrix.arch }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/reusable-build-worker-image.yml
     with:
-      csp: ${{ inputs.csp || 'gcp' }}
+      csp: ${{ matrix.csp }}
       trigger: "routine"
       role: "worker"
-      arch: ${{ inputs.arch || 'arm64' }}
+      arch: ${{ matrix.arch }}
       git_ref: ${{ inputs.git_ref || 'main' }}
       dry_run: ${{ inputs.dry_run || false }}
     secrets:
@@ -58,3 +93,29 @@ jobs:
       OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
       OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
       OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+
+  summary:
+    name: Golden Image Build Summary
+    needs: [plan, build]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      BUILD_RESULT: ${{ needs.build.result }}
+      TARGETS_JSON: ${{ needs.plan.outputs.matrix }}
+    steps:
+      - name: Write consolidated step summary
+        run: |
+          set -euo pipefail
+          {
+            echo "### Worker Golden Image Build Summary (routine)"
+            echo ""
+            echo "| Target | Trigger | Overall Status |"
+            echo "|---|---|---|"
+            echo "$TARGETS_JSON" | jq -r --arg status "$BUILD_RESULT" '.[] | "| `\(.csp) / \(.arch)` | `routine` | `\($status)` |"'
+            echo ""
+            echo "Each individual matrix job above includes its exact candidate image ID, Trivy CVE counts, and wall time."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$BUILD_RESULT" != "success" ]; then
+            echo "::error::One or more golden image builds did not succeed (result=${BUILD_RESULT})."
+            exit 1
+          fi

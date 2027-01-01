@@ -1,33 +1,32 @@
-# Authoritative active/previous worker golden-image pointers per CSP/region/role/arch (#504).
-# Automated CI builds ONLY create hq-state=candidate images and never mutate this file.
-# Promotions and rollbacks are manual, admin-gated operations (hq topology image promote|rollback).
-version: "1"
+version: '1'
 pointers:
   gcp:us-west4:worker:amd64:
     csp: GCP
     region: us-west4
     role: worker
     arch: amd64
-    # Live-promoted and pinned on hq-gcp-worker-golden-20261231-214703 (52s MIG boot)
+    pool: null
     active_image_id: hq-worker-f1cb60b9a639-20261231-185404
     previous_image_id: null
-    updated_at: "2026-12-31T19:49:40+00:00"
+    updated_at: '2026-12-31T19:49:40+00:00'
     updated_by: rjdw
   oci:us-phoenix-1:worker:arm64:
     csp: OCI
     region: us-phoenix-1
     role: worker
     arch: arm64
-    active_image_id: null
+    pool: null
+    active_image_id: ocid1.image.oc1.phx.aaaaaaaag7jg5wnmsn76tjtc5py6wua5h5y25i6nbpisgwtvitnwtnwzya5a
     previous_image_id: null
-    updated_at: null
-    updated_by: null
+    updated_at: '2027-01-01T07:01:55.117897+00:00'
+    updated_by: rjdw
   oci:us-phoenix-1:worker:amd64:
     csp: OCI
     region: us-phoenix-1
     role: worker
     arch: amd64
-    active_image_id: null
+    pool: null
+    active_image_id: ocid1.image.oc1.phx.aaaaaaaa7sc2lu7n2ap2e2b3jrst445ud7vacawy5pmwt6khmeqr77tcikhq
     previous_image_id: null
-    updated_at: null
-    updated_by: null
+    updated_at: '2027-01-01T07:02:03.355671+00:00'
+    updated_by: rjdw
