@@ -31,11 +31,13 @@ resource "oci_core_instance_configuration" "worker_config" {
 
       metadata = merge(
         {
-          user_data = base64encode(templatefile("${path.module}/templates/worker_bootstrap.sh", {
+          user_data = base64encode(templatefile("${path.module}/../templates/worker_bootstrap.sh", {
+            cloud_provider      = "oci"
             controller_ip       = var.controller_private_ip
             controller_port     = var.controller_port
             worker_ocpus        = var.worker_ocpus
             worker_memory_mb    = var.worker_memory_gbs * 1024
+            tailscale_auth_key  = ""
             oci_logging_enabled = var.enable_oci_logging
           }))
         },
@@ -102,11 +104,13 @@ resource "oci_core_instance_configuration" "worker_config_a4" {
 
       metadata = merge(
         {
-          user_data = base64encode(templatefile("${path.module}/templates/worker_bootstrap.sh", {
+          user_data = base64encode(templatefile("${path.module}/../templates/worker_bootstrap.sh", {
+            cloud_provider      = "oci"
             controller_ip       = var.controller_private_ip
             controller_port     = var.controller_port
             worker_ocpus        = var.worker_a4_ocpus
             worker_memory_mb    = var.worker_a4_memory_gbs * 1024
+            tailscale_auth_key  = ""
             oci_logging_enabled = var.enable_oci_logging
           }))
         },
@@ -173,11 +177,13 @@ resource "oci_core_instance_configuration" "worker_config_e5" {
 
       metadata = merge(
         {
-          user_data = base64encode(templatefile("${path.module}/templates/worker_bootstrap.sh", {
+          user_data = base64encode(templatefile("${path.module}/../templates/worker_bootstrap.sh", {
+            cloud_provider      = "oci"
             controller_ip       = var.controller_private_ip
             controller_port     = var.controller_port
             worker_ocpus        = var.worker_e5_ocpus
             worker_memory_mb    = var.worker_e5_memory_gbs * 1024
+            tailscale_auth_key  = ""
             oci_logging_enabled = var.enable_oci_logging
           }))
         },

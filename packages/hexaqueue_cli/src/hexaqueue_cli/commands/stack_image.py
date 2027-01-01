@@ -18,7 +18,10 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from hexaqueue_core.adapters.images import GcpImageRegistryAdapter
+from hexaqueue_core.adapters.images import (
+    GcpImageRegistryAdapter,
+    OciImageRegistryAdapter,
+)
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.images import (
     ImageArch,
@@ -58,7 +61,13 @@ def _save_catalog(path: Path, catalog: ImagePointerCatalog) -> None:
     tmp_path.replace(path)
 
 
-def _resolve_registry(csp: CspProvider, project_id: str | None) -> ImageRegistryPort:
+def _resolve_registry(
+    csp: CspProvider,
+    project_id: str | None,
+    *,
+    compartment_id: str | None = None,
+    region: str = "us-phoenix-1",
+) -> ImageRegistryPort:
     """Instantiate the cloud registry adapter for ``csp``."""
     if csp == CspProvider.GCP:
         if not project_id:
@@ -67,9 +76,15 @@ def _resolve_registry(csp: CspProvider, project_id: str | None) -> ImageRegistry
             )
             raise typer.Exit(code=1)
         return GcpImageRegistryAdapter(project_id)
+    if csp == CspProvider.OCI:
+        if not compartment_id:
+            console.print(
+                "[red]Error:[/red] --compartment-id is required for OCI registry access."
+            )
+            raise typer.Exit(code=1)
+        return OciImageRegistryAdapter(compartment_id, region=region)
     console.print(
-        f"[red]Error:[/red] Registry adapter for '{csp.value}' is not implemented yet "
-        "(OCI is tracked in #504 Slice 3)."
+        f"[red]Error:[/red] Registry adapter for '{csp.value}' is not implemented yet."
     )
     raise typer.Exit(code=1)
 
@@ -105,6 +120,14 @@ def list_cmd(
             help="GCP project ID for querying live custom images.",
         ),
     ] = None,
+    compartment_id: Annotated[
+        str | None,
+        typer.Option(
+            "--compartment-id",
+            envvar="OCI_COMPARTMENT_OCID",
+            help="OCI compartment OCID for querying live custom images.",
+        ),
+    ] = None,
     pointer_file: Annotated[
         Path,
         typer.Option("--pointer-file", help="Path to worker-images.yaml catalog."),
@@ -118,6 +141,7 @@ def list_cmd(
         role: Image role filter.
         arch: CPU architecture filter.
         project_id: Optional GCP project ID to query live candidates.
+        compartment_id: Optional OCI compartment OCID to query live candidates.
         pointer_file: Path to the authoritative pointer YAML file.
 
     Raises:
@@ -134,10 +158,15 @@ def list_cmd(
         f"[green]active=[/green]{pointer.active_image_id or 'none'}  "
         f"[yellow]previous=[/yellow]{pointer.previous_image_id or 'none'}"
     )
-    if not project_id:
+    if not project_id and not compartment_id:
         return
 
-    registry = _resolve_registry(provider, project_id)
+    registry = _resolve_registry(
+        provider,
+        project_id,
+        compartment_id=compartment_id,
+        region=region,
+    )
     records = registry.list_images(role=role)
     table = Table(title=f"Worker Golden Images ({key})")
     table.add_column("Image ID", style="cyan")
@@ -181,7 +210,15 @@ def promote_cmd(
         typer.Option(
             "--project-id",
             envvar="GCP_PROJECT_ID",
-            help="GCP project ID (required with --apply-labels).",
+            help="GCP project ID (required with --apply-labels for GCP).",
+        ),
+    ] = None,
+    compartment_id: Annotated[
+        str | None,
+        typer.Option(
+            "--compartment-id",
+            envvar="OCI_COMPARTMENT_OCID",
+            help="OCI compartment OCID (required with --apply-labels for OCI).",
         ),
     ] = None,
     apply_labels: Annotated[
@@ -206,6 +243,7 @@ def promote_cmd(
         role: Image role.
         arch: CPU architecture.
         project_id: GCP project ID when verifying or updating cloud labels.
+        compartment_id: OCI compartment OCID when verifying/updating OCI tags.
         apply_labels: When True, update ``hq-state`` labels in the cloud store.
         pointer_file: Path to the authoritative pointer YAML file.
 
@@ -219,8 +257,13 @@ def promote_cmd(
     prior_pointer = catalog.get_pointer(key)
 
     registry: ImageRegistryPort | None = None
-    if apply_labels or project_id:
-        registry = _resolve_registry(provider, project_id)
+    if apply_labels or project_id or compartment_id:
+        registry = _resolve_registry(
+            provider,
+            project_id,
+            compartment_id=compartment_id,
+            region=region,
+        )
         records = {r.image_id: r for r in registry.list_images(role=role)}
         target = records.get(image)
         if target is None:
@@ -275,7 +318,15 @@ def rollback_cmd(
         typer.Option(
             "--project-id",
             envvar="GCP_PROJECT_ID",
-            help="GCP project ID (required with --apply-labels).",
+            help="GCP project ID (required with --apply-labels for GCP).",
+        ),
+    ] = None,
+    compartment_id: Annotated[
+        str | None,
+        typer.Option(
+            "--compartment-id",
+            envvar="OCI_COMPARTMENT_OCID",
+            help="OCI compartment OCID (required with --apply-labels for OCI).",
         ),
     ] = None,
     apply_labels: Annotated[
@@ -299,6 +350,7 @@ def rollback_cmd(
         role: Image role.
         arch: CPU architecture.
         project_id: GCP project ID when updating cloud labels.
+        compartment_id: OCI compartment OCID when updating OCI tags.
         apply_labels: When True, swap ``hq-state`` labels in the cloud store.
         pointer_file: Path to the authoritative pointer YAML file.
 
@@ -319,7 +371,12 @@ def rollback_cmd(
 
     new_ptr = updated.get_pointer(key)
     if apply_labels:
-        registry = _resolve_registry(provider, project_id)
+        registry = _resolve_registry(
+            provider,
+            project_id,
+            compartment_id=compartment_id,
+            region=region,
+        )
         if new_ptr.active_image_id:
             registry.set_image_state(
                 new_ptr.active_image_id, ImageLifecycleState.ACTIVE
