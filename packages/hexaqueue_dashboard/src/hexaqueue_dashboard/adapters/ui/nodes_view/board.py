@@ -262,8 +262,28 @@ def _render_topology_diagram(
     scaling: ClusterScalingSnapshot | None,
 ) -> None:
     """Render the admin-only Cluster Topology SVG diagram."""
+    from hexaqueue_core.adapters.topology import render_topology_diagram
+    from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
+        build_cluster_topology_manifest,
+        load_default_image_catalog,
+        load_default_topology_manifest,
+    )
+
     ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
-    svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
+    base_manifest = load_default_topology_manifest()
+    if base_manifest is not None:
+        image_catalog = load_default_image_catalog()
+        merged = build_cluster_topology_manifest(
+            nodes,
+            scaling=scaling,
+            image_catalog=image_catalog,
+            base_manifest=base_manifest,
+        )
+        svg_markup = render_topology_diagram(merged, outformat="svg")
+        if isinstance(svg_markup, bytes):
+            svg_markup = svg_markup.decode("utf-8", errors="replace")
+    else:
+        svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
     topo_html = ui.html(
         '<div role="img" tabindex="0" aria-label="Hexaqueue cluster topology diagram" '
         'class="w-full overflow-x-auto bg-white rounded p-3 mt-1">'

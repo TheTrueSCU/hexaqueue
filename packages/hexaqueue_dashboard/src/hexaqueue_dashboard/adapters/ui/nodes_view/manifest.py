@@ -9,8 +9,19 @@ Notes/Architectural Intent:
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+import yaml
+
 from hexaqueue_core.domain.config import CspProvider
-from hexaqueue_core.domain.images import ImagePointerCatalog
+from hexaqueue_core.domain.images import (
+    ImageArch,
+    ImageBuildTrigger,
+    ImageLifecycleState,
+    ImagePointerCatalog,
+    WorkerImageRecord,
+)
 from hexaqueue_core.domain.pool import ClusterScalingSnapshot
 from hexaqueue_core.domain.topology import (
     ComponentKind,
@@ -18,6 +29,7 @@ from hexaqueue_core.domain.topology import (
     TopologyEdge,
     TopologyManifest,
     TopologyNode,
+    infer_topology,
 )
 from hexaqueue_dashboard.adapters.ui.nodes_view.topology import (
     _desired_nodes_by_provider,
@@ -33,6 +45,111 @@ _PROVIDER_MAP: dict[str, CspProvider] = {
     "oci": CspProvider.OCI,
     "onprem": CspProvider.ONPREM,
 }
+
+_DEFAULT_TOPOLOGY_PATH = Path("deploy/topologies/oci-gcp.yaml")
+_DEFAULT_IMAGE_POINTERS_PATH = Path("deploy/topologies/worker-images.yaml")
+
+
+def load_default_topology_manifest(
+    path: Path | str | None = None,
+) -> TopologyManifest | None:
+    """Load and infer the canonical desired ``TopologyManifest`` from YAML.
+
+    Args:
+        path: Optional explicit manifest path. Defaults to
+            ``HEXAQUEUE_TOPOLOGY_MANIFEST`` or ``deploy/topologies/oci-gcp.yaml``.
+
+    Returns:
+        Inferred ``TopologyManifest`` when the file exists and parses cleanly,
+        otherwise ``None``.
+    """
+    env_path = (os.environ.get("HEXAQUEUE_TOPOLOGY_MANIFEST") or "").strip()
+    candidate = (
+        Path(path) if path is not None else Path(env_path or _DEFAULT_TOPOLOGY_PATH)
+    )
+    if not candidate.is_file():
+        return None
+    try:
+        raw = yaml.safe_load(candidate.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None
+        return infer_topology(TopologyManifest.model_validate(raw))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def load_default_image_catalog(
+    path: Path | str | None = None,
+) -> ImagePointerCatalog | None:
+    """Load pinned golden image pointers from ``worker-images.yaml``.
+
+    Args:
+        path: Optional explicit pointer file path. Defaults to
+            ``HEXAQUEUE_IMAGE_POINTERS_FILE`` or
+            ``deploy/topologies/worker-images.yaml``.
+
+    Returns:
+        Validated ``ImagePointerCatalog`` when present and valid, else ``None``.
+    """
+    env_path = (os.environ.get("HEXAQUEUE_IMAGE_POINTERS_FILE") or "").strip()
+    candidate = (
+        Path(path)
+        if path is not None
+        else Path(env_path or _DEFAULT_IMAGE_POINTERS_PATH)
+    )
+    if not candidate.is_file():
+        return None
+    try:
+        raw = yaml.safe_load(candidate.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None
+        return ImagePointerCatalog.model_validate(raw)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def image_catalog_to_records(
+    catalog: ImagePointerCatalog | None,
+) -> list[WorkerImageRecord]:
+    """Project pinned ``ImagePointerCatalog`` slots into table records.
+
+    Args:
+        catalog: Optional ``ImagePointerCatalog`` loaded from ``worker-images.yaml``.
+
+    Returns:
+        List of ``WorkerImageRecord`` entries representing active/previous pins.
+    """
+    if catalog is None:
+        return []
+    records: list[WorkerImageRecord] = []
+    for pointer in catalog.pointers.values():
+        if pointer.active_image_id:
+            records.append(
+                WorkerImageRecord(
+                    image_id=pointer.active_image_id,
+                    csp=pointer.csp,
+                    region=pointer.region,
+                    arch=ImageArch(pointer.arch),
+                    state=ImageLifecycleState.ACTIVE,
+                    trigger=ImageBuildTrigger.ROUTINE,
+                    build_date=pointer.updated_at or "",
+                    trivy_status="passed",
+                )
+            )
+        if pointer.previous_image_id:
+            records.append(
+                WorkerImageRecord(
+                    image_id=pointer.previous_image_id,
+                    csp=pointer.csp,
+                    region=pointer.region,
+                    arch=ImageArch(pointer.arch),
+                    state=ImageLifecycleState.PREVIOUS,
+                    trigger=ImageBuildTrigger.ROUTINE,
+                    build_date=pointer.updated_at or "",
+                    trivy_status="passed",
+                )
+            )
+    return records
 
 
 def _to_csp_provider(provider_key: str) -> CspProvider:
@@ -204,12 +321,206 @@ def _append_image_stores_and_idle_pools(
             )
 
 
+def _annotate_image_store_pins(
+    manifest_nodes: list[TopologyNode],
+    image_catalog: ImagePointerCatalog | None,
+) -> list[TopologyNode]:
+    """Attach active pinned image IDs to matching regional ``image_store`` nodes."""
+    if image_catalog is None:
+        return manifest_nodes
+    pins_by_loc: dict[tuple[str, str], list[str]] = {}
+    for pointer in image_catalog.pointers.values():
+        if pointer.active_image_id:
+            pins_by_loc.setdefault((pointer.csp.value, pointer.region), []).append(
+                f"{pointer.arch}: {pointer.active_image_id}"
+            )
+    updated: list[TopologyNode] = []
+    for node in manifest_nodes:
+        if node.kind == ComponentKind.IMAGE_STORE and node.region:
+            pins = pins_by_loc.get((node.provider.value, node.region), [])
+            if pins:
+                node = node.model_copy(
+                    update={
+                        "label": f"{node.display_label()}\n" + "\n".join(pins),
+                        "attributes": {**node.attributes, "pinned": len(pins)},
+                    }
+                )
+        updated.append(node)
+    return updated
+
+
+def _add_live_worker_node(
+    manifest_nodes: list[TopologyNode],
+    manifest_edges: list[TopologyEdge],
+    existing_ids: set[str],
+    controller_id: str,
+    *,
+    node_id: str,
+    provider: CspProvider,
+    transport: LinkTransport,
+    edge_label: str,
+    label: str | None = None,
+    attributes: dict[str, str | int | float | bool] | None = None,
+) -> None:
+    """Append a live worker or ghost node onto an overlaid manifest if absent."""
+    if node_id in existing_ids:
+        return
+    existing_ids.add(node_id)
+    manifest_nodes.append(
+        TopologyNode(
+            id=node_id,
+            kind=ComponentKind.WORKER_POOL,
+            provider=provider,
+            label=label or node_id,
+            transport=transport,
+            attributes=attributes or {},
+        )
+    )
+    manifest_edges.append(
+        TopologyEdge(
+            source=controller_id,
+            target=node_id,
+            transport=transport,
+            label=edge_label,
+        )
+    )
+
+
+def _overlay_provisioning_ghosts(
+    manifest_nodes: list[TopologyNode],
+    manifest_edges: list[TopologyEdge],
+    existing_ids: set[str],
+    controller_id: str,
+    *,
+    scaling: ClusterScalingSnapshot | None,
+    oci_live_count: int,
+    other_cloud_pools: dict[str, list[NodeTelemetryPulse]],
+) -> None:
+    """Append ``[PROVISIONING]`` or ``[STALLED]`` ghost nodes for scaling deficits."""
+    desired_by_provider = _desired_nodes_by_provider(scaling)
+    is_stalled = scaling is not None and scaling.scaling_status == "STALLED"
+    ghost_tag = "[STALLED]" if is_stalled else "[PROVISIONING]"
+    for prov_key, desired in sorted(desired_by_provider.items()):
+        live_count = (
+            oci_live_count
+            if prov_key == "oci"
+            else len(other_cloud_pools.get(prov_key, []))
+        )
+        missing = max(0, desired - live_count)
+        csp = _to_csp_provider(prov_key)
+        transport = (
+            LinkTransport.PRIVATE_VCN if prov_key == "oci" else LinkTransport.TAILSCALE
+        )
+        edge_label = "private VCN" if prov_key == "oci" else "Tailscale mesh"
+        for idx in range(missing):
+            ghost_id = f"{prov_key}-provisioning-{idx + 1}"
+            _add_live_worker_node(
+                manifest_nodes,
+                manifest_edges,
+                existing_ids,
+                controller_id,
+                node_id=ghost_id,
+                provider=csp,
+                transport=transport,
+                edge_label=edge_label,
+                label=f"{ghost_id} {ghost_tag}",
+                attributes={"provisioning": True},
+            )
+
+
+def _overlay_live_on_base(
+    base_manifest: TopologyManifest,
+    nodes: list[NodeTelemetryPulse],
+    scaling: ClusterScalingSnapshot | None,
+    *,
+    name: str,
+    image_catalog: ImagePointerCatalog | None,
+) -> TopologyManifest:
+    """Overlay live worker telemetry and pinned images onto a desired manifest."""
+    manifest_nodes = _annotate_image_store_pins(
+        list(base_manifest.nodes), image_catalog
+    )
+    manifest_edges = list(base_manifest.edges)
+    existing_ids = {n.id for n in manifest_nodes}
+    controller_id = next(
+        (n.id for n in manifest_nodes if n.kind == ComponentKind.CONTROLLER),
+        "oci-controller",
+    )
+    baseline_nodes, oci_pool_nodes, other_cloud_pools, local_by_tier = (
+        _group_topology_nodes(nodes)
+    )
+
+    for pulse in baseline_nodes:
+        _add_live_worker_node(
+            manifest_nodes,
+            manifest_edges,
+            existing_ids,
+            controller_id,
+            node_id=pulse.worker_id,
+            provider=CspProvider.OCI,
+            transport=LinkTransport.LOCAL,
+            edge_label="localhost / VCN",
+            attributes={"role": "baseline"},
+        )
+    for pulse in oci_pool_nodes:
+        _add_live_worker_node(
+            manifest_nodes,
+            manifest_edges,
+            existing_ids,
+            controller_id,
+            node_id=pulse.worker_id,
+            provider=CspProvider.OCI,
+            transport=LinkTransport.PRIVATE_VCN,
+            edge_label="private VCN",
+            attributes={"role": "burst"},
+        )
+    for prov_key, prov_nodes in sorted(other_cloud_pools.items()):
+        csp = _to_csp_provider(prov_key)
+        for pulse in sorted(prov_nodes, key=lambda n: n.worker_id):
+            _add_live_worker_node(
+                manifest_nodes,
+                manifest_edges,
+                existing_ids,
+                controller_id,
+                node_id=pulse.worker_id,
+                provider=csp,
+                transport=LinkTransport.TAILSCALE,
+                edge_label="Tailscale mesh",
+                attributes={"role": "burst"},
+            )
+    _overlay_provisioning_ghosts(
+        manifest_nodes,
+        manifest_edges,
+        existing_ids,
+        controller_id,
+        scaling=scaling,
+        oci_live_count=len(oci_pool_nodes),
+        other_cloud_pools=other_cloud_pools,
+    )
+    for tier_name, tier_nodes in local_by_tier.items():
+        for pulse in sorted(tier_nodes, key=lambda n: n.worker_id):
+            _add_live_worker_node(
+                manifest_nodes,
+                manifest_edges,
+                existing_ids,
+                controller_id,
+                node_id=pulse.worker_id,
+                provider=CspProvider.LOCAL,
+                transport=LinkTransport.TAILSCALE,
+                edge_label="Tailscale",
+                attributes={"role": "workstation", "tier": tier_name},
+            )
+
+    return TopologyManifest(name=name, nodes=manifest_nodes, edges=manifest_edges)
+
+
 def build_cluster_topology_manifest(
     nodes: list[NodeTelemetryPulse],
     scaling: ClusterScalingSnapshot | None = None,
     *,
     name: str = "live-cluster",
     image_catalog: ImagePointerCatalog | None = None,
+    base_manifest: TopologyManifest | None = None,
 ) -> TopologyManifest:
     """Project live worker telemetry and scaling state into a ``TopologyManifest``.
 
@@ -220,11 +531,24 @@ def build_cluster_topology_manifest(
         image_catalog: Optional ``ImagePointerCatalog`` keeping regional image
             stores and idle pools enclosed inside their CSP boxes even when
             scaled to zero.
+        base_manifest: Optional canonical desired ``TopologyManifest`` (e.g.
+            loaded from ``deploy/topologies/oci-gcp.yaml``). When supplied, live
+            workers, provisioning ghosts, and pinned images are overlaid directly
+            onto it so the YAML remains the single source of truth.
 
     Returns:
         Typed ``TopologyManifest`` compatible with ``diff_topologies``,
         ``redact_topology_manifest``, and ``render_topology_diagram``.
     """
+    if base_manifest is not None:
+        return _overlay_live_on_base(
+            base_manifest,
+            nodes,
+            scaling,
+            name=name,
+            image_catalog=image_catalog,
+        )
+
     baseline_nodes, oci_pool_nodes, other_cloud_pools, local_by_tier = (
         _group_topology_nodes(nodes)
     )
@@ -324,4 +648,7 @@ def build_cluster_topology_manifest(
 
 __all__ = [
     "build_cluster_topology_manifest",
+    "image_catalog_to_records",
+    "load_default_image_catalog",
+    "load_default_topology_manifest",
 ]

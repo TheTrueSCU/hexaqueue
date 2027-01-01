@@ -119,6 +119,37 @@ def test_build_cluster_topology_manifest_includes_gcp_store_and_idle_pool() -> N
     assert pairs[("oci-controller", "gcp-us-west4-images")].label == "manage images"
 
 
+def test_load_default_topology_and_overlay_live_nodes() -> None:
+    """Single-SoT overlay preserves oci-vault, inferred image stores, and live pins."""
+    from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
+        image_catalog_to_records,
+        load_default_image_catalog,
+        load_default_topology_manifest,
+    )
+
+    base = load_default_topology_manifest()
+    assert base is not None
+    catalog = load_default_image_catalog()
+    assert catalog is not None
+
+    records = image_catalog_to_records(catalog)
+    assert len(records) >= 3
+    assert any(r.csp == CspProvider.GCP for r in records)
+    assert any(r.csp == CspProvider.OCI for r in records)
+
+    merged = build_cluster_topology_manifest(
+        [_pulse("gcp-worker-live", labels={"provider": "gcp"})],
+        base_manifest=base,
+        image_catalog=catalog,
+    )
+    assert validate_topology(merged) == []
+    by_id = {n.id: n for n in merged.nodes}
+    assert "oci-vault" in by_id
+    assert "gcp-us-west4-images" in by_id
+    assert "hq-worker-f1cb60b9a639" in by_id["gcp-us-west4-images"].label
+    assert "gcp-worker-live" in by_id
+
+
 def test_build_cluster_topology_manifest_links_store_to_live_gcp_worker() -> None:
     """Active GCP worker links directly from its image store without idle ghost."""
     catalog = ImagePointerCatalog(
