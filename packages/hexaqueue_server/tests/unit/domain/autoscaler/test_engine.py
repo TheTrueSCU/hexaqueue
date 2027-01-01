@@ -290,6 +290,35 @@ async def test_reconcile_pool_mints_mesh_key_only_on_scale_up() -> None:
     assert gov.scaled_requests[-1].mesh_auth_key is None
 
 
+@pytest.mark.asyncio
+async def test_reconcile_pool_skips_mesh_key_for_oci_by_default() -> None:
+    """Verify private-VCN OCI pools do not mint Tailscale keys unless opted in."""
+    from hexaqueue_core.adapters.mesh.in_memory import InMemoryMeshAuthKeyAdapter
+
+    pool = InstancePoolState(
+        pool_id="ocid1.instancepool.oci-a1",
+        provider=CspProvider.OCI,
+        min_nodes=0,
+        max_nodes=2,
+        desired_nodes=0,
+        current_nodes=0,
+        ready_nodes=0,
+    )
+    gov = MockGovernor(pool)
+    minter = InMemoryMeshAuthKeyAdapter()
+    autoscaler = BudgetAwareInstancePoolAutoscaler(
+        governors={"ocid1.instancepool.oci-a1": gov},
+        mesh_key_minter=minter,
+    )
+
+    up_dec = await autoscaler.reconcile_pool(
+        pool_id="ocid1.instancepool.oci-a1", pending_jobs=2, running_jobs=0, now=100.0
+    )
+    assert up_dec.action == "SCALE_UP"
+    assert len(minter.minted_keys) == 0
+    assert gov.scaled_requests[0].mesh_auth_key is None
+
+
 def test_credit_pacing_policy_metering_and_expiry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

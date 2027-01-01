@@ -8,9 +8,11 @@ Notes/Architectural Intent:
 
 import json
 import logging
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.credentials import GcpCredentialsConfig
@@ -27,15 +29,46 @@ from hexaqueue_core.utils.imports import optional_dependency
 _LOGGER = logging.getLogger(__name__)
 
 
+def _resolve_google_credentials(
+    credentials: GcpCredentialsConfig | None,
+) -> tuple[bool, Any]:
+    """Resolve explicit Google service account credentials once if configured.
+
+    Returns:
+        Tuple ``(ok, sa_creds_or_none)`` where ``ok=False`` signals simulation fallback.
+    """
+    if credentials is None or not credentials.is_configured:
+        return False, None
+    sa_json = credentials.service_account_json
+    sa_file = credentials.service_account_file
+    if sa_json is not None or sa_file:
+        sa_mod = optional_dependency("google.oauth2.service_account")
+        if sa_mod is None:
+            _LOGGER.warning(
+                "google-auth service_account module unavailable; "
+                "falling back to GCP simulation mode"
+            )
+            return False, None
+        if sa_json is not None:
+            info = json.loads(sa_json.get_secret_value())
+            return True, sa_mod.Credentials.from_service_account_info(info)
+        return True, sa_mod.Credentials.from_service_account_file(sa_file)
+    return True, None
+
+
 def _build_compute_client(
     client_cls: Any,
     credentials: GcpCredentialsConfig | None,
+    *,
+    resolved_creds: tuple[bool, Any] | None = None,
 ) -> Any | None:
     """Construct a GCP Compute client from explicit credentials or ADC.
 
     Args:
         client_cls: Compute Engine client class (e.g. InstanceGroupManagersClient).
         credentials: Optional GCP credentials configuration.
+        resolved_creds: Optional pre-resolved ``(ok, sa_creds)`` tuple to share
+            across multiple Compute clients without re-reading key files.
 
     Returns:
         Instantiated Compute client, or None if unavailable or initialization fails.
@@ -46,27 +79,16 @@ def _build_compute_client(
         silently drop into simulation mode when key files are configured without
         GOOGLE_APPLICATION_CREDENTIALS.
     """
-    if credentials is None or not credentials.is_configured:
-        return None
-
     try:
-        sa_json = credentials.service_account_json
-        sa_file = credentials.service_account_file
-        if sa_json is not None or sa_file:
-            sa_mod = optional_dependency("google.oauth2.service_account")
-            if sa_mod is None:
-                _LOGGER.warning(
-                    "google-auth service_account module unavailable; "
-                    "falling back to GCP simulation mode"
-                )
-                return None
-            if sa_json is not None:
-                info = json.loads(sa_json.get_secret_value())
-                sa_creds = sa_mod.Credentials.from_service_account_info(info)
-            else:
-                sa_creds = sa_mod.Credentials.from_service_account_file(sa_file)
+        ok, sa_creds = (
+            resolved_creds
+            if resolved_creds is not None
+            else _resolve_google_credentials(credentials)
+        )
+        if not ok:
+            return None
+        if sa_creds is not None:
             return client_cls(credentials=sa_creds)
-
         return client_cls()
     except Exception as err:
         _LOGGER.warning(
@@ -86,6 +108,7 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
         compute_client: Any = None,
         project: str = "default-project",
         zone: str = "us-central1-a",
+        instance_templates_client: Any = None,
     ) -> None:
         """Initialize GCP MIG adapter.
 
@@ -93,11 +116,15 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
             compute_client: Injected GCP compute client or mock.
             project: GCP project identifier.
             zone: Default GCP compute zone.
+            instance_templates_client: Optional ``InstanceTemplatesClient`` used
+                to clone instance templates with ephemeral ``hq-tailscale-auth-key``
+                metadata during scale-up.
 
         Notes/Architectural Intent:
             Hermetically testable through client injection without external Google Cloud dependencies.
         """
         self._client = compute_client
+        self._templates_client = instance_templates_client
         self._project = project
         self._zone = zone
         self._local_pools: dict[str, InstancePoolState] = {}
@@ -133,6 +160,7 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
             gracefully to hermetic simulation mode.
         """
         client = None
+        templates_client = None
         target_project = project or (
             credentials.project_id
             if credentials and credentials.project_id
@@ -144,12 +172,25 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
 
         compute_mod = optional_dependency("google.cloud.compute_v1")
         if compute_mod is not None:
+            resolved = _resolve_google_credentials(credentials)
             client = _build_compute_client(
                 compute_mod.InstanceGroupManagersClient,
                 credentials,
+                resolved_creds=resolved,
             )
+            if hasattr(compute_mod, "InstanceTemplatesClient"):
+                templates_client = _build_compute_client(
+                    compute_mod.InstanceTemplatesClient,
+                    credentials,
+                    resolved_creds=resolved,
+                )
 
-        return cls(compute_client=client, project=target_project, zone=target_zone)
+        return cls(
+            compute_client=client,
+            project=target_project,
+            zone=target_zone,
+            instance_templates_client=templates_client,
+        )
 
     async def get_pool_state(self, pool_id: str) -> InstancePoolState:
         """Query real-time MIG capacity and instance count.
@@ -228,8 +269,87 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
 
         return list(self._local_pools.values())
 
+    def _apply_mesh_auth_key_to_mig(self, pool_id: str, raw_key: str) -> None:
+        """Clone the MIG's instance template with ``hq-tailscale-auth-key`` metadata."""
+        if not raw_key or any(ch.isspace() for ch in raw_key):
+            msg = "mesh_auth_key cannot be empty or contain whitespace"
+            raise HexaqueueError(msg)
+        if self._templates_client is None:
+            msg = (
+                "GCP InstanceTemplatesClient is required to inject "
+                "mesh_auth_key into MIG metadata"
+            )
+            raise HexaqueueError(msg)
+
+        mig = self._client.get(
+            project=self._project,
+            zone=self._zone,
+            instance_group_manager=pool_id,
+        )
+        current_tpl_url = getattr(mig, "instance_template", "")
+        if not isinstance(current_tpl_url, str) or not current_tpl_url.strip():
+            msg = f"GCP MIG '{pool_id}' has no active instance_template"
+            raise HexaqueueError(msg)
+        tpl_name = current_tpl_url.rstrip("/").rsplit("/", 1)[-1]
+        base_tpl = self._templates_client.get(
+            project=self._project,
+            instance_template=tpl_name,
+        )
+
+        compute_mod = optional_dependency("google.cloud.compute_v1")
+        props = getattr(base_tpl, "properties", None)
+        meta = getattr(props, "metadata", None)
+        items = list(getattr(meta, "items", []) or [])
+        filtered = [
+            item
+            for item in items
+            if getattr(item, "key", None) != "hq-tailscale-auth-key"
+        ]
+        if compute_mod is not None and hasattr(compute_mod, "Items"):
+            new_item = compute_mod.Items(key="hq-tailscale-auth-key", value=raw_key)
+        else:
+            new_item = {"key": "hq-tailscale-auth-key", "value": raw_key}
+        filtered.append(new_item)
+        if meta is not None:
+            meta.items = filtered
+
+        new_name = f"{pool_id}-ts-{int(time.time())}-{uuid4().hex[:6]}"
+        if compute_mod is not None and hasattr(compute_mod, "InstanceTemplate"):
+            new_tpl = compute_mod.InstanceTemplate(
+                name=new_name,
+                properties=props,
+            )
+        else:
+            new_tpl = {"name": new_name, "properties": props}
+
+        op = self._templates_client.insert(
+            project=self._project,
+            instance_template_resource=new_tpl,
+        )
+        if hasattr(op, "result"):
+            op.result()
+
+        tpl_ref = f"projects/{self._project}/global/instanceTemplates/{new_name}"
+        if compute_mod is not None and hasattr(
+            compute_mod, "InstanceGroupManagersSetInstanceTemplateRequest"
+        ):
+            set_req = compute_mod.InstanceGroupManagersSetInstanceTemplateRequest(
+                instance_template=tpl_ref
+            )
+        else:
+            set_req = {"instance_template": tpl_ref}
+
+        set_op = self._client.set_instance_template(
+            project=self._project,
+            zone=self._zone,
+            instance_group_manager=pool_id,
+            instance_group_managers_set_instance_template_request_resource=set_req,
+        )
+        if hasattr(set_op, "result"):
+            set_op.result()
+
     async def scale_pool(self, request: PoolScaleRequest) -> PoolScaleResult:
-        """Resize GCP MIG target size.
+        """Resize GCP MIG target size, optionally injecting a single-use mesh key.
 
         Args:
             request: PoolScaleRequest with target capacity and scaling reason.
@@ -238,13 +358,18 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
             PoolScaleResult indicating resize outcome.
 
         Raises:
-            HexaqueueError: If resize operation fails.
+            HexaqueueError: If template update or resize operation fails.
         """
         prev_nodes = 0
         if self._client is not None:
             try:
                 current_state = await self.get_pool_state(request.pool_id)
                 prev_nodes = current_state.current_nodes
+                if request.mesh_auth_key is not None and request.target_nodes > 0:
+                    self._apply_mesh_auth_key_to_mig(
+                        request.pool_id,
+                        request.mesh_auth_key.get_secret_value(),
+                    )
                 self._client.resize(
                     project=self._project,
                     zone=self._zone,
@@ -258,6 +383,8 @@ class GcpManagedInstanceGroupAdapter(InstancePoolGovernorPort):
                     success=True,
                     message=f"GCP MIG resized to {request.target_nodes}",
                 )
+            except HexaqueueError:
+                raise
             except Exception as err:
                 msg = f"Failed to resize GCP MIG '{request.pool_id}': {err}"
                 raise HexaqueueError(msg) from err

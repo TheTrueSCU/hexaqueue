@@ -8,6 +8,7 @@ from hexastack_core.adapters.circuit_breaker.in_memory import InMemoryCircuitBre
 from hexastack_core.ports.circuit_breaker import CircuitBreakerPort, CircuitState
 from hexastack_core.ports.notification import NotificationPriority
 
+from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.exceptions import HexaqueueError
 from hexaqueue_core.domain.notification import NotificationAlertCategory
 from hexaqueue_core.domain.pool import (
@@ -37,6 +38,7 @@ class BudgetAwareInstancePoolAutoscaler:
         credit_pacing: CreditPacingPolicy | None = None,
         alert_callback: Callable[..., object] | None = None,
         mesh_key_minter: MeshAuthKeyPort | None = None,
+        mesh_providers: frozenset[CspProvider] | None = None,
     ) -> None:
         """Initialize autoscaler engine.
 
@@ -56,6 +58,9 @@ class BudgetAwareInstancePoolAutoscaler:
             alert_callback: Optional callback invoked for circuit/budget operational alerts.
             mesh_key_minter: Optional ``MeshAuthKeyPort`` used to mint fresh single-use
                 ephemeral worker keys on each ``SCALE_UP`` action.
+            mesh_providers: Optional set of ``CspProvider`` values requiring Tailscale
+                keys on scale-up. Defaults to cross-cloud providers
+                (``GCP``, ``AWS``, ``AZURE``), keeping private-VCN OCI fast-path clean.
         """
         self._governors = governors or {}
         self._budget_port = budget_port
@@ -81,6 +86,11 @@ class BudgetAwareInstancePoolAutoscaler:
         self._budget_alert_states: dict[str, str] = {}
         self._alert_callback = alert_callback
         self._mesh_key_minter = mesh_key_minter
+        self._mesh_providers = (
+            mesh_providers
+            if mesh_providers is not None
+            else frozenset({CspProvider.GCP, CspProvider.AWS, CspProvider.AZURE})
+        )
 
     def set_alert_callback(self, callback: Callable[..., object] | None) -> None:
         """Attach an operational alert callback (e.g. NotificationDispatcher.dispatch_ops_alert)."""
@@ -483,7 +493,11 @@ class BudgetAwareInstancePoolAutoscaler:
 
         if decision.action in ("SCALE_UP", "SCALE_DOWN"):
             mesh_auth_key = None
-            if decision.action == "SCALE_UP" and self._mesh_key_minter is not None:
+            if (
+                decision.action == "SCALE_UP"
+                and self._mesh_key_minter is not None
+                and resolved_state.provider in self._mesh_providers
+            ):
                 minted = await self._mesh_key_minter.mint_worker_key(
                     description=f"hq-scale-up:{pool_id}",
                 )
