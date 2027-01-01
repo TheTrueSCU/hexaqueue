@@ -254,11 +254,13 @@ if [ "$SKIP_TRIVY" = "false" ]; then
   INSTALLED_KERNELS="$(dpkg-query -W -f='${Package}\n' 'linux-image-[0-9]*' 2>/dev/null | sort -V || true)"
   NEWEST_KERNEL_PKG="$(echo "$INSTALLED_KERNELS" | tail -n 1 || true)"
   if [ -n "$NEWEST_KERNEL_PKG" ] && [ "$NEWEST_KERNEL_PKG" != "linux-image-${RUNNING_KERNEL}" ]; then
-    SUPERSEDED_KERNEL="$RUNNING_KERNEL"
-    echo "==> Excluding superseded running kernel '${SUPERSEDED_KERNEL}' (next boot uses '${NEWEST_KERNEL_PKG}')."
+    # Strip CSP flavour suffix (e.g. "7.0.0-1013-oracle" -> "7.0.0-1013") so
+    # linux-oracle-headers-*, linux-tools-*, etc. for the old ABI are all matched.
+    SUPERSEDED_KERNEL="${RUNNING_KERNEL%-*}"
+    echo "==> Excluding superseded running kernel ABI '${SUPERSEDED_KERNEL}' (next boot uses '${NEWEST_KERNEL_PKG}')."
   fi
 
-  JQ_SUPERSEDED='select($k == "" or ((.PkgName | test("^linux-(image|headers|modules|modules-extra|tools)-" + $k + "$")) | not))'
+  JQ_SUPERSEDED='select($k == "" or ((.PkgName | test("^linux-.*" + $k + "(-|$)")) | not))'
   OS_CRIT="$(jq --arg k "$SUPERSEDED_KERNEL" "[.Results[]?.Vulnerabilities[]? | select(.Severity == \"CRITICAL\") | ${JQ_SUPERSEDED}] | length" "$TRIVY_OS_JSON")"
   OS_HIGH="$(jq --arg k "$SUPERSEDED_KERNEL" "[.Results[]?.Vulnerabilities[]? | select(.Severity == \"HIGH\") | ${JQ_SUPERSEDED}] | length" "$TRIVY_OS_JSON")"
   LOCK_CRIT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$TRIVY_LOCK_JSON")"
