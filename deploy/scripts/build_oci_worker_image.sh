@@ -31,7 +31,6 @@ GITHUB_OUTPUT_FILE="${GITHUB_OUTPUT:-/dev/null}"
 WRAPPER_SCRIPT="/tmp/hq-oci-startup-wrapper.sh"
 TEMP_VM_NAME="hq-img-build-${OCI_ARCH}-${BUILD_DATE_LABEL}"
 TEMP_INSTANCE_OCID=""
-CONSOLE_HISTORY_OCID=""
 
 cleanup() {
   if [ -n "$TEMP_INSTANCE_OCID" ]; then
@@ -48,23 +47,29 @@ PROVISION_B64="$(base64 -w0 "$PROVISION_SCRIPT")"
 cat <<EOF > "$WRAPPER_SCRIPT"
 #!/bin/bash
 set -uo pipefail
+SERIAL_DEV="/dev/ttyS0"
+if [ -e /dev/ttyAMA0 ]; then
+  SERIAL_DEV="/dev/ttyAMA0"
+fi
 STATUS="failed"
 echo "${PROVISION_B64}" | base64 -d > /tmp/provision_worker.sh
 if /bin/bash /tmp/provision_worker.sh --role '${ROLE}' --git-ref '${GIT_REF}' --max-critical '${MAX_CRITICAL}' > /tmp/provision.log 2>&1; then
   STATUS="ok"
 else
-  echo "=== HQ_PROVISION_LOG_TAIL_START ===" > /dev/ttyS0 || true
-  tail -n 60 /tmp/provision.log > /dev/ttyS0 || true
-  echo "=== HQ_PROVISION_LOG_TAIL_END ===" > /dev/ttyS0 || true
+  {
+    echo "=== HQ_PROVISION_LOG_TAIL_START ==="
+    tail -n 60 /tmp/provision.log || true
+    echo "=== HQ_PROVISION_LOG_TAIL_END ==="
+  } | tee "\$SERIAL_DEV" || true
 fi
 rm -f /tmp/provision_worker.sh /tmp/provision.log
 if [ -f /etc/hexaqueue/image-scan-summary.json ]; then
   SUMMARY_COMPACT="\$(tr -d '\n ' < /etc/hexaqueue/image-scan-summary.json)"
-  echo "HQ_BUILD_SUMMARY=\${SUMMARY_COMPACT}" | tee /dev/ttyS0 || true
+  echo "HQ_BUILD_SUMMARY=\${SUMMARY_COMPACT}" | tee "\$SERIAL_DEV" || true
 fi
-echo "HQ_BUILD_STATUS=\${STATUS}" | tee /dev/ttyS0 || true
+echo "HQ_BUILD_STATUS=\${STATUS}" | tee "\$SERIAL_DEV" || true
 sync
-sleep 20
+sleep 10
 poweroff
 EOF
 
@@ -85,8 +90,34 @@ TEMP_INSTANCE_OCID="$(oci compute instance launch \
 echo "temp_instance_ocid=${TEMP_INSTANCE_OCID}" >> "$GITHUB_OUTPUT_FILE"
 echo "==> Launched instance ${TEMP_INSTANCE_OCID}"
 
-echo "==> Waiting for startup provisioner to complete and power off..."
+echo "==> Waiting for startup provisioner to complete (polling lifecycle & console)..."
 VM_STATE=""
+BUILD_STATUS=""
+SUMMARY_LINE=""
+fetch_console_log() {
+  local ch_id ch_state
+  ch_id="$(oci compute console-history capture \
+    --instance-id "$TEMP_INSTANCE_OCID" \
+    --display-name "${TEMP_VM_NAME}-console-${1:-final}" \
+    --query 'data.id' \
+    --raw-output 2>/dev/null || true)"
+  [ -z "$ch_id" ] && return 0
+  for _ in $(seq 1 15); do
+    ch_state="$(oci compute console-history get \
+      --instance-console-history-id "$ch_id" \
+      --query 'data."lifecycle-state"' \
+      --raw-output 2>/dev/null || true)"
+    [ "$ch_state" = "SUCCEEDED" ] && break
+    sleep 3
+  done
+  oci compute console-history get-content \
+    --instance-console-history-id "$ch_id" \
+    --length 1000000 \
+    --file "$SERIAL_LOG" >/dev/null 2>&1 || true
+  BUILD_STATUS="$(grep -oE 'HQ_BUILD_STATUS=(ok|failed)' "$SERIAL_LOG" | tail -n 1 | cut -d= -f2 || true)"
+  SUMMARY_LINE="$(grep -oE 'HQ_BUILD_SUMMARY=\{[^}]+\}' "$SERIAL_LOG" | tail -n 1 | sed 's/^HQ_BUILD_SUMMARY=//' || true)"
+}
+
 for i in $(seq 1 "$POLL_ATTEMPTS"); do
   VM_STATE="$(oci compute instance get \
     --instance-id "$TEMP_INSTANCE_OCID" \
@@ -100,6 +131,22 @@ for i in $(seq 1 "$POLL_ATTEMPTS"); do
     echo "ERROR: Temporary instance entered unexpected state '${VM_STATE}'." >&2
     exit 1
   fi
+  # Guest OS poweroff on OCI leaves lifecycle-state=RUNNING; check console every 3 polls.
+  if [ "$VM_STATE" = "RUNNING" ] && [ $((i % 3)) -eq 0 ]; then
+    fetch_console_log "$i"
+    if [ -n "$BUILD_STATUS" ] || grep -q "reboot: Power down" "$SERIAL_LOG" 2>/dev/null; then
+      echo "==> Detected completion marker in console (status=${BUILD_STATUS:-powered-off}); stopping instance..."
+      oci compute instance action \
+        --instance-id "$TEMP_INSTANCE_OCID" \
+        --action STOP \
+        --wait-for-state STOPPED >/dev/null 2>&1 || true
+      VM_STATE="$(oci compute instance get \
+        --instance-id "$TEMP_INSTANCE_OCID" \
+        --query 'data."lifecycle-state"' \
+        --raw-output)"
+      break
+    fi
+  fi
   sleep "$POLL_INTERVAL_SECONDS"
 done
 
@@ -108,28 +155,10 @@ if [ "$VM_STATE" != "STOPPED" ]; then
   exit 1
 fi
 
-echo "==> Capturing OCI console history output..."
-CONSOLE_HISTORY_OCID="$(oci compute console-history capture \
-  --instance-id "$TEMP_INSTANCE_OCID" \
-  --display-name "${TEMP_VM_NAME}-console" \
-  --query 'data.id' \
-  --raw-output)"
-for _ in $(seq 1 20); do
-  CH_STATE="$(oci compute console-history get \
-    --instance-console-history-id "$CONSOLE_HISTORY_OCID" \
-    --query 'data."lifecycle-state"' \
-    --raw-output)"
-  if [ "$CH_STATE" = "SUCCEEDED" ]; then
-    break
-  fi
-  sleep 5
-done
-oci compute console-history content get \
-  --instance-console-history-id "$CONSOLE_HISTORY_OCID" \
-  --file "$SERIAL_LOG" || true
-
-BUILD_STATUS="$(grep -oE 'HQ_BUILD_STATUS=(ok|failed)' "$SERIAL_LOG" | tail -n 1 | cut -d= -f2 || true)"
-SUMMARY_LINE="$(grep -oE 'HQ_BUILD_SUMMARY=\{[^}]+\}' "$SERIAL_LOG" | tail -n 1 | sed 's/^HQ_BUILD_SUMMARY=//' || true)"
+if [ -z "$BUILD_STATUS" ]; then
+  echo "==> Capturing final OCI console history output..."
+  fetch_console_log "final"
+fi
 
 if [ -n "$SUMMARY_LINE" ]; then
   echo "$SUMMARY_LINE" > "$SUMMARY_JSON"
