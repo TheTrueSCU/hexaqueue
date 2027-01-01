@@ -1,0 +1,39 @@
+name: gcp-native-example
+version: "1"
+defaults:
+  environment: example
+nodes:
+  - id: gcp-controller
+    kind: controller
+    provider: GCP
+    region: us-west4
+    zone: us-west4-a
+    label: Controller (GCE)
+    transport: private_vcn
+  - id: gcp-db
+    kind: database
+    provider: GCP
+    region: us-west4
+    label: Cloud SQL (Postgres)
+    transport: private_vcn
+  - id: gcp-cas
+    kind: storage_cas
+    provider: GCP
+    region: us-west4
+    label: GCS Bucket CAS
+    transport: private_vcn
+  - id: gcp-spot-pool
+    kind: worker_pool
+    provider: GCP
+    region: us-west4
+    zone: us-west4-a
+    label: GCP Spot Worker MIG
+    pool_size: 0
+    min_nodes: 0
+    max_nodes: 8
+    machine_type: e2-standard-4
+    spot: true
+    transport: private_vcn
+    attributes:
+      arch: amd64
+edges: []

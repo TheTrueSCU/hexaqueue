@@ -12,7 +12,7 @@ on:
       manifest:
         description: "Path to stack topology manifest"
         required: false
-        default: "deploy/stacks/oci-gcp-poc.yaml"
+        default: "deploy/stacks/oci-gcp.yaml"
 
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
       - name: Run Stack Plan Action
         uses: ./.github/actions/stack-plan
         with:
-          manifest: ${{ inputs.manifest || 'deploy/stacks/oci-gcp-poc.yaml' }}
+          manifest: ${{ inputs.manifest || 'deploy/stacks/oci-gcp.yaml' }}
           base-ref: ${{ github.base_ref || 'main' }}
           diagram-format: "svg"
           use-local-checkout: "true"

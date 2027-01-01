@@ -1,0 +1,48 @@
+name: oci-native-example
+version: "1"
+defaults:
+  environment: example
+nodes:
+  - id: oci-controller
+    kind: controller
+    provider: OCI
+    region: us-phoenix-1
+    label: Controller
+    transport: private_vcn
+  - id: oci-adb
+    kind: database
+    provider: OCI
+    region: us-phoenix-1
+    label: Oracle ADB
+    transport: private_vcn
+  - id: oci-cas
+    kind: storage_cas
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI Object Storage CAS
+    transport: private_vcn
+  - id: oci-a1-pool
+    kind: worker_pool
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI A1.Flex Pool (Always-Free)
+    pool_size: 0
+    min_nodes: 0
+    max_nodes: 2
+    machine_type: VM.Standard.A1.Flex
+    transport: private_vcn
+    attributes:
+      arch: arm64
+  - id: oci-e5-pool
+    kind: worker_pool
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI E5.Flex Pool (Burst)
+    pool_size: 0
+    min_nodes: 0
+    max_nodes: 4
+    machine_type: VM.Standard.E5.Flex
+    transport: private_vcn
+    attributes:
+      arch: amd64
+edges: []

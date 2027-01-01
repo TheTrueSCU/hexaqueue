@@ -20,6 +20,7 @@ nav = [
     ]},
     { "Guides" = [
         "guides/server-topologies.md",
+        "guides/stack-examples.md",
         "guides/workload-submission.md",
         "guides/scheduling-explainability.md",
         "guides/pytest-distributed-execution.md",
