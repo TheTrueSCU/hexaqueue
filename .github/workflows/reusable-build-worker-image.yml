@@ -17,6 +17,11 @@ on:
         required: false
         type: string
         default: "worker"
+      arch:
+        description: "CPU architecture (amd64 or arm64; used by OCI sub-workflow)"
+        required: false
+        type: string
+        default: "arm64"
       git_ref:
         description: "Git ref or commit SHA to bake into the golden image"
         required: false
@@ -78,6 +83,7 @@ jobs:
     with:
       trigger: ${{ inputs.trigger }}
       role: ${{ inputs.role }}
+      arch: ${{ inputs.arch }}
       git_ref: ${{ inputs.git_ref }}
       candidate_retention: ${{ inputs.candidate_retention }}
       max_critical: ${{ inputs.max_critical }}

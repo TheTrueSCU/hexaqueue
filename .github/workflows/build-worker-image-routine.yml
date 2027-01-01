@@ -12,7 +12,16 @@ on:
         type: choice
         options:
           - gcp
+          - oci
         default: gcp
+      arch:
+        description: "CPU architecture (arm64 or amd64; used by OCI)"
+        required: false
+        type: choice
+        options:
+          - arm64
+          - amd64
+        default: arm64
       git_ref:
         description: "Git ref or commit SHA to bake"
         required: false
@@ -29,7 +38,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: build-worker-image-routine-${{ inputs.csp || 'gcp' }}
+  group: build-worker-image-routine-${{ inputs.csp || 'gcp' }}-${{ inputs.arch || 'arm64' }}
   cancel-in-progress: false
 
 jobs:
@@ -39,8 +48,13 @@ jobs:
       csp: ${{ inputs.csp || 'gcp' }}
       trigger: "routine"
       role: "worker"
+      arch: ${{ inputs.arch || 'arm64' }}
       git_ref: ${{ inputs.git_ref || 'main' }}
       dry_run: ${{ inputs.dry_run || false }}
     secrets:
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}

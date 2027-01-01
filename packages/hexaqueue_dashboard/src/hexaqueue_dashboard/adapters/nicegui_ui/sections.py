@@ -28,6 +28,7 @@ from hexaqueue_dashboard.adapters.ui.audit_view import render_audit_trail_sectio
 from hexaqueue_dashboard.adapters.ui.collateral_view import render_collateral_section
 from hexaqueue_dashboard.adapters.ui.fairshare_view import render_fairshare_section
 from hexaqueue_dashboard.adapters.ui.history_view import render_history_section
+from hexaqueue_dashboard.adapters.ui.images_view import render_images_section
 from hexaqueue_dashboard.adapters.ui.jobs_table import (
     compute_filtered_kpi_counts,
     render_jobs_section,
@@ -153,6 +154,13 @@ _TAB_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
         "Switch to Audit Trail and Compliance view",
         ("audit.read",),
     ),
+    (
+        "images",
+        "Golden Images",
+        "layers",
+        "Switch to Worker Golden Images view",
+        ("cluster.topology.read",),
+    ),
 )
 
 
@@ -169,7 +177,10 @@ _TAB_GROUPS: tuple[
     ),
     (
         "Artifacts",
-        (_TAB_SPECS[3],),
+        (
+            _TAB_SPECS[3],
+            _TAB_SPECS[8],
+        ),
     ),
     (
         "Cluster",
@@ -401,6 +412,10 @@ async def _render_cluster_body_content(
 
     if tab == "audit" and (is_admin_view or "auditor" in authz.roles):
         render_audit_trail_section(ui, ())
+        return
+
+    if tab == "images" and authz.has_permission("cluster.topology.read"):
+        render_images_section(ui, (), is_admin=is_admin_view)
         return
 
     if tab == "collateral":

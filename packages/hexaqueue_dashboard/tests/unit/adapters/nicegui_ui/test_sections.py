@@ -71,5 +71,6 @@ def test_resolve_visible_tab_groups_omits_empty_groups() -> None:
         permissions=frozenset({"cluster.topology.read"}),
     )
     nodes_groups = resolve_visible_tab_groups(nodes_only_ctx)
-    assert [legend for legend, _ in nodes_groups] == ["Cluster"]
-    assert [spec[0] for spec in nodes_groups[0][1]] == ["nodes"]
+    assert [legend for legend, _ in nodes_groups] == ["Artifacts", "Cluster"]
+    assert [spec[0] for spec in nodes_groups[0][1]] == ["images"]
+    assert [spec[0] for spec in nodes_groups[1][1]] == ["nodes"]
