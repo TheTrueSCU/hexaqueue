@@ -70,7 +70,8 @@ def component_icon_role(kind: ComponentKind) -> str:
         kind: Logical component kind from the topology domain model.
 
     Returns:
-        Icon role string: ``"database"``, ``"storage"``, or ``"compute"``.
+        Icon role string: ``"database"``, ``"storage"``, ``"secret_store"``, or
+        ``"compute"``.
 
     Notes/Architectural Intent:
         Keeps icon role mapping pure in ``domain/`` so ``diagrams`` adapters
@@ -79,6 +80,8 @@ def component_icon_role(kind: ComponentKind) -> str:
     """
     if kind == ComponentKind.DATABASE:
         return "database"
+    if kind == ComponentKind.SECRET_STORE:
+        return "secret_store"
     if kind in {ComponentKind.STORAGE_CAS, ComponentKind.IMAGE_STORE}:
         return "storage"
     return "compute"

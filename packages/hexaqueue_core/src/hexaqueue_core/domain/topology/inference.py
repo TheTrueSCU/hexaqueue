@@ -102,6 +102,7 @@ def _synthesize_controller_edges(
 
     for singleton_kind in (
         ComponentKind.DATABASE,
+        ComponentKind.SECRET_STORE,
         ComponentKind.STORAGE_CAS,
         ComponentKind.TELEMETRY,
     ):

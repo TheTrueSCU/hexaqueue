@@ -23,6 +23,7 @@ class ComponentKind(StrEnum):
     CONTROLLER = "controller"
     DATABASE = "database"
     IMAGE_STORE = "image_store"
+    SECRET_STORE = "secret_store"  # noqa: S105
     STORAGE_CAS = "storage_cas"
     TELEMETRY = "telemetry"
     WORKER_POOL = "worker_pool"

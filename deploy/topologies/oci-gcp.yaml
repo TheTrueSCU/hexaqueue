@@ -21,6 +21,12 @@ nodes:
     region: us-phoenix-1
     label: OCI Object Storage CAS
     transport: private_vcn
+  - id: oci-vault
+    kind: secret_store
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI Vault (hq-vault)
+    transport: private_vcn
   - id: oci-a1-pool
     kind: worker_pool
     provider: OCI

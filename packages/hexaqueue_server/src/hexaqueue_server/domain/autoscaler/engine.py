@@ -16,6 +16,7 @@ from hexaqueue_core.domain.pool import (
     PoolScaleRequest,
 )
 from hexaqueue_core.ports.budget import BudgetAccountingPort
+from hexaqueue_core.ports.mesh import MeshAuthKeyPort
 from hexaqueue_core.ports.pool import InstancePoolGovernorPort
 from hexaqueue_server.domain.autoscaler.policy import (
     CreditPacingPolicy,
@@ -35,6 +36,7 @@ class BudgetAwareInstancePoolAutoscaler:
         circuit_breaker: CircuitBreakerPort | None = None,
         credit_pacing: CreditPacingPolicy | None = None,
         alert_callback: Callable[..., object] | None = None,
+        mesh_key_minter: MeshAuthKeyPort | None = None,
     ) -> None:
         """Initialize autoscaler engine.
 
@@ -52,6 +54,8 @@ class BudgetAwareInstancePoolAutoscaler:
             credit_pacing: Optional ``CreditPacingPolicy`` metering promotional credits
                 over their remaining lifetime and locking burst pools to 0 upon expiry.
             alert_callback: Optional callback invoked for circuit/budget operational alerts.
+            mesh_key_minter: Optional ``MeshAuthKeyPort`` used to mint fresh single-use
+                ephemeral worker keys on each ``SCALE_UP`` action.
         """
         self._governors = governors or {}
         self._budget_port = budget_port
@@ -76,6 +80,7 @@ class BudgetAwareInstancePoolAutoscaler:
         self._circuit_trip_counts: dict[str, int] = {}
         self._budget_alert_states: dict[str, str] = {}
         self._alert_callback = alert_callback
+        self._mesh_key_minter = mesh_key_minter
 
     def set_alert_callback(self, callback: Callable[..., object] | None) -> None:
         """Attach an operational alert callback (e.g. NotificationDispatcher.dispatch_ops_alert)."""
@@ -477,12 +482,20 @@ class BudgetAwareInstancePoolAutoscaler:
         )
 
         if decision.action in ("SCALE_UP", "SCALE_DOWN"):
+            mesh_auth_key = None
+            if decision.action == "SCALE_UP" and self._mesh_key_minter is not None:
+                minted = await self._mesh_key_minter.mint_worker_key(
+                    description=f"hq-scale-up:{pool_id}",
+                )
+                mesh_auth_key = minted.key
+
             try:
                 await governor.scale_pool(
                     PoolScaleRequest(
                         pool_id=pool_id,
                         target_nodes=decision.target_nodes,
                         reason=decision.reason,
+                        mesh_auth_key=mesh_auth_key,
                     )
                 )
                 if decision.action == "SCALE_UP" and resolved_state.ready_nodes == 0:
