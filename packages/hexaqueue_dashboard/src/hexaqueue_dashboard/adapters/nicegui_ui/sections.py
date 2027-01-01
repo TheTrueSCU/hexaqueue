@@ -415,7 +415,26 @@ async def _render_cluster_body_content(
         return
 
     if tab == "images" and authz.has_permission("cluster.topology.read"):
-        render_images_section(ui, (), is_admin=is_admin_view)
+        from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
+            image_catalog_to_records,
+            load_default_image_catalog,
+        )
+
+        catalog = load_default_image_catalog()
+        records = image_catalog_to_records(catalog)
+        active_id = next(
+            (r.image_id for r in records if r.state.value == "active"), None
+        )
+        prev_id = next(
+            (r.image_id for r in records if r.state.value == "previous"), None
+        )
+        render_images_section(
+            ui,
+            records,
+            active_image_id=active_id,
+            previous_image_id=prev_id,
+            is_admin=is_admin_view,
+        )
         return
 
     if tab == "collateral":
