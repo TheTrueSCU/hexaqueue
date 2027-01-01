@@ -68,6 +68,7 @@ jobs:
       OCI_REGION: ${{ inputs.region }}
       OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
       OCI_SUBNET_OCID: ${{ vars.OCI_WORKER_SUBNET_OCID }}
+      OCI_NSG_ID: ${{ vars.OCI_WORKER_NSG_OCID }}
       OCI_AVAILABILITY_DOMAIN: ${{ vars.OCI_AVAILABILITY_DOMAIN }}
       OCI_SOURCE_IMAGE_OCID: ${{ inputs.arch == 'amd64' && vars.OCI_UBUNTU_X86_IMAGE_OCID || vars.OCI_UBUNTU_ARM64_IMAGE_OCID }}
       OCI_SHAPE: ${{ inputs.arch == 'amd64' && 'VM.Standard.E5.Flex' || 'VM.Standard.A1.Flex' }}

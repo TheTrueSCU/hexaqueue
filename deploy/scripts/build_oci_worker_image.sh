@@ -11,7 +11,7 @@ set -euo pipefail
 #   ROLE, TRIGGER, GIT_REF, MAX_CRITICAL, BUILD_DATE_LABEL
 # Optional env vars:
 #   OCI_OCPUS (default: 2), OCI_MEMORY_GBS (default: 12),
-#   OCI_REGION (default: us-phoenix-1),
+#   OCI_REGION (default: us-phoenix-1), OCI_NSG_ID (optional NSG OCID),
 #   PROVISION_SCRIPT (default: deploy/scripts/provision_worker.sh),
 #   GITHUB_OUTPUT, SERIAL_LOG (default: /tmp/hq-oci-serial.log),
 #   SUMMARY_JSON (default: /tmp/oci-image-scan-summary.json),
@@ -22,6 +22,7 @@ PROVISION_SCRIPT="${PROVISION_SCRIPT:-deploy/scripts/provision_worker.sh}"
 OCI_OCPUS="${OCI_OCPUS:-2}"
 OCI_MEMORY_GBS="${OCI_MEMORY_GBS:-12}"
 OCI_REGION="${OCI_REGION:-us-phoenix-1}"
+OCI_NSG_ID="${OCI_NSG_ID:-}"
 SERIAL_LOG="${SERIAL_LOG:-/tmp/hq-oci-serial.log}"
 SUMMARY_JSON="${SUMMARY_JSON:-/tmp/oci-image-scan-summary.json}"
 POLL_ATTEMPTS="${POLL_ATTEMPTS:-90}"
@@ -74,19 +75,24 @@ poweroff
 EOF
 
 echo "==> Launching temporary OCI build instance ${TEMP_VM_NAME} (${OCI_SHAPE}, ${OCI_ARCH})..."
-TEMP_INSTANCE_OCID="$(oci compute instance launch \
-  --compartment-id "$OCI_COMPARTMENT_OCID" \
-  --availability-domain "$OCI_AVAILABILITY_DOMAIN" \
-  --subnet-id "$OCI_SUBNET_OCID" \
-  --image-id "$OCI_SOURCE_IMAGE_OCID" \
-  --shape "$OCI_SHAPE" \
-  --shape-config "{\"ocpus\":${OCI_OCPUS},\"memoryInGBs\":${OCI_MEMORY_GBS}}" \
-  --display-name "$TEMP_VM_NAME" \
-  --assign-public-ip true \
-  --user-data-file "$WRAPPER_SCRIPT" \
-  --freeform-tags "{\"hq-state\":\"building\",\"hq-trigger\":\"${TRIGGER}\",\"hq-role\":\"${ROLE}\",\"hq-arch\":\"${OCI_ARCH}\"}" \
-  --query 'data.id' \
-  --raw-output)"
+LAUNCH_ARGS=(
+  --compartment-id "$OCI_COMPARTMENT_OCID"
+  --availability-domain "$OCI_AVAILABILITY_DOMAIN"
+  --subnet-id "$OCI_SUBNET_OCID"
+  --image-id "$OCI_SOURCE_IMAGE_OCID"
+  --shape "$OCI_SHAPE"
+  --shape-config "{\"ocpus\":${OCI_OCPUS},\"memoryInGBs\":${OCI_MEMORY_GBS}}"
+  --display-name "$TEMP_VM_NAME"
+  --assign-public-ip true
+  --user-data-file "$WRAPPER_SCRIPT"
+  --freeform-tags "{\"hq-state\":\"building\",\"hq-trigger\":\"${TRIGGER}\",\"hq-role\":\"${ROLE}\",\"hq-arch\":\"${OCI_ARCH}\"}"
+  --query 'data.id'
+  --raw-output
+)
+if [ -n "$OCI_NSG_ID" ]; then
+  LAUNCH_ARGS+=(--nsg-ids "[\"${OCI_NSG_ID}\"]")
+fi
+TEMP_INSTANCE_OCID="$(oci compute instance launch "${LAUNCH_ARGS[@]}")"
 echo "temp_instance_ocid=${TEMP_INSTANCE_OCID}" >> "$GITHUB_OUTPUT_FILE"
 echo "==> Launched instance ${TEMP_INSTANCE_OCID}"
 
