@@ -73,6 +73,12 @@ echo "==> Provisioning Hexaqueue golden image (role=$ROLE, ref=$GIT_REF)..."
 
 # 1. OS security updates & base packages
 echo "==> Applying OS security updates and installing base packages..."
+# Switch Ubuntu mirrors from http:// to https:// so strict 443-only NSGs (e.g. OCI hq-worker-nsg) work cleanly.
+for apt_file in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+  if [ -f "$apt_file" ]; then
+    sed -i 's|http://\([a-z0-9.-]*ubuntu\.com\)|https://\1|g' "$apt_file"
+  fi
+done
 apt-get update -qq
 apt-get upgrade -y -qq
 apt-get install -y -qq --no-install-recommends \
