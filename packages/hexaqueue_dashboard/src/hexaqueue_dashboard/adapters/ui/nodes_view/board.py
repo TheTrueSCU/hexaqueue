@@ -271,6 +271,7 @@ def _render_topology_diagram(
 
     ui.label("Cluster Topology").classes("text-md font-semibold mt-4")
     base_manifest = load_default_topology_manifest()
+    svg_markup: str | bytes | None = None
     if base_manifest is not None:
         image_catalog = load_default_image_catalog()
         merged = build_cluster_topology_manifest(
@@ -282,7 +283,7 @@ def _render_topology_diagram(
         svg_markup = render_topology_diagram(merged, outformat="svg")
         if isinstance(svg_markup, bytes):
             svg_markup = svg_markup.decode("utf-8", errors="replace")
-    else:
+    if not svg_markup:
         svg_markup = generate_cluster_topology_svg(nodes, jobs, scaling=scaling)
     topo_html = ui.html(
         '<div role="img" tabindex="0" aria-label="Hexaqueue cluster topology diagram" '
