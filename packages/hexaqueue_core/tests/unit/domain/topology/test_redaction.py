@@ -14,8 +14,8 @@ from hexaqueue_core.domain.topology import (
 
 def _concrete_manifest() -> TopologyManifest:
     return TopologyManifest(
-        name="oci-gcp-poc",
-        defaults={"environment": "poc"},
+        name="oci-gcp",
+        defaults={"environment": "prod"},
         nodes=[
             TopologyNode(
                 id="oci-controller",
@@ -109,4 +109,4 @@ def test_redact_topology_manifest_allow_csp_details_returns_copy() -> None:
     assert authorized == manifest
     assert authorized is not manifest
     authorized.defaults["environment"] = "mutated"
-    assert manifest.defaults["environment"] == "poc"
+    assert manifest.defaults["environment"] == "prod"
