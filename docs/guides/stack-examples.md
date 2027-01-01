@@ -1,6 +1,6 @@
 # Stack Examples
 
-Hexaqueue stack manifests declare **only** your explicit compute, database, storage, and controller nodes. Running `hq stack plan` passes the manifest through `infer_topology()` to automatically synthesize:
+Hexaqueue topology manifests declare **only** your explicit compute, database, storage, and controller nodes. Running `hq topology plan` passes the manifest through `infer_topology()` to automatically synthesize:
 
 - Regional `image_store` nodes for every `(provider, region)` with a `worker_pool`
 - `image_store -> worker_pool` (`pinned image`) edges
@@ -8,16 +8,16 @@ Hexaqueue stack manifests declare **only** your explicit compute, database, stor
 - `worker_pool -> storage_cas` edges (`private_vcn` intra-region, `HTTPS PAR (presigned URL)` cross-cloud) when exactly one CAS bucket is declared
 
 > [!TIP]
-> Explicit-to-inferred transitions appear with the **`[i]` (`implied`)** badge in `hq stack plan` diffs, so you can delete redundant boilerplate edges without worrying about losing connectivity in your diagram.
+> Explicit-to-inferred transitions appear with the **`[i]` (`implied`)** badge in `hq topology plan` diffs, so you can delete redundant boilerplate edges without worrying about losing connectivity in your diagram.
 
 ---
 
 ## 1. Hybrid OCI + GCP Spillover (Live Deployment)
 
-The canonical production manifest at `deploy/stacks/oci-gcp.yaml` models an OCI-hosted control plane (`us-phoenix-1`) with three OCI burst pools (`A1.Flex`, `A4.Flex`, `E5.Flex`) and a scale-to-zero GCP Spot spillover MIG (`us-west4`).
+The canonical production manifest at `deploy/topologies/oci-gcp.yaml` models an OCI-hosted control plane (`us-phoenix-1`) with three OCI burst pools (`A1.Flex`, `A4.Flex`, `E5.Flex`) and a scale-to-zero GCP Spot spillover MIG (`us-west4`).
 
 ```bash
-uv run hq stack plan deploy/stacks/oci-gcp.yaml --diagram topology.mmd
+uv run hq topology plan deploy/topologies/oci-gcp.yaml --diagram topology.mmd
 ```
 
 **Manifest summary** (7 declared nodes, `edges: []`):
@@ -70,10 +70,10 @@ flowchart LR
 
 ## 2. OCI-Native Stack
 
-A single-cloud Oracle Cloud deployment using Always-Free `A1.Flex` and burst `E5.Flex` pools inside the same `us-phoenix-1` VCN (`examples/stacks/oci-native.yaml`):
+A single-cloud Oracle Cloud deployment using Always-Free `A1.Flex` and burst `E5.Flex` pools inside the same `us-phoenix-1` VCN (`examples/topologies/oci-native.yaml`):
 
 ```bash
-uv run hq stack plan examples/stacks/oci-native.yaml --diagram oci-native.mmd
+uv run hq topology plan examples/topologies/oci-native.yaml --diagram oci-native.mmd
 ```
 
 **Rendered topology** (6 nodes, 9 inferred edges):
@@ -106,10 +106,10 @@ flowchart LR
 
 ## 3. GCP-Native Stack
 
-A single-cloud Google Cloud example pairing a GCE controller, Cloud SQL Postgres, GCS CAS bucket, and a Spot Managed Instance Group in `us-west4` (`examples/stacks/gcp-native.yaml`):
+A single-cloud Google Cloud example pairing a GCE controller, Cloud SQL Postgres, GCS CAS bucket, and a Spot Managed Instance Group in `us-west4` (`examples/topologies/gcp-native.yaml`):
 
 ```bash
-uv run hq stack plan examples/stacks/gcp-native.yaml --diagram gcp-native.mmd
+uv run hq topology plan examples/topologies/gcp-native.yaml --diagram gcp-native.mmd
 ```
 
 **Rendered topology** (5 nodes, 6 inferred edges):
@@ -141,5 +141,5 @@ flowchart LR
 Use `--base-ref` to preview structural diffs (added, modified, removed, and implied transitions) before opening a PR:
 
 ```bash
-uv run hq stack plan deploy/stacks/oci-gcp.yaml --base-ref main --diagram diff.mmd
+uv run hq topology plan deploy/topologies/oci-gcp.yaml --base-ref main --diagram diff.mmd
 ```

@@ -1,4 +1,4 @@
-"""Hermetic CLI unit tests for ``hq stack image {list,promote,rollback}``."""
+"""Hermetic CLI unit tests for ``hq topology image {list,promote,rollback}``."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import yaml
 from typer.testing import CliRunner
 
-from hexaqueue_cli.commands.stack import app as stack_app
+from hexaqueue_cli.commands.topology import app as topology_app
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.images import (
     ImageLifecycleState,
@@ -50,7 +50,7 @@ def test_list_shows_pinned_pointer_without_project(tmp_path: Path) -> None:
     """list displays pinned active/previous IDs from YAML without cloud calls."""
     pointer_file = _write_pointer_file(tmp_path, active="img-2", previous="img-1")
     result = runner.invoke(
-        stack_app,
+        topology_app,
         ["image", "list", "--pointer-file", str(pointer_file)],
     )
     assert result.exit_code == 0
@@ -62,7 +62,7 @@ def test_promote_and_rollback_rotate_pointer_file(tmp_path: Path) -> None:
     """promote rotates active -> previous and rollback swaps them back."""
     pointer_file = _write_pointer_file(tmp_path, active="img-1", previous=None)
     promote_res = runner.invoke(
-        stack_app,
+        topology_app,
         [
             "image",
             "promote",
@@ -81,7 +81,7 @@ def test_promote_and_rollback_rotate_pointer_file(tmp_path: Path) -> None:
     assert ptr["previous_image_id"] == "img-1"
 
     rollback_res = runner.invoke(
-        stack_app,
+        topology_app,
         [
             "image",
             "rollback",
@@ -113,11 +113,11 @@ def test_promote_rejects_blocked_image_with_registry_check(tmp_path: Path) -> No
         )
     ]
     with patch(
-        "hexaqueue_cli.commands.stack_image._resolve_registry",
+        "hexaqueue_cli.commands.topology_image._resolve_registry",
         return_value=fake_registry,
     ):
         result = runner.invoke(
-            stack_app,
+            topology_app,
             [
                 "image",
                 "promote",

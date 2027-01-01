@@ -165,10 +165,10 @@ To enable the optional GCP Managed Instance Group (MIG) spillover governor along
 **Declarative stack planning**: validate multi-cloud topology manifests, render Terraform/OpenTofu variables, and preview Mermaid/SVG/PNG diffs locally or in CI:
 
 ```bash
-uv run hq stack plan deploy/stacks/oci-gcp.yaml --diagram topology.mmd
+uv run hq topology plan deploy/topologies/oci-gcp.yaml --diagram topology.mmd
 ```
 
-See [Stack Examples](stack-examples.md) for OCI-native, GCP-native, and hybrid stack manifests rendered with `hq stack plan`.
+See [Stack Examples](stack-examples.md) for OCI-native, GCP-native, and hybrid topology manifests rendered with `hq topology plan`.
 
 PRs touching stack or `deploy/tofu/**` files automatically run the reusable `.github/actions/stack-plan/action.yml` workflow.
 

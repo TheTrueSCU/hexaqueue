@@ -2,7 +2,7 @@
 
 Notes/Architectural Intent:
     Subpackage housing pure topology models, validation, diffing, and tfvars /
-    Mermaid renderers for ``hq stack plan`` (#182 phase 0) and shared multi-CSP
+    Mermaid renderers for ``hq topology plan`` (#182 phase 0) and shared multi-CSP
     diagramming (#314). Re-exports the full public surface so callers can
     continue importing directly from ``hexaqueue_core.domain.topology``.
 """
