@@ -77,13 +77,29 @@ if [ "$GOLDEN_IMAGE" = "false" ] || [ "$${HEXAQUEUE_REFRESH_ON_BOOT:-false}" = "
   /usr/local/bin/uv pip install --python /opt/hexaqueue/.venv/bin/python pytest
 fi
 
-# Boot-time step 1: join cross-cloud Tailscale mesh with ephemeral single-use key
+# Boot-time step 1: join cross-cloud Tailscale mesh with ephemeral single-use key.
+# Prefers controller-injected per-scale-up instance metadata over template fallback.
+TS_AUTH_KEY=""
+case "$CLOUD_PROVIDER" in
+  gcp)
+    TS_AUTH_KEY=$(curl -sf -H "Metadata-Flavor: Google" \
+      http://metadata.google.internal/computeMetadata/v1/instance/attributes/hq-tailscale-auth-key || true)
+    ;;
+  oci)
+    TS_AUTH_KEY=$(curl -sf -H "Authorization: Bearer Oracle" \
+      http://169.254.169.254/opc/v2/instance/metadata/hq_tailscale_auth_key || true)
+    ;;
+esac
 # shellcheck disable=SC2154
-if [ -n "${tailscale_auth_key}" ]; then
+if [ -z "$TS_AUTH_KEY" ]; then
+  TS_AUTH_KEY="${tailscale_auth_key}"
+fi
+if [ -n "$TS_AUTH_KEY" ]; then
   if [ -n "$TAILSCALE_INSTALL_PID" ]; then
     wait "$TAILSCALE_INSTALL_PID"
   fi
-  tailscale up --authkey="${tailscale_auth_key}" --advertise-tags=tag:hq-worker --accept-routes --ssh=false || true
+  tailscale up --authkey="$TS_AUTH_KEY" --advertise-tags=tag:hq-worker --accept-routes --ssh=false || true
+  unset TS_AUTH_KEY
 fi
 
 # Boot-time step 2: resolve private IP from provider metadata server

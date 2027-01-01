@@ -295,3 +295,110 @@ def test_from_credentials_adc_and_warning_on_error(
     is_none = fallback_adapter._client is None
     assert is_none is True
     assert "Failed to initialize GCP compute client" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_scale_pool_injects_mesh_auth_key_into_template(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify scale_pool clones the MIG template with hq-tailscale-auth-key before resizing."""
+    from types import SimpleNamespace
+
+    from pydantic import SecretStr
+
+    existing_item = SimpleNamespace(key="startup-script", value="#!/bin/bash")
+    stale_key_item = SimpleNamespace(key="hq-tailscale-auth-key", value="old-key")
+    base_tpl = SimpleNamespace(
+        properties=SimpleNamespace(
+            metadata=SimpleNamespace(items=[existing_item, stale_key_item])
+        )
+    )
+    mig = SimpleNamespace(
+        name="hq-gcp-worker-pool",
+        target_size=0,
+        instance_template="projects/p/global/instanceTemplates/base-tpl-1",
+    )
+
+    mock_mig_client = MagicMock()
+    mock_mig_client.get.return_value = mig
+    mock_tpl_client = MagicMock()
+    mock_tpl_client.get.return_value = base_tpl
+    mock_tpl_client.insert.return_value = SimpleNamespace(result=lambda: None)
+    mock_mig_client.set_instance_template.return_value = SimpleNamespace(
+        result=lambda: None
+    )
+
+    monkeypatch.setattr(gcp_mod, "optional_dependency", lambda _: None)
+    adapter = GcpManagedInstanceGroupAdapter(
+        compute_client=mock_mig_client,
+        project="hexaqueue-gcp-poc",
+        zone="us-west4-a",
+        instance_templates_client=mock_tpl_client,
+    )
+
+    res = await adapter.scale_pool(
+        PoolScaleRequest(
+            pool_id="hq-gcp-worker-pool",
+            target_nodes=1,
+            mesh_auth_key=SecretStr("tskey-auth-fresh-123"),
+        )
+    )
+    assert res.success is True
+    mock_tpl_client.get.assert_called_once_with(
+        project="hexaqueue-gcp-poc", instance_template="base-tpl-1"
+    )
+    mock_tpl_client.insert.assert_called_once()
+    inserted_tpl = mock_tpl_client.insert.call_args.kwargs["instance_template_resource"]
+    items = inserted_tpl["properties"].metadata.items
+    key_items = [
+        i
+        for i in items
+        if (i.get("key") if isinstance(i, dict) else i.key) == "hq-tailscale-auth-key"
+    ]
+    assert len(key_items) == 1
+    assert key_items[0]["value"] == "tskey-auth-fresh-123"
+    mock_mig_client.set_instance_template.assert_called_once()
+    mock_mig_client.resize.assert_called_once_with(
+        project="hexaqueue-gcp-poc",
+        zone="us-west4-a",
+        instance_group_manager="hq-gcp-worker-pool",
+        size=1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_scale_pool_mesh_key_validation_and_missing_templates_client() -> None:
+    """Verify whitespace keys and missing templates client fail closed before resize."""
+    from types import SimpleNamespace
+
+    from pydantic import SecretStr
+
+    mock_mig_client = MagicMock()
+    mock_mig_client.get.return_value = SimpleNamespace(
+        name="hq-gcp-worker-pool",
+        target_size=0,
+        instance_template="projects/p/global/instanceTemplates/base-tpl-1",
+    )
+    adapter = GcpManagedInstanceGroupAdapter(
+        compute_client=mock_mig_client,
+        project="hexaqueue-gcp-poc",
+        zone="us-west4-a",
+    )
+
+    with pytest.raises(HexaqueueError, match="InstanceTemplatesClient"):
+        await adapter.scale_pool(
+            PoolScaleRequest(
+                pool_id="hq-gcp-worker-pool",
+                target_nodes=1,
+                mesh_auth_key=SecretStr("tskey-auth-ok"),
+            )
+        )
+    with pytest.raises(HexaqueueError, match="whitespace"):
+        await adapter.scale_pool(
+            PoolScaleRequest(
+                pool_id="hq-gcp-worker-pool",
+                target_nodes=1,
+                mesh_auth_key=SecretStr("bad key\nwith newline"),
+            )
+        )
+    mock_mig_client.resize.assert_not_called()
