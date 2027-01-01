@@ -499,7 +499,7 @@ class BudgetAwareInstancePoolAutoscaler:
                 and resolved_state.provider in self._mesh_providers
             ):
                 minted = await self._mesh_key_minter.mint_worker_key(
-                    description=f"hq-scale-up:{pool_id}",
+                    description=f"hq-scale-up-{pool_id}",
                 )
                 mesh_auth_key = minted.key
 

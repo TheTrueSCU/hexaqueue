@@ -9,6 +9,7 @@ Notes/Architectural Intent:
 """
 
 import asyncio
+import re
 import time
 from collections.abc import Sequence
 from datetime import datetime
@@ -25,6 +26,13 @@ from hexaqueue_core.ports.secrets import SecretStorePort
 
 _DEFAULT_BASE_URL = "https://api.tailscale.com"
 _TOKEN_EXPIRY_BUFFER_SECONDS = 60.0
+_INVALID_DESC_CHARS_RE = re.compile(r"[^A-Za-z0-9 _-]+")
+
+
+def _sanitize_key_description(description: str) -> str:
+    """Normalize key description to Tailscale-allowed characters and max length."""
+    cleaned = _INVALID_DESC_CHARS_RE.sub("-", description).strip(" -_")
+    return (cleaned or "hexaqueue-worker")[:50]
 
 
 class TailscaleOAuthKeyAdapter(MeshAuthKeyPort):
@@ -220,7 +228,7 @@ class TailscaleOAuthKeyAdapter(MeshAuthKeyPort):
                 }
             },
             "expirySeconds": ttl_seconds,
-            "description": description,
+            "description": _sanitize_key_description(description),
         }
 
         token = await self._get_access_token()
