@@ -231,6 +231,7 @@ def render_topology_diagram(
                 outformat=fmt,
                 show=False,
                 direction="LR",
+                graph_attr={"splines": "polyline"},
             ):
                 for prov in sorted(by_provider):
                     nodes = sorted(by_provider[prov], key=lambda n: n.id)

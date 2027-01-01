@@ -146,7 +146,8 @@ def test_load_default_topology_and_overlay_live_nodes() -> None:
     by_id = {n.id: n for n in merged.nodes}
     assert "oci-vault" in by_id
     assert "gcp-us-west4-images" in by_id
-    assert "hq-worker-f1cb60b9a639" in by_id["gcp-us-west4-images"].label
+    assert "(1 pinned)" in by_id["gcp-us-west4-images"].label
+    assert "hq-worker-f1cb60b9a639" not in by_id["gcp-us-west4-images"].label
     assert "gcp-worker-live" in by_id
 
 

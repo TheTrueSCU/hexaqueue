@@ -341,7 +341,7 @@ def _annotate_image_store_pins(
             if pins:
                 node = node.model_copy(
                     update={
-                        "label": f"{node.display_label()}\n" + "\n".join(pins),
+                        "label": f"{node.display_label()}\n({len(pins)} pinned)",
                         "attributes": {**node.attributes, "pinned": len(pins)},
                     }
                 )
