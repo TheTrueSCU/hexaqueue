@@ -395,19 +395,22 @@ def _overlay_provisioning_ghosts(
     scaling: ClusterScalingSnapshot | None,
     oci_live_count: int,
     other_cloud_pools: dict[str, list[NodeTelemetryPulse]],
+    skip_providers: set[CspProvider] | None = None,
 ) -> None:
     """Append ``[PROVISIONING]`` or ``[STALLED]`` ghost nodes for scaling deficits."""
     desired_by_provider = _desired_nodes_by_provider(scaling)
     is_stalled = scaling is not None and scaling.scaling_status == "STALLED"
     ghost_tag = "[STALLED]" if is_stalled else "[PROVISIONING]"
     for prov_key, desired in sorted(desired_by_provider.items()):
+        csp = _to_csp_provider(prov_key)
+        if skip_providers and csp in skip_providers:
+            continue
         live_count = (
             oci_live_count
             if prov_key == "oci"
             else len(other_cloud_pools.get(prov_key, []))
         )
         missing = max(0, desired - live_count)
-        csp = _to_csp_provider(prov_key)
         transport = (
             LinkTransport.PRIVATE_VCN if prov_key == "oci" else LinkTransport.TAILSCALE
         )
@@ -428,6 +431,22 @@ def _overlay_provisioning_ghosts(
             )
 
 
+def _format_pool_count_suffix(
+    current_nodes: int,
+    desired_nodes: int,
+    ready_nodes: int,
+    *,
+    is_stalled: bool,
+) -> str:
+    """Format live ``[cur/des nodes]`` suffix with optional provisioning count."""
+    provisioning = max(0, desired_nodes - ready_nodes)
+    base = f"[{current_nodes}/{desired_nodes} nodes]"
+    if provisioning > 0:
+        state_tag = "stalled" if is_stalled else "provisioning"
+        return f"{base} (+{provisioning} {state_tag})"
+    return base
+
+
 def _annotate_worker_pool_counts(
     manifest_nodes: list[TopologyNode],
     scaling: ClusterScalingSnapshot | None,
@@ -435,10 +454,11 @@ def _annotate_worker_pool_counts(
     """Attach live ``current/desired`` node counts onto matching ``worker_pool`` nodes."""
     if scaling is None or not scaling.pool_states:
         return manifest_nodes
-    pools_by_provider: dict[CspProvider, list[tuple[int, int]]] = {}
+    is_stalled = scaling.scaling_status == "STALLED"
+    pools_by_provider: dict[CspProvider, list[tuple[int, int, int]]] = {}
     for ps in scaling.pool_states.values():
         pools_by_provider.setdefault(ps.provider, []).append(
-            (ps.current_nodes, ps.desired_nodes)
+            (ps.current_nodes, ps.desired_nodes, ps.ready_nodes)
         )
     pool_nodes_by_provider: dict[CspProvider, int] = {}
     for node in manifest_nodes:
@@ -449,12 +469,28 @@ def _annotate_worker_pool_counts(
     updated: list[TopologyNode] = []
     for node in manifest_nodes:
         if node.kind == ComponentKind.WORKER_POOL:
-            counts = pools_by_provider.get(node.provider, [])
-            if len(counts) == 1 and pool_nodes_by_provider.get(node.provider) == 1:
-                cur, des = counts[0]
-                node = node.model_copy(
-                    update={"label": f"{node.display_label()}\n[{cur}/{des} nodes]"}
+            pool_id = str(node.attributes.get("pool_id") or "").strip()
+            ps = scaling.pool_states.get(pool_id) if pool_id else None
+            if ps is not None:
+                suffix = _format_pool_count_suffix(
+                    ps.current_nodes,
+                    ps.desired_nodes,
+                    ps.ready_nodes,
+                    is_stalled=is_stalled,
                 )
+                node = node.model_copy(
+                    update={"label": f"{node.display_label()}\n{suffix}"}
+                )
+            else:
+                counts = pools_by_provider.get(node.provider, [])
+                if len(counts) == 1 and pool_nodes_by_provider.get(node.provider) == 1:
+                    cur, des, ready = counts[0]
+                    suffix = _format_pool_count_suffix(
+                        cur, des, ready, is_stalled=is_stalled
+                    )
+                    node = node.model_copy(
+                        update={"label": f"{node.display_label()}\n{suffix}"}
+                    )
         updated.append(node)
     return updated
 
@@ -474,6 +510,9 @@ def _overlay_live_on_base(
     manifest_nodes = _annotate_worker_pool_counts(manifest_nodes, scaling)
     manifest_edges = list(base_manifest.edges)
     existing_ids = {n.id for n in manifest_nodes}
+    declared_pool_providers = {
+        n.provider for n in manifest_nodes if n.kind == ComponentKind.WORKER_POOL
+    }
     controller_id = next(
         (n.id for n in manifest_nodes if n.kind == ComponentKind.CONTROLLER),
         "oci-controller",
@@ -494,20 +533,25 @@ def _overlay_live_on_base(
             edge_label="localhost / VCN",
             attributes={"role": "baseline"},
         )
-    for pulse in oci_pool_nodes:
-        _add_live_worker_node(
-            manifest_nodes,
-            manifest_edges,
-            existing_ids,
-            controller_id,
-            node_id=pulse.worker_id,
-            provider=CspProvider.OCI,
-            transport=LinkTransport.PRIVATE_VCN,
-            edge_label="private VCN",
-            attributes={"role": "burst"},
-        )
+    if CspProvider.OCI not in declared_pool_providers:
+        for pulse in oci_pool_nodes:
+            _add_live_worker_node(
+                manifest_nodes,
+                manifest_edges,
+                existing_ids,
+                controller_id,
+                node_id=pulse.worker_id,
+                provider=CspProvider.OCI,
+                transport=LinkTransport.PRIVATE_VCN,
+                edge_label="private VCN",
+                attributes={"role": "burst"},
+            )
+    undeclared_other_pools: dict[str, list[NodeTelemetryPulse]] = {}
     for prov_key, prov_nodes in sorted(other_cloud_pools.items()):
         csp = _to_csp_provider(prov_key)
+        if csp in declared_pool_providers:
+            continue
+        undeclared_other_pools[prov_key] = prov_nodes
         for pulse in sorted(prov_nodes, key=lambda n: n.worker_id):
             _add_live_worker_node(
                 manifest_nodes,
@@ -520,15 +564,17 @@ def _overlay_live_on_base(
                 edge_label="Tailscale mesh",
                 attributes={"role": "burst"},
             )
-    _overlay_provisioning_ghosts(
-        manifest_nodes,
-        manifest_edges,
-        existing_ids,
-        controller_id,
-        scaling=scaling,
-        oci_live_count=len(oci_pool_nodes),
-        other_cloud_pools=other_cloud_pools,
-    )
+    if CspProvider.OCI not in declared_pool_providers or undeclared_other_pools:
+        _overlay_provisioning_ghosts(
+            manifest_nodes,
+            manifest_edges,
+            existing_ids,
+            controller_id,
+            scaling=scaling,
+            oci_live_count=len(oci_pool_nodes),
+            other_cloud_pools=undeclared_other_pools,
+            skip_providers=declared_pool_providers,
+        )
     for tier_name, tier_nodes in local_by_tier.items():
         for pulse in sorted(tier_nodes, key=lambda n: n.worker_id):
             _add_live_worker_node(

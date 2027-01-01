@@ -224,8 +224,89 @@ edges: []
     assert "gcp-us-west4-images" in by_id
     assert "(1 pinned)" in by_id["gcp-us-west4-images"].label
     assert "hq-worker-f1cb60b9a639" not in by_id["gcp-us-west4-images"].label
-    assert "[1/1 nodes]" in by_id["gcp-spillover"].label
-    assert "gcp-worker-live" in by_id
+    assert "[1/1 nodes] (+1 provisioning)" in by_id["gcp-spillover"].label
+    assert "gcp-worker-live" not in by_id
+    assert "gcp-provisioning-1" not in by_id
+
+
+def test_overlay_matches_optional_pool_id_and_shows_undeclared_provider(
+    tmp_path: Path,
+) -> None:
+    """Explicit attributes.pool_id matches multi-pool counts; undeclared workers still render."""
+    from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
+        load_default_topology_manifest,
+    )
+
+    topo_path = tmp_path / "multi-pool.yaml"
+    topo_path.write_text(
+        """name: multi-pool
+version: "1"
+nodes:
+  - id: oci-controller
+    kind: controller
+    provider: OCI
+    region: us-phoenix-1
+    label: Controller
+    transport: tailscale
+  - id: oci-a1-pool
+    kind: worker_pool
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI A1.Flex Pool
+    transport: private_vcn
+    attributes:
+      pool_id: ocid1.pool.a1
+  - id: oci-e5-pool
+    kind: worker_pool
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI E5.Flex Pool
+    transport: private_vcn
+    attributes:
+      pool_id: ocid1.pool.e5
+edges: []
+""",
+        encoding="utf-8",
+    )
+    base = load_default_topology_manifest(topo_path)
+    assert base is not None
+
+    merged = build_cluster_topology_manifest(
+        [
+            _pulse("oci-worker-a1", labels={"provider": "oci"}),
+            _pulse("aws-shadow-1", labels={"provider": "aws"}),
+        ],
+        scaling=ClusterScalingSnapshot(
+            scaling_status="STALLED",
+            pool_states={
+                "ocid1.pool.a1": InstancePoolState(
+                    pool_id="ocid1.pool.a1",
+                    provider=CspProvider.OCI,
+                    min_nodes=0,
+                    max_nodes=2,
+                    desired_nodes=1,
+                    current_nodes=1,
+                    ready_nodes=1,
+                ),
+                "ocid1.pool.e5": InstancePoolState(
+                    pool_id="ocid1.pool.e5",
+                    provider=CspProvider.OCI,
+                    min_nodes=0,
+                    max_nodes=2,
+                    desired_nodes=1,
+                    current_nodes=0,
+                    ready_nodes=0,
+                ),
+            },
+        ),
+        base_manifest=base,
+    )
+    by_id = {n.id: n for n in merged.nodes}
+    assert "[1/1 nodes]" in by_id["oci-a1-pool"].label
+    assert "provisioning" not in by_id["oci-a1-pool"].label
+    assert "[0/1 nodes] (+1 stalled)" in by_id["oci-e5-pool"].label
+    assert "oci-worker-a1" not in by_id
+    assert "aws-shadow-1" in by_id
 
 
 def test_build_cluster_topology_manifest_links_store_to_live_gcp_worker() -> None:
