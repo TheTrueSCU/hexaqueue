@@ -10,7 +10,7 @@ Notes/Architectural Intent:
 from datetime import UTC, datetime
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from hexaqueue_core.domain.config import CspProvider
 
@@ -88,10 +88,19 @@ class PoolScaleRequest(BaseModel):
         pool_id: Target instance pool identifier.
         target_nodes: Target node count requested.
         reason: Operational explanation for the scaling action.
+        mesh_auth_key: Optional single-use ephemeral mesh join key minted by the
+            controller for this scale-up operation. Excluded from serialization
+            and ``repr`` so secret material never leaks into logs or API payloads.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    mesh_auth_key: SecretStr | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Optional ephemeral single-use mesh auth key for scale-up",
+    )
     pool_id: str = Field(description="Target instance pool identifier")
     reason: str = Field(default="Queue demand scaling", description="Scaling reason")
     target_nodes: int = Field(ge=0, description="Target node count")

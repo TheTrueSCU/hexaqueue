@@ -152,3 +152,16 @@ def test_render_topology_diagram_svg_and_png(tmp_path: Path) -> None:
     assert isinstance(png, bytes)
     assert png.startswith(b"\x89PNG")
     assert png_path.read_bytes() == png
+
+
+def test_get_csp_icon_secret_store_all_providers() -> None:
+    """Verify every supported CSP maps secret_store to a native vault icon."""
+    for provider in ("oci", "gcp", "aws", "azure", "local"):
+        icon_cls = get_csp_icon(provider, "secret_store")
+        assert icon_cls is not None
+        assert icon_cls.__name__ in {
+            "Vault",
+            "SecretManager",
+            "SecretsManager",
+            "KeyVaults",
+        }

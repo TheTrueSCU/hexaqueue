@@ -36,7 +36,9 @@ from hexaqueue_core.infra.notification import NotificationDispatcher
 from hexaqueue_core.infra.registries import HexaqueueConfigRegistry
 from hexaqueue_core.ports.bootstrap import BootstrapperPort
 from hexaqueue_core.ports.logging import LogChunk
+from hexaqueue_core.ports.mesh import MeshAuthKeyPort
 from hexaqueue_core.ports.pool import InstancePoolGovernorPort
+from hexaqueue_core.ports.secrets import SecretStorePort
 from hexaqueue_core.ports.settings import ClusterSettingsPort
 from hexaqueue_core.ports.storage import PresignedStoragePort
 from hexaqueue_monitor.adapters.ledger import InMemoryBudgetLedgerAdapter
@@ -48,6 +50,8 @@ from hexaqueue_server.adapters.cloud.oci import OciInstancePoolAdapter
 from hexaqueue_server.adapters.local import (
     LocalSchedulerControllerAdapter,
 )
+from hexaqueue_server.adapters.mesh.tailscale import TailscaleOAuthKeyAdapter
+from hexaqueue_server.adapters.secrets.oci_vault import OciVaultSecretStoreAdapter
 from hexaqueue_server.adapters.storage.in_memory import InMemorySchedulerStorageAdapter
 from hexaqueue_server.adapters.storage.lease_store import (
     DatabaseLeaseCoordinatorStoreAdapter,
@@ -117,6 +121,45 @@ def _parse_pool_ids(
     return ordered
 
 
+def _resolve_mesh_key_minter(
+    di: ContainerPort,
+    provider: str,
+) -> MeshAuthKeyPort | None:
+    """Resolve optional Tailscale OAuth key minter backed by OCI Vault."""
+    existing = di.resolve(MeshAuthKeyPort) if MeshAuthKeyPort in di else None
+    if existing is not None:
+        return existing
+
+    secret_ocid = (
+        os.environ.get("HEXAQUEUE_TAILSCALE_OAUTH_SECRET_OCID") or ""
+    ).strip()
+    client_id = (os.environ.get("HEXAQUEUE_TAILSCALE_OAUTH_CLIENT_ID") or "").strip()
+    client_id_ocid = (
+        os.environ.get("HEXAQUEUE_TAILSCALE_OAUTH_CLIENT_ID_OCID") or ""
+    ).strip()
+    if not secret_ocid or (not client_id and not client_id_ocid):
+        return None
+
+    secret_store = di.resolve(SecretStorePort) if SecretStorePort in di else None
+    if secret_store is None:
+        if provider != "OCI" and not os.environ.get("HEXAQUEUE_OCI_REGION"):
+            return None
+        creds = OciCredentialsConfig(use_instance_principals=True)
+        secret_store = OciVaultSecretStoreAdapter.from_credentials(credentials=creds)
+        di.add_instance(secret_store, declared_class=SecretStorePort)
+
+    tailnet = (os.environ.get("HEXAQUEUE_TAILSCALE_TAILNET") or "-").strip() or "-"
+    minter = TailscaleOAuthKeyAdapter(
+        secret_store=secret_store,
+        client_id=client_id or None,
+        client_id_secret_ref=client_id_ocid or None,
+        client_secret_ref=secret_ocid,
+        tailnet=tailnet,
+    )
+    di.add_instance(minter, declared_class=MeshAuthKeyPort)
+    return minter
+
+
 def _build_pool_governors(
     provider: str,
     oci_pool_ids: Sequence[str],
@@ -170,7 +213,11 @@ def _resolve_coordinator(
     if autoscaler is None:
         governors = _build_pool_governors(provider, oci_pool_ids, gcp_pool_id)
         if governors:
-            autoscaler = BudgetAwareInstancePoolAutoscaler(governors=governors)
+            mesh_key_minter = _resolve_mesh_key_minter(di, provider)
+            autoscaler = BudgetAwareInstancePoolAutoscaler(
+                governors=governors,
+                mesh_key_minter=mesh_key_minter,
+            )
             di.add_instance(
                 autoscaler, declared_class=BudgetAwareInstancePoolAutoscaler
             )

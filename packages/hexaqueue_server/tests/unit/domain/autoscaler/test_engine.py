@@ -245,6 +245,51 @@ async def test_reconcile_pool_circuit_breaker_on_stall_and_capacity_error() -> N
     assert status4["state"] == "CLOSED"
 
 
+@pytest.mark.asyncio
+async def test_reconcile_pool_mints_mesh_key_only_on_scale_up() -> None:
+    """Verify mesh_key_minter is invoked strictly on SCALE_UP and never on SCALE_DOWN."""
+    from hexaqueue_core.adapters.mesh.in_memory import InMemoryMeshAuthKeyAdapter
+
+    pool = InstancePoolState(
+        pool_id="hq-gcp-worker-pool",
+        provider=CspProvider.GCP,
+        min_nodes=0,
+        max_nodes=4,
+        desired_nodes=0,
+        current_nodes=0,
+        ready_nodes=0,
+    )
+    gov = MockGovernor(pool)
+    minter = InMemoryMeshAuthKeyAdapter()
+    autoscaler = BudgetAwareInstancePoolAutoscaler(
+        governors={"hq-gcp-worker-pool": gov},
+        mesh_key_minter=minter,
+    )
+
+    up_dec = await autoscaler.reconcile_pool(
+        pool_id="hq-gcp-worker-pool", pending_jobs=2, running_jobs=0, now=100.0
+    )
+    assert up_dec.action == "SCALE_UP"
+    assert len(minter.minted_keys) == 1
+    assert len(gov.scaled_requests) == 1
+    assert gov.scaled_requests[0].mesh_auth_key is not None
+    assert (
+        gov.scaled_requests[0].mesh_auth_key.get_secret_value()
+        == minter.minted_keys[0].key.get_secret_value()
+    )
+
+    # Scale down should NOT mint a new key
+    gov.pool = gov.pool.model_copy(
+        update={"desired_nodes": 2, "current_nodes": 2, "ready_nodes": 2}
+    )
+    down_dec = await autoscaler.reconcile_pool(
+        pool_id="hq-gcp-worker-pool", pending_jobs=0, running_jobs=0, now=200.0
+    )
+    assert down_dec.action == "SCALE_DOWN"
+    assert len(minter.minted_keys) == 1
+    assert gov.scaled_requests[-1].mesh_auth_key is None
+
+
 def test_credit_pacing_policy_metering_and_expiry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

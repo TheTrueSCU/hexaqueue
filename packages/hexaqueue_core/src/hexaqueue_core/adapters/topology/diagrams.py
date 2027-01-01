@@ -47,35 +47,45 @@ def _load_csp_icon_table() -> dict[tuple[str, str], type[Any]]:
     """Lazily import ``diagrams`` provider modules and build the icon lookup table."""
     from diagrams.aws import compute as aws_compute
     from diagrams.aws import database as aws_db
+    from diagrams.aws import security as aws_security
     from diagrams.aws import storage as aws_storage
     from diagrams.azure import compute as azure_compute
     from diagrams.azure import database as azure_db
+    from diagrams.azure import security as azure_security
     from diagrams.azure import storage as azure_storage
     from diagrams.gcp import compute as gcp_compute
     from diagrams.gcp import database as gcp_db
+    from diagrams.gcp import security as gcp_security
     from diagrams.gcp import storage as gcp_storage
     from diagrams.oci import compute as oci_compute
     from diagrams.oci import database as oci_db
+    from diagrams.oci import security as oci_security
     from diagrams.oci import storage as oci_storage
     from diagrams.onprem import client as onprem_client
     from diagrams.onprem import compute as onprem_compute
     from diagrams.onprem import database as onprem_db
+    from diagrams.onprem import security as onprem_security
 
     return {
         ("oci", "compute"): oci_compute.VM,
         ("oci", "database"): oci_db.Autonomous,
+        ("oci", "secret_store"): oci_security.Vault,
         ("oci", "storage"): oci_storage.ObjectStorage,
         ("gcp", "compute"): gcp_compute.ComputeEngine,
         ("gcp", "database"): gcp_db.SQL,
+        ("gcp", "secret_store"): gcp_security.SecretManager,
         ("gcp", "storage"): gcp_storage.GCS,
         ("aws", "compute"): aws_compute.EC2,
         ("aws", "database"): aws_db.RDS,
+        ("aws", "secret_store"): aws_security.SecretsManager,
         ("aws", "storage"): aws_storage.S3,
         ("azure", "compute"): azure_compute.VM,
         ("azure", "database"): azure_db.SQLDatabases,
+        ("azure", "secret_store"): azure_security.KeyVaults,
         ("azure", "storage"): azure_storage.BlobStorage,
         ("local", "compute"): onprem_client.Client,
         ("local", "database"): onprem_db.PostgreSQL,
+        ("local", "secret_store"): onprem_security.Vault,
         ("local", "storage"): onprem_compute.Server,
     }
 
@@ -85,7 +95,7 @@ def get_csp_icon(provider: str, component: str = "compute") -> type[Any]:
 
     Args:
         provider: Provider identifier (``oci``, ``gcp``, ``aws``, ``azure``, ``local``).
-        component: Logical role (``compute``, ``database``, ``storage``).
+        component: Logical role (``compute``, ``database``, ``secret_store``, ``storage``).
 
     Returns:
         ``diagrams`` node class for rendering, falling back to OCI's icon for

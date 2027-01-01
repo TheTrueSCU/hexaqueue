@@ -67,6 +67,23 @@ class TestInferTopology:
         assert pairs[("gcp-pool", "oci-cas")].transport == LinkTransport.PUBLIC
         assert all(e.inferred for e in inferred.edges)
 
+    def test_synthesizes_controller_to_secret_store_edge(self) -> None:
+        """Single controller automatically links to a single secret_store node."""
+        manifest = _minimal_oci_gcp_manifest()
+        manifest.nodes.append(
+            TopologyNode(
+                id="oci-vault",
+                kind=ComponentKind.SECRET_STORE,
+                provider=CspProvider.OCI,
+                region="us-phoenix-1",
+            )
+        )
+        inferred = infer_topology(manifest)
+        pairs = {(e.source, e.target): e for e in inferred.edges}
+        assert ("oci-ctrl", "oci-vault") in pairs
+        assert pairs[("oci-ctrl", "oci-vault")].transport == LinkTransport.PRIVATE_VCN
+        assert pairs[("oci-ctrl", "oci-vault")].inferred is True
+
     def test_respects_explicit_image_store_and_edges(self) -> None:
         """Explicit image_store node and edge are not duplicated."""
         manifest = _minimal_oci_gcp_manifest()
