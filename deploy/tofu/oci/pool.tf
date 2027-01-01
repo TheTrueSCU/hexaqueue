@@ -91,7 +91,7 @@ resource "oci_core_instance_configuration" "worker_config_a4" {
 
       source_details {
         source_type             = "image"
-        image_id                = var.worker_image_ocid
+        image_id                = var.worker_a4_image_ocid != "" ? var.worker_a4_image_ocid : var.worker_image_ocid
         boot_volume_size_in_gbs = 50
       }
 

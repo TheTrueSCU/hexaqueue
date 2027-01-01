@@ -108,6 +108,7 @@ def make_pointer_key(
     region: str,
     role: str = "worker",
     arch: ImageArch | str = ImageArch.AMD64,
+    pool: str | None = None,
 ) -> str:
     """Build the canonical lookup key for a pinned image pointer.
 
@@ -116,16 +117,19 @@ def make_pointer_key(
         region: Native cloud region name.
         role: Image role (defaults to ``"worker"``).
         arch: CPU architecture enum or lowercase value.
+        pool: Optional pool name for canary pinning overrides (e.g. ``"a4"``).
 
     Returns:
-        Canonical string key ``"<csp>:<region>:<role>:<arch>"``.
+        Canonical key ``"<csp>:<region>:<role>:<arch>"`` or
+        ``"<csp>:<region>:<role>:<arch>:<pool>"`` when ``pool`` is provided.
 
     Raises:
         ValueError: If ``region`` or ``role`` is empty.
 
     Notes/Architectural Intent:
-        Keying by ``(csp, region, role, arch)`` guarantees architecture-specific
-        images (e.g. ``amd64`` vs ``arm64``) and regional stores never collide.
+        Keying by ``(csp, region, role, arch[, pool])`` guarantees arch-specific
+        and regional stores never collide while allowing individual pools to be
+        canary-pinned to a different build without affecting sibling pools.
     """
     csp_val = (csp.value if isinstance(csp, CspProvider) else str(csp)).lower()
     arch_val = (arch.value if isinstance(arch, ImageArch) else str(arch)).lower()
@@ -134,7 +138,9 @@ def make_pointer_key(
     if not clean_region or not clean_role:
         msg = "region and role must be non-empty strings"
         raise ValueError(msg)
-    return f"{csp_val}:{clean_region}:{clean_role}:{arch_val}"
+    base_key = f"{csp_val}:{clean_region}:{clean_role}:{arch_val}"
+    clean_pool = pool.strip().lower() if pool else ""
+    return f"{base_key}:{clean_pool}" if clean_pool else base_key
 
 
 class PinnedImagePointer(BaseModel):
@@ -159,6 +165,7 @@ class PinnedImagePointer(BaseModel):
     region: str = Field(min_length=1)
     role: str = "worker"
     arch: ImageArch = ImageArch.AMD64
+    pool: str | None = None
     active_image_id: str | None = None
     previous_image_id: str | None = None
     updated_at: str | None = None
@@ -167,7 +174,7 @@ class PinnedImagePointer(BaseModel):
     @property
     def key(self) -> str:
         """Return the canonical pointer key for this slot."""
-        return make_pointer_key(self.csp, self.region, self.role, self.arch)
+        return make_pointer_key(self.csp, self.region, self.role, self.arch, self.pool)
 
     def pinned_ids(self) -> frozenset[str]:
         """Return all image IDs protected from automated pruning.
@@ -285,6 +292,42 @@ class ImagePointerCatalog(BaseModel):
 
     version: str = "1"
     pointers: dict[str, PinnedImagePointer] = Field(default_factory=dict)
+
+    def resolve_pointer(
+        self,
+        csp: CspProvider | str,
+        region: str,
+        role: str = "worker",
+        arch: ImageArch | str = ImageArch.AMD64,
+        pool: str | None = None,
+    ) -> PinnedImagePointer:
+        """Resolve a pointer using pool-specific override with arch-default fallback.
+
+        Args:
+            csp: Cloud provider enum or lowercase string.
+            region: Native cloud region name.
+            role: Image role (defaults to ``"worker"``).
+            arch: CPU architecture enum or lowercase string.
+            pool: Optional pool override name (e.g. ``"a4"``).
+
+        Returns:
+            Matching pool-specific ``PinnedImagePointer`` when present,
+            otherwise the shared ``<csp>:<region>:<role>:<arch>`` pointer.
+
+        Raises:
+            KeyError: If neither pool override nor default pointer exists.
+
+        Notes/Architectural Intent:
+            Enables canarying an updated golden image on a single pool while
+            keeping all sibling pools on the stable default without duplicating
+            pointer entries.
+        """
+        if pool:
+            pool_key = make_pointer_key(csp, region, role, arch, pool=pool)
+            if pool_key in self.pointers:
+                return self.pointers[pool_key]
+        default_key = make_pointer_key(csp, region, role, arch)
+        return self.get_pointer(default_key)
 
     def get_pointer(self, key: str) -> PinnedImagePointer:
         """Fetch a pointer entry by canonical key.

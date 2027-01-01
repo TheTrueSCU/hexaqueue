@@ -193,3 +193,37 @@ class TestImagePointerCatalog:
         catalog = ImagePointerCatalog()
         with pytest.raises(KeyError, match="gcp:us-west4:worker:amd64"):
             catalog.get_pointer("gcp:us-west4:worker:amd64")
+
+    def test_resolve_pointer_prefers_pool_override_with_fallback(self) -> None:
+        """Pool-specific canary override takes precedence over arch default."""
+        default_ptr = PinnedImagePointer(
+            csp=CspProvider.OCI,
+            region="us-phoenix-1",
+            role="worker",
+            arch=ImageArch.ARM64,
+            active_image_id="ocid-stable",
+        )
+        canary_ptr = PinnedImagePointer(
+            csp=CspProvider.OCI,
+            region="us-phoenix-1",
+            role="worker",
+            arch=ImageArch.ARM64,
+            pool="a4",
+            active_image_id="ocid-canary",
+        )
+        catalog = ImagePointerCatalog(
+            pointers={default_ptr.key: default_ptr, canary_ptr.key: canary_ptr}
+        )
+        assert canary_ptr.key == "oci:us-phoenix-1:worker:arm64:a4"
+        assert (
+            catalog.resolve_pointer(
+                CspProvider.OCI, "us-phoenix-1", arch=ImageArch.ARM64, pool="a4"
+            ).active_image_id
+            == "ocid-canary"
+        )
+        assert (
+            catalog.resolve_pointer(
+                CspProvider.OCI, "us-phoenix-1", arch=ImageArch.ARM64, pool="a1"
+            ).active_image_id
+            == "ocid-stable"
+        )

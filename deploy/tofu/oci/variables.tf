@@ -166,6 +166,12 @@ variable "worker_a4_availability_domains" {
   default     = ["uPhp:PHX-AD-3"]
 }
 
+variable "worker_a4_image_ocid" {
+  description = "Optional canary image OCID override for A4.Flex pool (falls back to worker_image_ocid when empty)"
+  type        = string
+  default     = ""
+}
+
 variable "worker_e5_shape" {
   description = "Compute shape for AMD E5.Flex burst worker instances"
   type        = string

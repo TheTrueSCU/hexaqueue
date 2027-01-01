@@ -112,6 +112,10 @@ def list_cmd(
     arch: Annotated[
         str, typer.Option("--arch", help="CPU architecture (amd64|arm64).")
     ] = "amd64",
+    pool: Annotated[
+        str | None,
+        typer.Option("--pool", help="Optional pool override name (e.g. a4)."),
+    ] = None,
     project_id: Annotated[
         str | None,
         typer.Option(
@@ -140,6 +144,7 @@ def list_cmd(
         region: Cloud region storing images.
         role: Image role filter.
         arch: CPU architecture filter.
+        pool: Optional pool override name (e.g. ``"a4"``).
         project_id: Optional GCP project ID to query live candidates.
         compartment_id: Optional OCI compartment OCID to query live candidates.
         pointer_file: Path to the authoritative pointer YAML file.
@@ -150,8 +155,8 @@ def list_cmd(
     provider = CspProvider(csp.upper())
     arch_enum = ImageArch(arch.lower())
     catalog = _load_catalog(pointer_file)
-    key = make_pointer_key(provider, region, role, arch_enum)
-    pointer = catalog.get_pointer(key)
+    key = make_pointer_key(provider, region, role, arch_enum, pool=pool)
+    pointer = catalog.resolve_pointer(provider, region, role, arch_enum, pool=pool)
 
     console.print(
         f"[bold]Slot:[/bold] {key}  "
@@ -205,6 +210,10 @@ def promote_cmd(
     arch: Annotated[
         str, typer.Option("--arch", help="CPU architecture (amd64|arm64).")
     ] = "amd64",
+    pool: Annotated[
+        str | None,
+        typer.Option("--pool", help="Optional pool override name (e.g. a4)."),
+    ] = None,
     project_id: Annotated[
         str | None,
         typer.Option(
@@ -242,6 +251,7 @@ def promote_cmd(
         region: Cloud region storing the image.
         role: Image role.
         arch: CPU architecture.
+        pool: Optional pool override name (e.g. ``"a4"``).
         project_id: GCP project ID when verifying or updating cloud labels.
         compartment_id: OCI compartment OCID when verifying/updating OCI tags.
         apply_labels: When True, update ``hq-state`` labels in the cloud store.
@@ -253,7 +263,7 @@ def promote_cmd(
     provider = CspProvider(csp.upper())
     arch_enum = ImageArch(arch.lower())
     catalog = _load_catalog(pointer_file)
-    key = make_pointer_key(provider, region, role, arch_enum)
+    key = make_pointer_key(provider, region, role, arch_enum, pool=pool)
     prior_pointer = catalog.get_pointer(key)
 
     registry: ImageRegistryPort | None = None
@@ -313,6 +323,10 @@ def rollback_cmd(
     arch: Annotated[
         str, typer.Option("--arch", help="CPU architecture (amd64|arm64).")
     ] = "amd64",
+    pool: Annotated[
+        str | None,
+        typer.Option("--pool", help="Optional pool override name (e.g. a4)."),
+    ] = None,
     project_id: Annotated[
         str | None,
         typer.Option(
@@ -349,6 +363,7 @@ def rollback_cmd(
         region: Cloud region storing the image.
         role: Image role.
         arch: CPU architecture.
+        pool: Optional pool override name (e.g. ``"a4"``).
         project_id: GCP project ID when updating cloud labels.
         compartment_id: OCI compartment OCID when updating OCI tags.
         apply_labels: When True, swap ``hq-state`` labels in the cloud store.
@@ -360,7 +375,7 @@ def rollback_cmd(
     provider = CspProvider(csp.upper())
     arch_enum = ImageArch(arch.lower())
     catalog = _load_catalog(pointer_file)
-    key = make_pointer_key(provider, region, role, arch_enum)
+    key = make_pointer_key(provider, region, role, arch_enum, pool=pool)
     prior_pointer = catalog.get_pointer(key)
 
     try:
