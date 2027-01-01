@@ -94,7 +94,8 @@ wait_and_apt() {
 }
 
 wait_and_apt update -qq
-wait_and_apt upgrade -y -qq
+wait_and_apt dist-upgrade -y -qq
+wait_and_apt autoremove --purge -y -qq
 wait_and_apt install -y -qq --no-install-recommends \
   ca-certificates \
   curl \
