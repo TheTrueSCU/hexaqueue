@@ -428,6 +428,37 @@ def _overlay_provisioning_ghosts(
             )
 
 
+def _annotate_worker_pool_counts(
+    manifest_nodes: list[TopologyNode],
+    scaling: ClusterScalingSnapshot | None,
+) -> list[TopologyNode]:
+    """Attach live ``current/desired`` node counts onto matching ``worker_pool`` nodes."""
+    if scaling is None or not scaling.pool_states:
+        return manifest_nodes
+    pools_by_provider: dict[CspProvider, list[tuple[int, int]]] = {}
+    for ps in scaling.pool_states.values():
+        pools_by_provider.setdefault(ps.provider, []).append(
+            (ps.current_nodes, ps.desired_nodes)
+        )
+    pool_nodes_by_provider: dict[CspProvider, int] = {}
+    for node in manifest_nodes:
+        if node.kind == ComponentKind.WORKER_POOL:
+            pool_nodes_by_provider[node.provider] = (
+                pool_nodes_by_provider.get(node.provider, 0) + 1
+            )
+    updated: list[TopologyNode] = []
+    for node in manifest_nodes:
+        if node.kind == ComponentKind.WORKER_POOL:
+            counts = pools_by_provider.get(node.provider, [])
+            if len(counts) == 1 and pool_nodes_by_provider.get(node.provider) == 1:
+                cur, des = counts[0]
+                node = node.model_copy(
+                    update={"label": f"{node.display_label()}\n[{cur}/{des} nodes]"}
+                )
+        updated.append(node)
+    return updated
+
+
 def _overlay_live_on_base(
     base_manifest: TopologyManifest,
     nodes: list[NodeTelemetryPulse],
@@ -440,6 +471,7 @@ def _overlay_live_on_base(
     manifest_nodes = _annotate_image_store_pins(
         list(base_manifest.nodes), image_catalog
     )
+    manifest_nodes = _annotate_worker_pool_counts(manifest_nodes, scaling)
     manifest_edges = list(base_manifest.edges)
     existing_ids = {n.id for n in manifest_nodes}
     controller_id = next(

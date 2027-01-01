@@ -139,6 +139,18 @@ def test_load_default_topology_and_overlay_live_nodes() -> None:
 
     merged = build_cluster_topology_manifest(
         [_pulse("gcp-worker-live", labels={"provider": "gcp"})],
+        scaling=ClusterScalingSnapshot(
+            pool_states={
+                "hq-gcp-worker-pool": InstancePoolState(
+                    pool_id="hq-gcp-worker-pool",
+                    provider=CspProvider.GCP,
+                    min_nodes=0,
+                    max_nodes=4,
+                    desired_nodes=1,
+                    current_nodes=1,
+                )
+            }
+        ),
         base_manifest=base,
         image_catalog=catalog,
     )
@@ -148,6 +160,7 @@ def test_load_default_topology_and_overlay_live_nodes() -> None:
     assert "gcp-us-west4-images" in by_id
     assert "(1 pinned)" in by_id["gcp-us-west4-images"].label
     assert "hq-worker-f1cb60b9a639" not in by_id["gcp-us-west4-images"].label
+    assert "[1/1 nodes]" in by_id["gcp-spillover"].label
     assert "gcp-worker-live" in by_id
 
 

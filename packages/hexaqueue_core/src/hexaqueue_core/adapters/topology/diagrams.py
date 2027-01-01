@@ -184,6 +184,19 @@ def _edge_status_and_removed(
     return edge_status, [*edges, *removed_edges]
 
 
+def _format_node_label(
+    display_label: str,
+    kind_value: str,
+    badge: str,
+) -> str:
+    """Format a compact multi-line Graphviz label for long node titles."""
+    base = display_label
+    if len(base) > 15 and " (" in base:
+        base = base.replace(" (", "\n(", 1)
+    sep = "\n" if (len(display_label) > 15 or "\n" in base) else " "
+    return f"{base}{sep}({kind_value}){badge}"
+
+
 def render_topology_diagram(
     manifest: TopologyManifest,
     *,
@@ -248,9 +261,10 @@ def render_topology_diagram(
                             icon_cls = get_csp_icon(
                                 prov_lower, component_icon_role(node.kind)
                             )
-                            label = (
-                                f"{node.display_label()} ({node.kind.value})"
-                                f"{DIFF_BADGES[status]}"
+                            label = _format_node_label(
+                                node.display_label(),
+                                node.kind.value,
+                                DIFF_BADGES[status],
                             )
                             rendered[node.id] = icon_cls(label)
                 for edge in all_edges:

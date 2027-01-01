@@ -165,3 +165,17 @@ def test_get_csp_icon_secret_store_all_providers() -> None:
             "SecretsManager",
             "KeyVaults",
         }
+
+
+def test_format_node_label_wraps_long_parenthetical() -> None:
+    """Long node titles split cleanly onto 3 compact lines."""
+    from hexaqueue_core.adapters.topology.diagrams import _format_node_label
+
+    assert (
+        _format_node_label("GCP Spillover MIG (AMD64 Spot)", "worker_pool", "")
+        == "GCP Spillover MIG\n(AMD64 Spot)\n(worker_pool)"
+    )
+    assert (
+        _format_node_label("GCP Spillover", "worker_pool", " [+]")
+        == "GCP Spillover (worker_pool) [+]"
+    )
