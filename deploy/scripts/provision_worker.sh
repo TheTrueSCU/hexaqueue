@@ -79,9 +79,23 @@ for apt_file in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
     sed -i 's|http://\([a-z0-9.-]*ubuntu\.com\)|https://\1|g' "$apt_file"
   fi
 done
-apt-get update -qq
-apt-get upgrade -y -qq
-apt-get install -y -qq --no-install-recommends \
+# Helper: retry apt-get cleanly when unattended-upgrades/needrestart briefly holds locks.
+wait_and_apt() {
+  local attempt
+  for attempt in $(seq 1 20); do
+    if apt-get -o DPkg::Lock::Timeout=120 "$@"; then
+      return 0
+    fi
+    echo "WARN: apt-get $* failed (attempt ${attempt}/20); waiting 5s for apt lock release..." >&2
+    sleep 5
+  done
+  echo "ERROR: apt-get $* failed after 20 attempts." >&2
+  return 1
+}
+
+wait_and_apt update -qq
+wait_and_apt upgrade -y -qq
+wait_and_apt install -y -qq --no-install-recommends \
   ca-certificates \
   curl \
   git \
@@ -99,8 +113,8 @@ if ! command -v tailscale &>/dev/null; then
     -o /usr/share/keyrings/tailscale-archive-keyring.gpg
   curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${VERSION_CODENAME}.tailscale-keyring.list" \
     -o /etc/apt/sources.list.d/tailscale.list
-  apt-get update -qq
-  apt-get install -y -qq tailscale
+  wait_and_apt update -qq
+  wait_and_apt install -y -qq tailscale
 fi
 # Ensure no auto-generated machine key / tailnet state is baked into the golden image
 systemctl stop tailscaled >/dev/null 2>&1 || true
