@@ -1,11 +1,11 @@
 """CLI commands for listing, promoting, and rolling back worker golden images (#504).
 
 Notes/Architectural Intent:
-    Implements ``hq stack image {list,promote,rollback}`` over
+    Implements ``hq topology image {list,promote,rollback}`` over
     ``ImagePointerCatalog`` and ``ImageRegistryPort``. Automated CI builds only
     produce ``candidate`` images; promotion and rollback are explicit,
     manual-only operations that rotate ``active -> previous`` in
-    ``deploy/stacks/worker-images.yaml`` and optionally update cloud labels.
+    ``deploy/topologies/worker-images.yaml`` and optionally update cloud labels.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
-DEFAULT_POINTER_FILE = Path("deploy/stacks/worker-images.yaml")
+DEFAULT_POINTER_FILE = Path("deploy/topologies/worker-images.yaml")
 
 
 def _load_catalog(path: Path) -> ImagePointerCatalog:

@@ -286,7 +286,7 @@ class ImagePointerCatalog(BaseModel):
         pointers: Mapping from canonical pointer key to ``PinnedImagePointer``.
 
     Notes/Architectural Intent:
-        Persisted under ``deploy/stacks/worker-images.yaml`` so pinned image
+        Persisted under ``deploy/topologies/worker-images.yaml`` so pinned image
         promotions remain auditable via Git as well as the controller audit log.
     """
 

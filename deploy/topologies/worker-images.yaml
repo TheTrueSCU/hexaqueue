@@ -1,6 +1,6 @@
 # Authoritative active/previous worker golden-image pointers per CSP/region/role/arch (#504).
 # Automated CI builds ONLY create hq-state=candidate images and never mutate this file.
-# Promotions and rollbacks are manual, admin-gated operations (hq stack image promote|rollback).
+# Promotions and rollbacks are manual, admin-gated operations (hq topology image promote|rollback).
 version: "1"
 pointers:
   gcp:us-west4:worker:amd64:

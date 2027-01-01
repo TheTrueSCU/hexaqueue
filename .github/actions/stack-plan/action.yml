@@ -35,7 +35,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   use-local-checkout:
-    description: "Run 'uv run hq stack plan' from the checked-out workspace instead of uvx"
+    description: "Run 'uv run hq topology plan' from the checked-out workspace instead of uvx"
     required: false
     default: "false"
   hexaqueue-version:
@@ -60,7 +60,7 @@ outputs:
 runs:
   using: "composite"
   steps:
-    - name: Run hq stack plan
+    - name: Run hq topology plan
       id: plan
       shell: bash
       env:
@@ -81,7 +81,7 @@ runs:
         SUMMARY_PATH="${OUT_DIR}/stack-plan.md"
         BASE_PATH="${OUT_DIR}/base-manifest.yaml"
 
-        ARGS=(stack plan "$INPUT_MANIFEST" --diagram "$DIAGRAM_PATH" --mermaid-out "$MERMAID_PATH" --format json)
+        ARGS=(topology plan "$INPUT_MANIFEST" --diagram "$DIAGRAM_PATH" --mermaid-out "$MERMAID_PATH" --format json)
         if [ -n "$INPUT_PROVIDER" ]; then
           ARGS+=(--provider "$INPUT_PROVIDER")
         fi

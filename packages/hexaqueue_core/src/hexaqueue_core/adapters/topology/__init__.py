@@ -3,7 +3,7 @@
 Notes/Architectural Intent:
     Centralizes provider-native CSP iconography, base64 SVG icon inlining, and
     multi-CSP ``TopologyManifest`` rendering so the operator dashboard and
-    ``hq stack plan --diagram`` (#182, #314) share one adapter.
+    ``hq topology plan --diagram`` (#182, #314) share one adapter.
 """
 
 from hexaqueue_core.adapters.topology.diagrams import (

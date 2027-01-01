@@ -1,4 +1,4 @@
-"""Unit tests for hexaqueue_cli.commands.stack."""
+"""Unit tests for hexaqueue_cli.commands.topology."""
 
 import json
 from pathlib import Path
@@ -90,7 +90,7 @@ def test_stack_plan_validates_and_emits_artifacts(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
         [
-            "stack",
+            "topology",
             "plan",
             str(target_path),
             "--diff",
@@ -130,7 +130,7 @@ def test_stack_plan_validates_and_emits_artifacts(tmp_path: Path) -> None:
     hcl_result = runner.invoke(
         app,
         [
-            "stack",
+            "topology",
             "plan",
             str(target_path),
             "--provider",
@@ -145,7 +145,7 @@ def test_stack_plan_validates_and_emits_artifacts(tmp_path: Path) -> None:
 
 def test_stack_plan_rejects_invalid_manifest(tmp_path: Path) -> None:
     bad_path = _write_yaml(tmp_path / "bad.yaml", {"name": "empty", "nodes": []})
-    result = runner.invoke(app, ["stack", "plan", str(bad_path)])
+    result = runner.invoke(app, ["topology", "plan", str(bad_path)])
     assert result.exit_code == 1
     assert "Validation error" in result.output
 
@@ -153,7 +153,7 @@ def test_stack_plan_rejects_invalid_manifest(tmp_path: Path) -> None:
 def test_stack_plan_rejects_non_mapping_manifest(tmp_path: Path) -> None:
     bad_path = tmp_path / "list.yaml"
     bad_path.write_text("- item1\n- item2\n", encoding="utf-8")
-    result = runner.invoke(app, ["stack", "plan", str(bad_path)])
+    result = runner.invoke(app, ["topology", "plan", str(bad_path)])
     assert result.exit_code == 1
     assert "mapping" in result.output
 
@@ -186,7 +186,7 @@ def test_stack_plan_supports_live_comparison_and_redact(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
         [
-            "stack",
+            "topology",
             "plan",
             str(target_path),
             "--diff",

@@ -1,7 +1,7 @@
 """CLI commands for declarative Hexaqueue-as-Code stack planning (#182 phase 0).
 
 Notes/Architectural Intent:
-    Implements ``hq stack plan`` over the pure domain model in
+    Implements ``hq topology plan`` over the pure domain model in
     ``hexaqueue_core.domain.topology``. Validates topology manifests, computes
     optional structural diffs against a base manifest, emits OpenTofu variable
     files (``.tfvars`` / ``.tfvars.json``), and renders accessible multi-CSP
@@ -19,7 +19,7 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from hexaqueue_cli.commands import stack_image
+from hexaqueue_cli.commands import topology_image
 from hexaqueue_core.adapters.topology import render_topology_diagram
 from hexaqueue_core.domain.config import CspProvider
 from hexaqueue_core.domain.topology import (
@@ -40,11 +40,11 @@ from hexaqueue_core.domain.topology import (
 )
 
 app = typer.Typer(
-    name="stack",
-    help="Validate, diff, and plan declarative multi-CSP Hexaqueue stacks.",
+    name="topology",
+    help="Validate, diff, and plan declarative multi-CSP Hexaqueue topologies.",
     no_args_is_help=True,
 )
-app.add_typer(stack_image.app, name="image")
+app.add_typer(topology_image.app, name="image")
 console = Console()
 
 

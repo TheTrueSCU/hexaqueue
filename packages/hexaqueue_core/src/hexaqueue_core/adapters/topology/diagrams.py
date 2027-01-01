@@ -3,7 +3,7 @@
 Notes/Architectural Intent:
     Imports ``diagrams`` lazily so ``hexaqueue-core`` remains lightweight when
     Graphviz/``diagrams`` are not installed. Both the Dashboard cluster topology
-    and ``hq stack plan --diagram`` (#182, #314) delegate icon lookup and SVG
+    and ``hq topology plan --diagram`` (#182, #314) delegate icon lookup and SVG
     icon inlining here.
 """
 
@@ -93,7 +93,7 @@ def get_csp_icon(provider: str, component: str = "compute") -> type[Any]:
 
     Notes/Architectural Intent:
         Single source of truth for CSP iconography shared across the Dashboard
-        topology and ``hq stack plan --diagram`` (#182, #314).
+        topology and ``hq topology plan --diagram`` (#182, #314).
     """
     icon_table = _load_csp_icon_table()
     norm_provider = provider.strip().lower()
@@ -195,7 +195,7 @@ def render_topology_diagram(
         or ``None`` when ``diagrams``/Graphviz is unavailable or fails.
 
     Notes/Architectural Intent:
-        Unifies ``hq stack plan --diagram`` with the dashboard topology so both
+        Unifies ``hq topology plan --diagram`` with the dashboard topology so both
         render per-CSP bounding boxes, provider-native icons via ``get_csp_icon``,
         and connection-type edge labels.
     """
