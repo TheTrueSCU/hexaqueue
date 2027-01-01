@@ -225,8 +225,8 @@ if [ "$SKIP_TRIVY" = "false" ]; then
       | gpg --dearmor -o /usr/share/keyrings/trivy.gpg
     echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
       > /etc/apt/sources.list.d/trivy.list
-    apt-get update -qq
-    apt-get install -y -qq trivy
+    wait_and_apt update -qq
+    wait_and_apt install -y -qq trivy
   fi
 
   TRIVY_OS_JSON="/tmp/trivy-os.json"
@@ -247,8 +247,20 @@ if [ "$SKIP_TRIVY" = "false" ]; then
     --format json --output "$TRIVY_LOCK_JSON" \
     "${HEXAQUEUE_DIR}/uv.lock"
 
-  OS_CRIT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$TRIVY_OS_JSON")"
-  OS_HIGH="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' "$TRIVY_OS_JSON")"
+  # If dist-upgrade installed a newer kernel ABI for next boot, exclude the
+  # currently running (superseded) kernel packages that apt refuses to remove.
+  RUNNING_KERNEL="$(uname -r)"
+  SUPERSEDED_KERNEL=""
+  INSTALLED_KERNELS="$(dpkg-query -W -f='${Package}\n' 'linux-image-[0-9]*' 2>/dev/null | sort -V || true)"
+  NEWEST_KERNEL_PKG="$(echo "$INSTALLED_KERNELS" | tail -n 1 || true)"
+  if [ -n "$NEWEST_KERNEL_PKG" ] && [ "$NEWEST_KERNEL_PKG" != "linux-image-${RUNNING_KERNEL}" ]; then
+    SUPERSEDED_KERNEL="$RUNNING_KERNEL"
+    echo "==> Excluding superseded running kernel '${SUPERSEDED_KERNEL}' (next boot uses '${NEWEST_KERNEL_PKG}')."
+  fi
+
+  JQ_SUPERSEDED='select($k == "" or ((.PkgName | test("^linux-(image|headers|modules|modules-extra|tools)-" + $k + "$")) | not))'
+  OS_CRIT="$(jq --arg k "$SUPERSEDED_KERNEL" "[.Results[]?.Vulnerabilities[]? | select(.Severity == \"CRITICAL\") | ${JQ_SUPERSEDED}] | length" "$TRIVY_OS_JSON")"
+  OS_HIGH="$(jq --arg k "$SUPERSEDED_KERNEL" "[.Results[]?.Vulnerabilities[]? | select(.Severity == \"HIGH\") | ${JQ_SUPERSEDED}] | length" "$TRIVY_OS_JSON")"
   LOCK_CRIT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$TRIVY_LOCK_JSON")"
   LOCK_HIGH="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' "$TRIVY_LOCK_JSON")"
 
