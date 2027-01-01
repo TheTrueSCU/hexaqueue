@@ -20,6 +20,7 @@ class InstancePoolState(BaseModel):
 
     Args:
         pool_id: Unique pool identifier (e.g. ASG name, MIG URL, VMSS name).
+        display_name: Optional human-readable CSP pool display name.
         provider: Target Cloud Service Provider.
         min_nodes: Minimum pool scaling floor (e.g. 0 for scale-from-zero).
         max_nodes: Maximum pool scaling ceiling.
@@ -43,6 +44,10 @@ class InstancePoolState(BaseModel):
     )
     desired_nodes: int = Field(
         default=0, ge=0, description="Target capacity requested from CSP"
+    )
+    display_name: str | None = Field(
+        default=None,
+        description="Optional human-readable CSP pool display name",
     )
     idle_drain_seconds: int = Field(
         default=300, ge=0, description="Idle cooldown before scale-to-zero"

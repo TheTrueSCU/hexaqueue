@@ -474,6 +474,7 @@ def render_burst_pool_status_bar(
     identity: Identity | None = None,
     on_reconciled: Any = None,
     node_table_ref: dict[str, Any] | None = None,
+    show_csp_details: bool = False,
 ) -> None:
     """Render Burst Pool & Autoscaler status bar and priority-ordered multi-pool table.
 
@@ -484,6 +485,7 @@ def render_burst_pool_status_bar(
         on_reconciled: Optional callback invoked after manual reconciliation succeeds.
         node_table_ref: Optional mutable dict storing live ``ui.table`` handles for
             flicker-free in-place updates.
+        show_csp_details: When ``True``, reveal raw CSP pool IDs and tags.
     """
     if scaling is None:
         return
@@ -498,7 +500,7 @@ def render_burst_pool_status_bar(
         return
 
     states_map = _pool_states_map(scaling)
-    pool_rows = build_burst_pool_rows(scaling)
+    pool_rows = build_burst_pool_rows(scaling, show_csp_details=show_csp_details)
     desired = _total_desired_nodes(scaling)
     current = _total_current_nodes(scaling)
     ready = _total_ready_nodes(scaling)
