@@ -1,9 +1,12 @@
 """Unit tests for _LeaseExecutionMixin and lease persistence invariants."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import FastAPI
+from hexastack_core.infra.container import create_container
 from sqlalchemy import create_engine
 
 from hexaqueue_core.domain.lease import (
@@ -11,6 +14,8 @@ from hexaqueue_core.domain.lease import (
     SliceTaskDescriptor,
     WorkerRegistration,
 )
+from hexaqueue_core.ports.settings import ClusterSettingsPort
+from hexaqueue_server.adapters.api.app import _close_server_resources
 from hexaqueue_server.adapters.storage.audit import DatabaseBoundaryAuditLoggerAdapter
 from hexaqueue_server.adapters.storage.lease_store import (
     DatabaseLeaseCoordinatorStoreAdapter,
@@ -19,6 +24,7 @@ from hexaqueue_server.adapters.storage.lease_store import (
 from hexaqueue_server.adapters.storage.settings import DatabaseClusterSettingsAdapter
 from hexaqueue_server.domain.lease_coordinator.coordinator import SliceLeaseCoordinator
 from hexaqueue_server.domain.lease_coordinator.leases import _LeaseExecutionMixin
+from hexaqueue_server.ports.storage import SchedulerStoragePort
 
 
 def test_lease_execution_mixin_exposes_methods() -> None:
@@ -166,3 +172,35 @@ def test_storage_adapters_expose_close() -> None:
     lease_store.close()
     settings.close()
     audit.close()
+
+
+@pytest.mark.asyncio
+async def test_close_server_resources_handles_sync_and_async_closers() -> None:
+    """Verify _close_server_resources closes scheduler storage, settings, lease store, and audit logger."""
+    scheduler_storage = AsyncMock()
+    settings_port = MagicMock()
+    lease_store = AsyncMock()
+    audit_logger = MagicMock()
+
+    di = create_container()
+    di.add_instance(SchedulerStoragePort, scheduler_storage)
+    di.add_instance(ClusterSettingsPort, settings_port)
+
+    fastapi_app = FastAPI()
+    fastapi_app.state.audit_logger = audit_logger
+    coordinator = SimpleNamespace(_lease_store=lease_store)
+
+    await _close_server_resources(fastapi_app, di, coordinator)
+
+    scheduler_storage.close.assert_awaited_once()
+    lease_store.close.assert_awaited_once()
+    settings_port.close.assert_called_once()
+    audit_logger.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_without_lease_store_is_safe() -> None:
+    """Verify shutdown succeeds cleanly when no lease_store is configured."""
+    coord = SliceLeaseCoordinator(lease_store=None)
+    drained = await coord.shutdown()
+    assert drained == 0
