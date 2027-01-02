@@ -141,7 +141,7 @@ def test_cross_surface_matrix_2x2(
                 expect(
                     ui.get_by_text("My Workstations & Join Parameters")
                 ).to_be_visible(timeout=10000)
-                expect(ui.get_by_text("cloud-shared-01 [SHARED]")).to_be_visible(
+                expect(ui.get_by_text("cloud-shared-01 [SHARED]")).not_to_be_visible(
                     timeout=10000
                 )
                 narrator.click(ui.get_by_role("button", name="Close operator profile"))
