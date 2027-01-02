@@ -133,3 +133,167 @@ def test_promote_rejects_blocked_image_with_registry_check(tmp_path: Path) -> No
         )
     assert result.exit_code == 1
     assert "not promotable" in result.output
+
+
+def test_list_renders_live_registry_table_and_effective_states(tmp_path: Path) -> None:
+    """list queries registry when project_id is provided and labels active/previous."""
+    pointer_file = _write_pointer_file(
+        tmp_path, active="img-active", previous="img-prev"
+    )
+    fake_registry = MagicMock()
+    fake_registry.list_images.return_value = [
+        WorkerImageRecord(
+            image_id="img-active",
+            csp=CspProvider.GCP,
+            region="us-west4",
+            state=ImageLifecycleState.CANDIDATE,
+            trivy_status="passed",
+        ),
+        WorkerImageRecord(
+            image_id="img-prev",
+            csp=CspProvider.GCP,
+            region="us-west4",
+            state=ImageLifecycleState.CANDIDATE,
+            trivy_status="passed",
+        ),
+        WorkerImageRecord(
+            image_id="img-cand",
+            csp=CspProvider.GCP,
+            region="us-west4",
+            state=ImageLifecycleState.CANDIDATE,
+            trivy_status="passed",
+        ),
+    ]
+    with patch(
+        "hexaqueue_cli.commands.topology_image._resolve_registry",
+        return_value=fake_registry,
+    ):
+        result = runner.invoke(
+            topology_app,
+            [
+                "image",
+                "list",
+                "--project-id",
+                "hexaqueue-gcp-poc",
+                "--pointer-file",
+                str(pointer_file),
+            ],
+        )
+    assert result.exit_code == 0
+    assert "img-active" in result.output
+    assert "active" in result.output
+    assert "previous" in result.output
+    assert "img-cand" in result.output
+
+
+def test_load_catalog_rejects_non_mapping(tmp_path: Path) -> None:
+    """Non-mapping YAML pointer file exits with code 1."""
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("- not-a-mapping\n", encoding="utf-8")
+    result = runner.invoke(topology_app, ["image", "list", "--pointer-file", str(bad)])
+    assert result.exit_code == 1
+    assert "must be a mapping" in result.output
+
+
+def test_resolve_registry_validation_errors(tmp_path: Path) -> None:
+    """_resolve_registry validates missing GCP/OCI IDs and unsupported providers."""
+    import pytest
+    import typer
+
+    from hexaqueue_cli.commands.topology_image import _resolve_registry
+
+    with pytest.raises(typer.Exit):
+        _resolve_registry(CspProvider.GCP, None)
+    with pytest.raises(typer.Exit):
+        _resolve_registry(CspProvider.OCI, None, compartment_id=None)
+    with pytest.raises(typer.Exit):
+        _resolve_registry(CspProvider.AWS, "proj")
+
+
+def test_promote_apply_labels_and_missing_image(tmp_path: Path) -> None:
+    """promote updates cloud labels when --apply-labels is passed and errors on missing image."""
+    pointer_file = _write_pointer_file(tmp_path, active="img-1", previous=None)
+    fake_registry = MagicMock()
+    fake_registry.list_images.return_value = [
+        WorkerImageRecord(
+            image_id="img-2",
+            csp=CspProvider.GCP,
+            region="us-west4",
+            state=ImageLifecycleState.CANDIDATE,
+            trivy_status="passed",
+            trivy_critical=0,
+        )
+    ]
+    with patch(
+        "hexaqueue_cli.commands.topology_image._resolve_registry",
+        return_value=fake_registry,
+    ):
+        missing_res = runner.invoke(
+            topology_app,
+            [
+                "image",
+                "promote",
+                "--image",
+                "img-missing",
+                "--actor",
+                "admin",
+                "--project-id",
+                "proj",
+                "--pointer-file",
+                str(pointer_file),
+            ],
+        )
+        assert missing_res.exit_code == 1
+        assert "not found" in missing_res.output
+
+        ok_res = runner.invoke(
+            topology_app,
+            [
+                "image",
+                "promote",
+                "--image",
+                "img-2",
+                "--actor",
+                "admin",
+                "--project-id",
+                "proj",
+                "--apply-labels",
+                "--pointer-file",
+                str(pointer_file),
+            ],
+        )
+    assert ok_res.exit_code == 0
+    assert fake_registry.set_image_state.call_count == 2
+
+
+def test_rollback_apply_labels_and_error_without_previous(tmp_path: Path) -> None:
+    """rollback fails when previous_image_id is absent and swaps labels when present."""
+    no_prev = _write_pointer_file(tmp_path, active="img-1", previous=None)
+    fail_res = runner.invoke(
+        topology_app,
+        ["image", "rollback", "--actor", "ops", "--pointer-file", str(no_prev)],
+    )
+    assert fail_res.exit_code == 1
+
+    with_prev = _write_pointer_file(tmp_path, active="img-2", previous="img-1")
+    fake_registry = MagicMock()
+    with patch(
+        "hexaqueue_cli.commands.topology_image._resolve_registry",
+        return_value=fake_registry,
+    ):
+        ok_res = runner.invoke(
+            topology_app,
+            [
+                "image",
+                "rollback",
+                "--actor",
+                "ops",
+                "--project-id",
+                "proj",
+                "--apply-labels",
+                "--pointer-file",
+                str(with_prev),
+            ],
+        )
+    assert ok_res.exit_code == 0
+    assert fake_registry.set_image_state.call_count == 2

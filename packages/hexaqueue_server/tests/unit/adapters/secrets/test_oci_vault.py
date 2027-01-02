@@ -110,3 +110,52 @@ def test_oci_vault_from_credentials_missing_sdk() -> None:
         pytest.raises(HexaqueueError, match="oci"),
     ):
         OciVaultSecretStoreAdapter.from_credentials()
+
+
+def test_oci_vault_from_credentials_api_key_and_init_error() -> None:
+    """Verify API key config path (key_content, key_file), region override, and init error."""
+    fake_oci = MagicMock()
+    creds = OciCredentialsConfig(
+        use_instance_principals=False,
+        tenancy_ocid="ocid1.tenancy.1",
+        user_ocid="ocid1.user.1",
+        fingerprint="aa:bb:cc",
+        region="us-ashburn-1",
+        key_content="PRIVATE_KEY",
+    )
+    with patch(
+        "hexaqueue_server.adapters.secrets.oci_vault.optional_dependency",
+        return_value=fake_oci,
+    ):
+        adapter = OciVaultSecretStoreAdapter.from_credentials(
+            creds, region="us-phoenix-1"
+        )
+    assert adapter._region == "us-phoenix-1"
+    cfg = fake_oci.secrets.SecretsClient.call_args.kwargs["config"]
+    assert cfg["tenancy"] == "ocid1.tenancy.1"
+    assert cfg["user"] == "ocid1.user.1"
+    assert cfg["fingerprint"] == "aa:bb:cc"
+    assert cfg["region"] == "us-phoenix-1"
+    assert cfg["key_content"] == "PRIVATE_KEY"
+
+    creds_file = OciCredentialsConfig(
+        use_instance_principals=False,
+        key_file="/tmp/oci.pem",
+    )
+    with patch(
+        "hexaqueue_server.adapters.secrets.oci_vault.optional_dependency",
+        return_value=fake_oci,
+    ):
+        OciVaultSecretStoreAdapter.from_credentials(creds_file)
+    cfg_file = fake_oci.secrets.SecretsClient.call_args.kwargs["config"]
+    assert cfg_file["key_file"] == "/tmp/oci.pem"
+
+    fake_oci.secrets.SecretsClient.side_effect = RuntimeError("bad creds")
+    with (
+        patch(
+            "hexaqueue_server.adapters.secrets.oci_vault.optional_dependency",
+            return_value=fake_oci,
+        ),
+        pytest.raises(HexaqueueError, match="Failed to initialize OCI SecretsClient"),
+    ):
+        OciVaultSecretStoreAdapter.from_credentials(creds_file)
