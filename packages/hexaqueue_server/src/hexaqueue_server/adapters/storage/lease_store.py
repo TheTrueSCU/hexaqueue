@@ -295,3 +295,7 @@ class DatabaseLeaseCoordinatorStoreAdapter(LeaseCoordinatorStorePort):
     async def load_pending_tasks(self) -> Sequence[SliceTaskDescriptor]:
         """Load persisted pending tasks ordered by creation timestamp."""
         return await asyncio.to_thread(self._load_pending_tasks_sync)
+
+    def close(self) -> None:
+        """Dispose the underlying SQLAlchemy engine and connection pool."""
+        self._engine.dispose()

@@ -376,6 +376,21 @@ class _ScalingMixin(_CoordinatorBase):
             for lse in self._active_leases.values()
         )
 
+    async def _delete_drained_store_entries(
+        self,
+        pending_slice_ids: Sequence[str],
+        lease_ids: Sequence[str],
+    ) -> None:
+        """Remove drained pending tasks and active leases from ``_lease_store``."""
+        if self._lease_store is None:
+            return
+        for slice_id in pending_slice_ids:
+            with contextlib.suppress(Exception):
+                await self._lease_store.delete_pending_task(slice_id)
+        for l_id in lease_ids:
+            with contextlib.suppress(Exception):
+                await self._lease_store.delete_active_lease(l_id)
+
     async def shutdown(self, reason: str = "Controller shutting down") -> int:
         """Stop background reconcilers, evict queued/active slices, and flush cancellations.
 
@@ -394,17 +409,21 @@ class _ScalingMixin(_CoordinatorBase):
         await self.stop_reconciler()
         pending_job_ids: list[str] = []
         active_job_ids: list[str] = []
+        drained_pending_slice_ids: list[str] = []
+        drained_lease_ids: list[str] = []
         now_mono = time.monotonic()
 
         async with self._condition:
             pending_cnt = len(self._pending_tasks)
             for t in self._pending_tasks:
+                drained_pending_slice_ids.append(t.slice_id)
                 if t.task_type == "job":
                     pending_job_ids.append(t.slice_id)
             self._pending_tasks.clear()
 
             active_cnt = len(self._active_leases)
             for l_id, lse in list(self._active_leases.items()):
+                drained_lease_ids.append(l_id)
                 self._cancelled_lease_ids[l_id] = now_mono
                 if lse.task.task_type == "job":
                     active_job_ids.append(lse.task.slice_id)
@@ -416,6 +435,10 @@ class _ScalingMixin(_CoordinatorBase):
             for leased_event in self._session_leased_events.values():
                 if not leased_event.is_set():
                     leased_event.set()
+
+        await self._delete_drained_store_entries(
+            drained_pending_slice_ids, drained_lease_ids
+        )
 
         if self._controller is not None:
             update_outcome = getattr(self._controller, "update_job_outcome", None)

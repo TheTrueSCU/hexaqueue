@@ -252,3 +252,7 @@ class DatabaseClusterSettingsAdapter(ClusterSettingsPort):
     async def list_records(self) -> list[ClusterSettingRecord]:
         """List all persisted records from ``cluster_settings`` ordered by key."""
         return await asyncio.to_thread(self._list_sync)
+
+    def close(self) -> None:
+        """Dispose the underlying SQLAlchemy engine and connection pool."""
+        self._engine.dispose()
