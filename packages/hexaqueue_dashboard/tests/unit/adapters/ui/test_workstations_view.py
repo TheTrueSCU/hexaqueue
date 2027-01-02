@@ -105,6 +105,15 @@ def test_workstation_visibility_by_role() -> None:
     bob_ctx = AuthzContext.from_roles("bob", ["admin"])
     assert len(filter_visible_workstations(nodes, bob_ctx)) == 5
     assert all(r.can_manage for r in build_workstation_rows(nodes, bob_ctx))
+    assert [
+        n.worker_id
+        for n in filter_visible_workstations(nodes, bob_ctx, include_shared=False)
+    ] == [
+        "be-pool-01",
+        "fe-pool-01",
+        "frank-laptop",
+        "grace-laptop",
+    ]
 
 
 def test_format_join_parameters_surfaces_diagnostics() -> None:
@@ -158,3 +167,9 @@ def test_render_my_workstations_section_actions_and_empty_state(
         ("frank-laptop", "resume"),
         ("frank-laptop", "leave"),
     ]
+
+    labels.clear()
+    bob_ctx = AuthzContext.from_roles("bob", ["admin"])
+    render_my_workstations_section(_sample_nodes(), bob_ctx)
+    assert any("frank-laptop [PERSONAL]" in lbl for lbl in labels)
+    assert not any("cloud-shared-01 [SHARED]" in lbl for lbl in labels)
