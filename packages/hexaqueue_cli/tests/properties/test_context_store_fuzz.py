@@ -38,12 +38,17 @@ def _cluster_context_strategy() -> st.SearchStrategy[ClusterContext]:
     return st.builds(
         ClusterContext,
         name=_NON_BLANK_TEXT,
-        controller_url=_NON_BLANK_TEXT.map(lambda s: f"https://{s.strip()}"),
+        controller_url=_NON_BLANK_TEXT.map(
+            lambda s: f"https://{s.strip().rstrip('/').strip()}"
+        ).filter(lambda u: u != "https://"),
         user_id=_NON_BLANK_TEXT,
         auth_type=_AUTH_TYPES,
         token=st.one_of(st.none(), _NON_BLANK_TEXT.map(SecretStr)),
         dashboard_url=st.one_of(
-            st.none(), _NON_BLANK_TEXT.map(lambda s: f"https://ui.{s.strip()}")
+            st.none(),
+            _NON_BLANK_TEXT.map(
+                lambda s: f"https://ui.{s.strip().rstrip('/').strip()}"
+            ),
         ),
     )
 
