@@ -382,6 +382,23 @@ edges: []
     assert "[0/0 nodes]" in by_id["oci-a4-pool"].label
 
 
+def test_local_workstation_uses_workstation_component_kind() -> None:
+    """Local workstations project as ComponentKind.WORKSTATION rather than worker_pool."""
+    from hexaqueue_core.domain.topology import ComponentKind
+
+    manifest = build_cluster_topology_manifest(
+        [
+            _pulse(
+                "rjdw-01",
+                labels={"workstation": "true", "trust_tier": "PERSONAL"},
+                trust_tier="PERSONAL",
+            )
+        ]
+    )
+    by_id = {n.id: n for n in manifest.nodes}
+    assert by_id["rjdw-01"].kind == ComponentKind.WORKSTATION
+
+
 def test_build_cluster_topology_manifest_links_store_to_live_gcp_worker() -> None:
     """Active GCP worker links directly from its image store without idle ghost."""
     catalog = ImagePointerCatalog(

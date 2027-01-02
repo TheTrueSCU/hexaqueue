@@ -84,5 +84,5 @@ nodes:
     transport: tailscale
     attributes:
       arch: amd64
-      controller_port: 8000
+      controller_port: 8001
 edges: []

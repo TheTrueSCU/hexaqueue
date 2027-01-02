@@ -215,12 +215,13 @@ def _append_worker_node(
     edge_label: str,
     label: str | None = None,
     attributes: dict[str, str | int | float | bool] | None = None,
+    kind: ComponentKind = ComponentKind.WORKER_POOL,
 ) -> None:
     """Append a single worker/ghost node and its edge from ``oci-controller``."""
     manifest_nodes.append(
         TopologyNode(
             id=node_id,
-            kind=ComponentKind.WORKER_POOL,
+            kind=kind,
             provider=provider,
             label=label or node_id,
             transport=transport,
@@ -361,6 +362,7 @@ def _add_live_worker_node(
     edge_label: str,
     label: str | None = None,
     attributes: dict[str, str | int | float | bool] | None = None,
+    kind: ComponentKind = ComponentKind.WORKER_POOL,
 ) -> None:
     """Append a live worker or ghost node onto an overlaid manifest if absent."""
     if node_id in existing_ids:
@@ -369,7 +371,7 @@ def _add_live_worker_node(
     manifest_nodes.append(
         TopologyNode(
             id=node_id,
-            kind=ComponentKind.WORKER_POOL,
+            kind=kind,
             provider=provider,
             label=label or node_id,
             transport=transport,
@@ -629,6 +631,7 @@ def _overlay_live_on_base(
                 transport=LinkTransport.TAILSCALE,
                 edge_label="Tailscale",
                 attributes={"role": "workstation", "tier": tier_name},
+                kind=ComponentKind.WORKSTATION,
             )
 
     return TopologyManifest(name=name, nodes=manifest_nodes, edges=manifest_edges)
@@ -760,6 +763,7 @@ def build_cluster_topology_manifest(
                 transport=LinkTransport.TAILSCALE,
                 edge_label="Tailscale",
                 attributes={"role": "workstation", "tier": tier_name},
+                kind=ComponentKind.WORKSTATION,
             )
 
     _append_image_stores_and_idle_pools(manifest_nodes, manifest_edges, image_catalog)
