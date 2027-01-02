@@ -27,6 +27,7 @@ _ROLE_LABELS: dict[ComponentKind, str] = {
     ComponentKind.STORAGE_CAS: "CAS Storage",
     ComponentKind.TELEMETRY: "Telemetry",
     ComponentKind.WORKER_POOL: "Worker Pool",
+    ComponentKind.WORKSTATION: "Workstation",
 }
 
 

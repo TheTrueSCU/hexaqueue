@@ -27,6 +27,7 @@ class ComponentKind(StrEnum):
     STORAGE_CAS = "storage_cas"
     TELEMETRY = "telemetry"
     WORKER_POOL = "worker_pool"
+    WORKSTATION = "workstation"
 
 
 class LinkTransport(StrEnum):
