@@ -48,56 +48,7 @@ Our data processing domain defines data records and statistical summaries with s
 Create `src/data_pipeline/domain/models.py`:
 
 ```python
-"""Domain models for data processing tutorial."""
-
-from typing import Self
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-
-class DataRecord(BaseModel):
-    """Single unit of processed data.
-
-    Args:
-        id: Unique positive numerical record identifier.
-        val: Numerical payload value.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    id: int = Field(gt=0, description="Record identifier")
-    val: float = Field(description="Numerical value")
-
-
-class SummaryResult(BaseModel):
-    """Summary statistics aggregated from records.
-
-    Args:
-        count: Total number of processed records.
-        mean: Calculated arithmetic mean.
-        total: Aggregated numerical sum.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    count: int = Field(ge=0, description="Total count")
-    mean: float = Field(description="Mean value")
-    total: float = Field(description="Total sum")
-
-    @model_validator(mode="after")
-    def validate_invariants(self) -> Self:
-        """Validate math consistency across count, total, and mean."""
-        if self.count > 0:
-            expected = round(self.total / self.count, 4)
-            if round(self.mean, 4) != expected:
-                msg = f"Mean {self.mean} does not match total/count {expected}"
-                raise ValueError(msg)
-        return self
-
-
-__all__ = [
-    "DataRecord",
-    "SummaryResult",
-]
+--8<-- "examples/data-pipeline/src/data_pipeline/domain/models.py"
 ```
 
 ---
@@ -109,57 +60,13 @@ Decouple the data transformation contract from execution hardware by defining `D
 ### Abstract Port (`src/data_pipeline/ports/processor.py`)
 
 ```python
-"""Port interface for data batch processing."""
-
-from abc import ABC, abstractmethod
-from data_pipeline.domain.models import DataRecord, SummaryResult
-
-
-class DataProcessorPort(ABC):
-    """Abstract processor interface for data operations."""
-
-    @abstractmethod
-    def compute_summary(self, records: list[DataRecord]) -> SummaryResult:
-        """Compute aggregate summary from records."""
-
-    @abstractmethod
-    def compute_squares(self, records: list[DataRecord]) -> list[float]:
-        """Compute square features."""
-
-
-__all__ = [
-    "DataProcessorPort",
-]
+--8<-- "examples/data-pipeline/src/data_pipeline/ports/processor.py"
 ```
 
 ### Local Memory Adapter (`src/data_pipeline/adapters/local.py`)
 
 ```python
-"""Local memory data processor adapter."""
-
-from data_pipeline.domain.models import DataRecord, SummaryResult
-from data_pipeline.ports.processor import DataProcessorPort
-
-
-class LocalDataProcessorAdapter(DataProcessorPort):
-    """In-memory data processor implementation."""
-
-    def compute_summary(self, records: list[DataRecord]) -> SummaryResult:
-        """Compute aggregate summary from records."""
-        if not records:
-            return SummaryResult(total=0.0, count=0, mean=0.0)
-        total = sum(r.val for r in records)
-        count = len(records)
-        return SummaryResult(total=total, count=count, mean=total / count)
-
-    def compute_squares(self, records: list[DataRecord]) -> list[float]:
-        """Compute square features."""
-        return [r.val**2 for r in records]
-
-
-__all__ = [
-    "LocalDataProcessorAdapter",
-]
+--8<-- "examples/data-pipeline/src/data_pipeline/adapters/local.py"
 ```
 
 ---

@@ -76,63 +76,7 @@ examples/monopoly/
 Create `src/monopoly/domain/models.py` with strict Pydantic validation:
 
 ```python
-"""Domain entities and value objects for the 100-slot monopoly scenario."""
-
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class TenantWorkload(BaseModel):
-    """Specification of a tenant's batch or interactive workload."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    tenant_id: str = Field(min_length=1, description="Tenant identifier")
-    shares: float = Field(
-        default=1.0, gt=0.0, description="Fair-share entitlement shares"
-    )
-    job_count: int = Field(gt=0, description="Total jobs submitted")
-    checkpointable: bool = Field(
-        default=False, description="Whether jobs support checkpointing"
-    )
-    walltime_seconds: float = Field(
-        default=100.0, gt=0.0, description="Job walltime in seconds"
-    )
-
-
-class PreemptionAuditRecord(BaseModel):
-    """Audit record capturing a controlled preemption event."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    preempted_job_id: str = Field(description="Victim job ID")
-    victim_tenant: str = Field(description="Victim tenant ID")
-    starved_tenant: str = Field(description="Starved tenant ID")
-    reason: str = Field(description="Explanation of preemption")
-    timestamp: float = Field(ge=0.0, description="Preemption timestamp")
-    compensation_bonus: float = Field(ge=0.0, description="Granted compensation bonus")
-
-
-class SimulationPhaseResult(BaseModel):
-    """Snapshot of cluster slot allocation and queue state during a simulation phase."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    phase_name: str = Field(description="Simulation phase name")
-    elapsed_seconds: float = Field(ge=0.0, description="Elapsed simulation seconds")
-    used_slots: int = Field(ge=0, description="Currently allocated slots")
-    available_slots: int = Field(ge=0, description="Currently idle slots")
-    slots_tenant_a: int = Field(ge=0, description="Slots held by Tenant A")
-    slots_tenant_b: int = Field(ge=0, description="Slots held by Tenant B")
-    pending_jobs_count: int = Field(ge=0, description="Number of waiting jobs")
-    preempted_jobs_count: int = Field(ge=0, description="Preemptions in this phase")
-    notes: str = Field(description="Scheduling notes")
-
-
-__all__ = [
-    "PreemptionAuditRecord",
-    "SimulationPhaseResult",
-    "TenantWorkload",
-]
+--8<-- "examples/monopoly/src/monopoly/domain/models.py"
 ```
 
 ---
@@ -142,51 +86,7 @@ __all__ = [
 The simulator port decouples the scenario orchestration from the underlying batch scheduling engine:
 
 ```python
-"""Abstract port interface for cluster monopoly simulation."""
-
-from abc import ABC, abstractmethod
-from monopoly.domain.models import (
-    PreemptionAuditRecord,
-    SimulationPhaseResult,
-    TenantWorkload,
-)
-
-
-class ClusterSimulatorPort(ABC):
-    """Abstract cluster simulation port interface."""
-
-    @abstractmethod
-    def initialize_cluster(self, total_slots: int = 100) -> None:
-        """Initialize the cluster resource pool with specified slot capacity."""
-
-    @abstractmethod
-    def setup_tenants(self, tenant_a: TenantWorkload, tenant_b: TenantWorkload) -> None:
-        """Configure fair-share tree and tenants for the simulation."""
-
-    @abstractmethod
-    def run_monopoly_phase(self) -> SimulationPhaseResult:
-        """Execute Phase 1: Tenant A occupies all 100 cluster slots."""
-
-    @abstractmethod
-    def run_starvation_phase(
-        self, elapsed_seconds: float = 10.0
-    ) -> SimulationPhaseResult:
-        """Execute Phase 2: Tenant B submits urgent jobs during grace period."""
-
-    @abstractmethod
-    def run_preemption_phase(
-        self, elapsed_seconds: float = 35.0
-    ) -> SimulationPhaseResult:
-        """Execute Phase 3: Grace period expires and controlled preemption triggers."""
-
-    @abstractmethod
-    def get_audit_log(self) -> list[PreemptionAuditRecord]:
-        """Retrieve historical preemption audit records."""
-
-
-__all__ = [
-    "ClusterSimulatorPort",
-]
+--8<-- "examples/monopoly/src/monopoly/ports/simulator.py"
 ```
 
 ---
@@ -196,61 +96,7 @@ __all__ = [
 Our adapter wires together Hexaqueue's core scheduling engines: `ResourceSlotPool`, `FairShareTree`, `ControlledPreemptionEngine`, and `BatchSchedulerEngine`:
 
 ```python
-"""Batch scheduler cluster simulation adapter."""
-
-from datetime import UTC, datetime, timedelta
-
-from hexaqueue_core.domain.fairshare import FairShareNode, FairShareTree
-from hexaqueue_core.domain.job import JobSpec
-from hexaqueue_core.domain.scheduling import (
-    BatchSchedulerEngine,
-    ControlledPreemptionEngine,
-    PreemptionPolicy,
-    ResourceSlotPool,
-)
-from monopoly.domain.models import (
-    PreemptionAuditRecord,
-    SimulationPhaseResult,
-    TenantWorkload,
-)
-from monopoly.ports.simulator import ClusterSimulatorPort
-
-
-class BatchSchedulerClusterSimulator(ClusterSimulatorPort):
-    """Concrete cluster simulator powered by Hexaqueue scheduling engines."""
-
-    def __init__(
-        self,
-        total_slots: int = 100,
-        grace_period_seconds: float = 30.0,
-        starvation_deficit_threshold: float = 0.4,
-        preemption_bonus: float = 5000.0,
-    ) -> None:
-        self.total_slots = total_slots
-        self.grace_period_seconds = grace_period_seconds
-        self.starvation_deficit_threshold = starvation_deficit_threshold
-        self.preemption_bonus = preemption_bonus
-
-        self.pool = ResourceSlotPool(total_slots=total_slots)
-        self.fs_tree = FairShareTree(root_id="cluster")
-        self.preemption_policy = PreemptionPolicy(
-            grace_period_seconds=grace_period_seconds,
-            starvation_deficit_threshold=starvation_deficit_threshold,
-            preemption_bonus=preemption_bonus,
-        )
-        self.scheduler = BatchSchedulerEngine(
-            pool=self.pool,
-            fairshare_tree=self.fs_tree,
-            preemption_engine=ControlledPreemptionEngine(policy=self.preemption_policy),
-        )
-        self._t0 = datetime(2026, 9, 18, 12, 0, 0, tzinfo=UTC)
-        self._t0_secs = self._t0.timestamp()
-        self._running_jobs_a: list[JobSpec] = []
-        self._pending_jobs_b: list[JobSpec] = []
-        self._audit_log: list[PreemptionAuditRecord] = []
-        self._tenant_a: TenantWorkload | None = None
-        self._tenant_b: TenantWorkload | None = None
-        # ... methods: initialize_cluster, setup_tenants, run_monopoly_phase, run_starvation_phase, run_preemption_phase
+--8<-- "examples/monopoly/src/monopoly/adapters/scheduler.py"
 ```
 
 ---
