@@ -192,7 +192,8 @@ def test_load_catalog_rejects_non_mapping(tmp_path: Path) -> None:
     bad.write_text("- not-a-mapping\n", encoding="utf-8")
     result = runner.invoke(topology_app, ["image", "list", "--pointer-file", str(bad)])
     assert result.exit_code == 1
-    assert "must be a mapping" in result.output
+    normalized = " ".join(result.output.split())
+    assert "must be a mapping" in normalized
 
 
 def test_resolve_registry_validation_errors(tmp_path: Path) -> None:
