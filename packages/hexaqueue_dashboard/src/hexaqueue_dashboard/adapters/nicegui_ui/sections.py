@@ -392,6 +392,7 @@ async def _render_cluster_body_content(
             node_table_ref=ui_state.node_table_ref,
             scaling=ui_state.latest_scaling,
             on_reconciled=on_mutated,
+            show_csp_details=ui_state.show_csp_details,
         )
         return
     ui_state.node_table_ref.clear()

@@ -291,7 +291,10 @@ def _try_update_nodes_table_in_place(
     table.update()
     pool_table = ui_state.node_table_ref.get("pool_table")
     if pool_table is not None:
-        pool_table.rows = build_burst_pool_rows(ui_state.latest_scaling)
+        pool_table.rows = build_burst_pool_rows(
+            ui_state.latest_scaling,
+            show_csp_details=ui_state.show_csp_details,
+        )
         pool_table.update()
     return True
 

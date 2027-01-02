@@ -195,14 +195,22 @@ def _total_ready_nodes(scaling: ClusterScalingSnapshot | None) -> int:
     return sum(int(ps.ready_nodes) for ps in states.values())
 
 
-def _format_pool_label(pool_id: str, pool_state: Any | None) -> str:
-    """Format a concise human-readable pool label with optional capability tags."""
+def _format_pool_label(
+    pool_id: str,
+    pool_state: Any | None,
+    *,
+    show_csp_details: bool = False,
+) -> str:
+    """Format a pool label honoring ``show_csp_details`` (CSP Native toggle)."""
+    display_name = str(getattr(pool_state, "display_name", "") or "").strip()
     short_id = (
         f"{pool_id[:16]}…{pool_id[-8:]}"
         if pool_id.startswith("ocid1.") and len(pool_id) > 28
         else pool_id
     )
     tags = sorted(getattr(pool_state, "capability_tags", ()) or ())
+    if not show_csp_details and display_name:
+        return display_name
     if tags:
         return f"{short_id} ({', '.join(tags)})"
     return short_id
@@ -235,11 +243,15 @@ def _format_pool_decision(scaling: ClusterScalingSnapshot, pool_id: str) -> str:
 
 def build_burst_pool_rows(
     scaling: ClusterScalingSnapshot | None,
+    *,
+    show_csp_details: bool = False,
 ) -> list[dict[str, object]]:
     """Transform ClusterScalingSnapshot into priority-ordered burst pool table rows.
 
     Args:
         scaling: Cached ClusterScalingSnapshot, or None if unavailable.
+        show_csp_details: When ``True``, reveal raw CSP pool IDs and tags instead
+            of human-readable ``display_name`` values.
 
     Returns:
         List of row dictionaries ordered by configured pool priority.
@@ -258,7 +270,9 @@ def build_burst_pool_rows(
             {
                 "priority": idx + 1,
                 "pool_id": pid,
-                "pool_label": _format_pool_label(pid, ps),
+                "pool_label": _format_pool_label(
+                    pid, ps, show_csp_details=show_csp_details
+                ),
                 "desired": ps.desired_nodes if ps is not None else 0,
                 "current": ps.current_nodes if ps is not None else 0,
                 "ready": ps.ready_nodes if ps is not None else 0,

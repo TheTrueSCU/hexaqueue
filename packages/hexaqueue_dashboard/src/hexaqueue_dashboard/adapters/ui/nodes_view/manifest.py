@@ -22,7 +22,7 @@ from hexaqueue_core.domain.images import (
     ImagePointerCatalog,
     WorkerImageRecord,
 )
-from hexaqueue_core.domain.pool import ClusterScalingSnapshot
+from hexaqueue_core.domain.pool import ClusterScalingSnapshot, InstancePoolState
 from hexaqueue_core.domain.topology import (
     ComponentKind,
     LinkTransport,
@@ -447,6 +447,51 @@ def _format_pool_count_suffix(
     return base
 
 
+def _match_pool_state_by_display_name(
+    node: TopologyNode,
+    provider_states: list[InstancePoolState],
+) -> InstancePoolState | None:
+    """Match a ``worker_pool`` node to a unique ``InstancePoolState`` by display name."""
+    if not provider_states:
+        return None
+    node_tokens = {
+        tok
+        for source in (node.id, node.machine_type or "")
+        for tok in source.replace(".", "-").replace("_", "-").lower().split("-")
+        if tok
+        and tok
+        not in {
+            "oci",
+            "gcp",
+            "aws",
+            "azure",
+            "pool",
+            "flex",
+            "vm",
+            "standard",
+            "hq",
+            "worker",
+        }
+    }
+    if not node_tokens:
+        return None
+    matches = []
+    for ps in provider_states:
+        name = str(getattr(ps, "display_name", "") or "").lower()
+        if not name:
+            continue
+        ps_tokens = {
+            tok
+            for tok in name.replace(".", "-").replace("_", "-").split("-")
+            if tok
+            and tok
+            not in {"oci", "gcp", "aws", "azure", "pool", "flex", "hq", "worker"}
+        }
+        if node_tokens & ps_tokens:
+            matches.append(ps)
+    return matches[0] if len(matches) == 1 else None
+
+
 def _annotate_worker_pool_counts(
     manifest_nodes: list[TopologyNode],
     scaling: ClusterScalingSnapshot | None,
@@ -455,11 +500,9 @@ def _annotate_worker_pool_counts(
     if scaling is None or not scaling.pool_states:
         return manifest_nodes
     is_stalled = scaling.scaling_status == "STALLED"
-    pools_by_provider: dict[CspProvider, list[tuple[int, int, int]]] = {}
+    states_by_provider: dict[CspProvider, list[InstancePoolState]] = {}
     for ps in scaling.pool_states.values():
-        pools_by_provider.setdefault(ps.provider, []).append(
-            (ps.current_nodes, ps.desired_nodes, ps.ready_nodes)
-        )
+        states_by_provider.setdefault(ps.provider, []).append(ps)
     pool_nodes_by_provider: dict[CspProvider, int] = {}
     for node in manifest_nodes:
         if node.kind == ComponentKind.WORKER_POOL:
@@ -471,6 +514,15 @@ def _annotate_worker_pool_counts(
         if node.kind == ComponentKind.WORKER_POOL:
             pool_id = str(node.attributes.get("pool_id") or "").strip()
             ps = scaling.pool_states.get(pool_id) if pool_id else None
+            if ps is None:
+                prov_states = states_by_provider.get(node.provider, [])
+                if (
+                    len(prov_states) == 1
+                    and pool_nodes_by_provider.get(node.provider) == 1
+                ):
+                    ps = prov_states[0]
+                else:
+                    ps = _match_pool_state_by_display_name(node, prov_states)
             if ps is not None:
                 suffix = _format_pool_count_suffix(
                     ps.current_nodes,
@@ -481,16 +533,6 @@ def _annotate_worker_pool_counts(
                 node = node.model_copy(
                     update={"label": f"{node.display_label()}\n{suffix}"}
                 )
-            else:
-                counts = pools_by_provider.get(node.provider, [])
-                if len(counts) == 1 and pool_nodes_by_provider.get(node.provider) == 1:
-                    cur, des, ready = counts[0]
-                    suffix = _format_pool_count_suffix(
-                        cur, des, ready, is_stalled=is_stalled
-                    )
-                    node = node.model_copy(
-                        update={"label": f"{node.display_label()}\n{suffix}"}
-                    )
         updated.append(node)
     return updated
 

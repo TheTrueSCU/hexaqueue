@@ -53,6 +53,15 @@ def _resolve_oci_max_pool_size(current_size: int) -> int:
     return max(10, current_size)
 
 
+def _pool_display_name(pool: Any) -> str | None:
+    """Extract a clean string display name from an OCI pool object if present."""
+    raw = getattr(pool, "display_name", None)
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        return stripped or None
+    return None
+
+
 def _is_pool_stopped(pool: Any) -> bool:
     """Return True if an OCI instance pool response has lifecycle_state STOPPED."""
     raw_state = getattr(pool, "lifecycle_state", None)
@@ -372,6 +381,7 @@ class OciInstancePoolAdapter(InstancePoolGovernorPort):
         desired = 0 if stopped else int(pool.size)
         state = InstancePoolState(
             pool_id=pool_id,
+            display_name=_pool_display_name(pool),
             provider=CspProvider.OCI,
             min_nodes=0,
             max_nodes=_resolve_oci_max_pool_size(int(pool.size)),
@@ -431,6 +441,7 @@ class OciInstancePoolAdapter(InstancePoolGovernorPort):
                     results.append(
                         InstancePoolState(
                             pool_id=p.id,
+                            display_name=_pool_display_name(p),
                             provider=CspProvider.OCI,
                             min_nodes=0,
                             max_nodes=_resolve_oci_max_pool_size(int(p.size)),

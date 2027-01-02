@@ -309,6 +309,79 @@ edges: []
     assert "aws-shadow-1" in by_id
 
 
+def test_overlay_matches_multi_pool_by_display_name_without_ocids(
+    tmp_path: Path,
+) -> None:
+    """Multi-pool OCI nodes auto-match InstancePoolState.display_name with zero OCIDs."""
+    from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
+        load_default_topology_manifest,
+    )
+
+    topo_path = tmp_path / "oci-display.yaml"
+    topo_path.write_text(
+        """name: oci-display
+version: "1"
+nodes:
+  - id: oci-controller
+    kind: controller
+    provider: OCI
+    region: us-phoenix-1
+    label: Controller
+    transport: tailscale
+  - id: oci-a1-pool
+    kind: worker_pool
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI A1.Flex Pool
+    machine_type: VM.Standard.A1.Flex
+    transport: private_vcn
+  - id: oci-a4-pool
+    kind: worker_pool
+    provider: OCI
+    region: us-phoenix-1
+    label: OCI A4.Flex Pool
+    machine_type: VM.Standard.A4.Flex
+    transport: private_vcn
+edges: []
+""",
+        encoding="utf-8",
+    )
+    base = load_default_topology_manifest(topo_path)
+    assert base is not None
+
+    merged = build_cluster_topology_manifest(
+        [],
+        scaling=ClusterScalingSnapshot(
+            pool_states={
+                "ocid1.instancepool.oc1.phx.aaaa1": InstancePoolState(
+                    pool_id="ocid1.instancepool.oc1.phx.aaaa1",
+                    display_name="hq-worker-pool-a1",
+                    provider=CspProvider.OCI,
+                    min_nodes=0,
+                    max_nodes=2,
+                    desired_nodes=1,
+                    current_nodes=1,
+                    ready_nodes=1,
+                ),
+                "ocid1.instancepool.oc1.phx.aaaa4": InstancePoolState(
+                    pool_id="ocid1.instancepool.oc1.phx.aaaa4",
+                    display_name="hq-worker-pool-a4",
+                    provider=CspProvider.OCI,
+                    min_nodes=0,
+                    max_nodes=2,
+                    desired_nodes=0,
+                    current_nodes=0,
+                    ready_nodes=0,
+                ),
+            }
+        ),
+        base_manifest=base,
+    )
+    by_id = {n.id: n for n in merged.nodes}
+    assert "[1/1 nodes]" in by_id["oci-a1-pool"].label
+    assert "[0/0 nodes]" in by_id["oci-a4-pool"].label
+
+
 def test_build_cluster_topology_manifest_links_store_to_live_gcp_worker() -> None:
     """Active GCP worker links directly from its image store without idle ghost."""
     catalog = ImagePointerCatalog(

@@ -315,6 +315,7 @@ def render_nodes_section(
     node_table_ref: dict[str, Any] | None = None,
     scaling: ClusterScalingSnapshot | None = None,
     on_reconciled: Any = None,
+    show_csp_details: bool = False,
 ) -> None:
     """Render Active Nodes telemetry table and diagrams-generated topology SVG.
 
@@ -329,6 +330,7 @@ def render_nodes_section(
             flicker-free in-place heartbeat updates.
         scaling: Optional ClusterScalingSnapshot for burst-pool status & topology.
         on_reconciled: Optional callback invoked after manual Reconcile Now action.
+        show_csp_details: When ``True``, reveal raw CSP pool IDs and tags.
     """
     if metrics_history is not None:
         record_node_metrics_samples(metrics_history, nodes)
@@ -347,6 +349,7 @@ def render_nodes_section(
             identity=identity,
             on_reconciled=on_reconciled,
             node_table_ref=node_table_ref,
+            show_csp_details=show_csp_details,
         )
     rows = build_node_rows(
         visible_nodes,

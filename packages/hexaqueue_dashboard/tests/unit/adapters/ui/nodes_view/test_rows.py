@@ -76,3 +76,33 @@ def test_filter_nodes_for_identity_admin_vs_user() -> None:
 
     alice_ids = [n.worker_id for n in filter_nodes_for_identity(nodes, alice_id)]
     assert alice_ids == ["alice-01", "team-ml-01"]
+
+
+def test_build_burst_pool_rows_respects_show_csp_details() -> None:
+    """Pool label shows display_name by default and native OCID/tags when enabled."""
+    from hexaqueue_core.domain.config import CspProvider
+    from hexaqueue_core.domain.pool import ClusterScalingSnapshot, InstancePoolState
+    from hexaqueue_dashboard.adapters.ui.nodes_view.rows import build_burst_pool_rows
+
+    pool_id = "ocid1.instancepool.oc1.phx.aaaaaaaanrsntnef3gyouosagtedgyjj25h6oyr2cmuufzjsw7h3xaiapi5q"
+    scaling = ClusterScalingSnapshot(
+        pool_states={
+            pool_id: InstancePoolState(
+                pool_id=pool_id,
+                display_name="hq-worker-pool-a1",
+                provider=CspProvider.OCI,
+                min_nodes=0,
+                max_nodes=2,
+                desired_nodes=1,
+                current_nodes=1,
+                ready_nodes=1,
+                capability_tags=frozenset({"Oracle-Tags"}),
+            )
+        }
+    )
+    redacted_rows = build_burst_pool_rows(scaling, show_csp_details=False)
+    assert redacted_rows[0]["pool_label"] == "hq-worker-pool-a1"
+
+    native_rows = build_burst_pool_rows(scaling, show_csp_details=True)
+    assert "ocid1.instancepo…xaiapi5q" in str(native_rows[0]["pool_label"])
+    assert "Oracle-Tags" in str(native_rows[0]["pool_label"])
