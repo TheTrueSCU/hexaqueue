@@ -205,16 +205,19 @@ class GitHubRestCallbackAdapter(GitHubCallbackPort):
     ) -> CallbackDeliveryResult:
         """Emit ``POST /repos/{owner}/{repo}/dispatches`` for two-phase CI."""
         corr = record.correlation
+        client_payload: dict[str, Any] = {
+            "hexaqueue_run_id": record.run_id,
+            "gh_run_id": corr.gh_run_id,
+            "head_sha": corr.head_sha,
+            "pr_number": corr.pr_number,
+            "status": record.terminal_status,
+            "summary": record.summary,
+        }
+        if corr.details_url:
+            client_payload["details_url"] = corr.details_url
         payload: dict[str, Any] = {
             "event_type": "hexaqueue-run-completed",
-            "client_payload": {
-                "hexaqueue_run_id": record.run_id,
-                "gh_run_id": corr.gh_run_id,
-                "head_sha": corr.head_sha,
-                "pr_number": corr.pr_number,
-                "status": record.terminal_status,
-                "summary": record.summary,
-            },
+            "client_payload": client_payload,
         }
         owner, repo = _safe_repo_segments(corr.repository)
         return await self._post_or_patch(

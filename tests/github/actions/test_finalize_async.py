@@ -280,3 +280,63 @@ def test_finalize_async_skips_part1_query_when_disabled(tmp_path: Path) -> None:
     assert outputs["failed_jobs"] == "0"
     assert not any("/jobs" in c for c in calls)
     assert any("statuses/" in c and "state=success" in c for c in calls)
+
+
+def test_finalize_async_posts_target_url_and_slice_failure_detail(
+    tmp_path: Path,
+) -> None:
+    """Verify failure description includes first failing slice and target_url."""
+    script = (
+        Path(__file__).resolve().parents[3]
+        / ".github"
+        / "scripts"
+        / "finalize_async.sh"
+    )
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    calls_log = tmp_path / "calls.log"
+    gh_mock = fake_bin / "gh"
+    gh_mock.write_text(
+        f'#!/usr/bin/env bash\necho "$*" >> "{calls_log}"\n',
+        encoding="utf-8",
+    )
+    gh_mock.chmod(0o755)
+    out_file = tmp_path / "out"
+    sum_file = tmp_path / "summary.md"
+    out_file.touch()
+    sum_file.touch()
+    slices = json.dumps(
+        [
+            {"id": "slice-ok", "status": "COMPLETED", "duration_seconds": 10},
+            {
+                "id": "slice-bad",
+                "status": "FAILED",
+                "duration_seconds": 120,
+                "error": "Timeout after 2400s",
+            },
+        ]
+    )
+    env = {
+        "PATH": f"{fake_bin}:/usr/bin:/bin",
+        "GITHUB_REPOSITORY": "TheTrueSCU/hexaqueue",
+        "HEAD_SHA": "abc1234567890",
+        "HQ_RUN_ID": "run-42",
+        "HQ_STATUS": "FAILED",
+        "HQ_SUMMARY": "1/2 slices failed",
+        "HQ_DETAILS_URL": "https://hq.example.com/runs/run-42",
+        "HQ_RESULTS_JSON": slices,
+        "STATUS_CONTEXT": "ci-success",
+        "VERIFY_PART1": "false",
+        "GITHUB_OUTPUT": str(out_file),
+        "GITHUB_STEP_SUMMARY": str(sum_file),
+    }
+    res = subprocess.run(
+        ["bash", str(script)], env=env, check=False, capture_output=True
+    )
+    assert res.returncode == 1
+    calls = calls_log.read_text(encoding="utf-8")
+    assert "target_url=https://hq.example.com/runs/run-42" in calls
+    assert "slice-bad: Timeout after 2400s" in calls
+    summary = sum_file.read_text(encoding="utf-8")
+    assert "1/2 slices failed" in summary
+    assert "https://hq.example.com/runs/run-42" in summary

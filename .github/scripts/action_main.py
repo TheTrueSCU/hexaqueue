@@ -250,6 +250,9 @@ def _run_finalize_role() -> int:
     head_sha = _get_input("head-sha")
     hq_run_id = _get_input("hexaqueue-run-id")
     hq_status = _get_input("hexaqueue-status", "COMPLETED")
+    hq_summary = _get_input("hexaqueue-summary")
+    hq_details_url = _get_input("hexaqueue-details-url")
+    hq_results_json = _get_input("hexaqueue-results-json")
     status_context = _get_input("status-context", "ci-success")
     verify_part1 = _get_input("verify-part1-jobs", "true")
     pr_number = _get_input("pr-number")
@@ -264,6 +267,9 @@ def _run_finalize_role() -> int:
         "HEAD_SHA": head_sha,
         "HQ_RUN_ID": hq_run_id,
         "HQ_STATUS": hq_status,
+        "HQ_SUMMARY": hq_summary,
+        "HQ_DETAILS_URL": hq_details_url,
+        "HQ_RESULTS_JSON": hq_results_json,
         "STATUS_CONTEXT": status_context,
         "VERIFY_PART1": verify_part1,
         "INPUT_PR": pr_number,
@@ -279,7 +285,7 @@ def _run_finalize_role() -> int:
         cmd = [
             "uvx",
             "--from",
-            "hexaqual>=0.14.0",
+            "hexaqual>=0.23.0",
             "hexaqual",
             "gh",
             "ci-duration",
@@ -288,7 +294,13 @@ def _run_finalize_role() -> int:
             "--branch",
             duration_branch,
             "--summary",
+            "--async-status",
+            hq_status,
         ]
+        if hq_summary:
+            cmd.extend(["--async-summary", hq_summary])
+        if hq_results_json:
+            cmd.extend(["--async-results-json", hq_results_json])
         if gh_run_id:
             cmd.extend(["--run-id", gh_run_id])
         if pr_number:

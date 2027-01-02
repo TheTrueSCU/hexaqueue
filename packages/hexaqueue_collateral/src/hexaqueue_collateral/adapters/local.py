@@ -9,7 +9,6 @@ Notes/Architectural Intent:
 
 import hashlib
 import inspect
-import json
 import logging
 import shutil
 from datetime import UTC, datetime, timedelta
@@ -17,6 +16,14 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import uuid4
 
+from hexaqueue_collateral.adapters.cas_files import (
+    atomic_promote_file,
+    coerce_kind_tier_ttl,
+    parse_iso_dt,
+    read_cas_sidecar,
+    sidecar_path,
+    write_cas_sidecar,
+)
 from hexaqueue_collateral.domain.models import IngestionRequest, StagedUploadDescriptor
 from hexaqueue_collateral.ports.service import CollateralServicePort
 from hexaqueue_core.domain.collateral import (
@@ -81,36 +88,10 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
 
     @staticmethod
     def _sidecar_path(active_file: Path) -> Path:
-        """Return the sidecar metadata path for a CAS artifact."""
-        return active_file.with_name(f"{active_file.name}.meta.json")
+        return sidecar_path(active_file)
 
     def _write_cas_sidecar(self, bundle: CollateralBundle) -> None:
-        """Best-effort atomic sidecar write preserving owner, job_id, and timestamps."""
-        if bundle.state != CollateralState.APPROVED or not bundle.active_uri:
-            return
-        active_file = Path(bundle.active_uri)
-        if not active_file.parent.is_dir():
-            return
-        payload = {
-            "id": bundle.id,
-            "job_id": bundle.job_id,
-            "owner": bundle.owner,
-            "filename": bundle.filename,
-            "sha256_checksum": bundle.sha256_checksum,
-            "kind": str(bundle.kind),
-            "tier": str(bundle.tier),
-            "ttl_seconds": bundle.ttl_seconds,
-            "created_at": bundle.created_at.isoformat(),
-            "updated_at": bundle.updated_at.isoformat(),
-            "last_accessed_at": bundle.last_accessed_at.isoformat(),
-        }
-        sidecar = self._sidecar_path(active_file)
-        tmp_path = sidecar.with_suffix(".json.tmp")
-        try:
-            tmp_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-            tmp_path.replace(sidecar)
-        except OSError:
-            tmp_path.unlink(missing_ok=True)
+        write_cas_sidecar(bundle)
 
     def _build_bundle_from_disk(self, active_file: Path, sha: str) -> CollateralBundle:
         """Build a CollateralBundle from sidecar metadata or file mtime fallback."""
@@ -183,27 +164,10 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
 
     @staticmethod
     def _parse_iso_dt(raw: Any, fallback: datetime) -> datetime:
-        """Parse an ISO-8601 timestamp string or datetime into UTC."""
-        if isinstance(raw, datetime):
-            return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
-        if isinstance(raw, str) and raw.strip():
-            try:
-                parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
-                return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-            except ValueError:
-                return fallback
-        return fallback
+        return parse_iso_dt(raw, fallback)
 
     def _read_cas_sidecar(self, active_file: Path) -> dict[str, Any]:
-        """Load sidecar metadata dict if present and valid JSON."""
-        sidecar = self._sidecar_path(active_file)
-        if not sidecar.is_file():
-            return {}
-        try:
-            loaded = json.loads(sidecar.read_text(encoding="utf-8"))
-            return loaded if isinstance(loaded, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return read_cas_sidecar(active_file)
 
     async def _delete_remote_object(self, bundle: CollateralBundle) -> None:
         """Best-effort delete of the promoted CAS object from remote storage."""
@@ -225,20 +189,7 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
     def _coerce_kind_tier_ttl(
         meta: dict[str, Any],
     ) -> tuple[CollateralKind, CollateralTier, int | None]:
-        """Parse optional kind, tier, and positive TTL fields from sidecar metadata."""
-        kind_raw = meta.get("kind")
-        tier_raw = meta.get("tier")
-        try:
-            kind = CollateralKind(kind_raw) if kind_raw else CollateralKind.BUNDLE
-        except ValueError:
-            kind = CollateralKind.BUNDLE
-        try:
-            tier = CollateralTier(tier_raw) if tier_raw else CollateralTier.TEMPORARY
-        except ValueError:
-            tier = CollateralTier.TEMPORARY
-        ttl_raw = meta.get("ttl_seconds")
-        ttl_seconds = int(ttl_raw) if isinstance(ttl_raw, int) and ttl_raw > 0 else None
-        return kind, tier, ttl_seconds
+        return coerce_kind_tier_ttl(meta)
 
     def _build_remote_bundle(
         self,
@@ -548,9 +499,8 @@ class LocalCollateralServiceAdapter(CollateralServicePort):
         if next_state == CollateralState.APPROVED:
             # Promote to CAS active storage: active/<sha256>/<filename>
             active_target_dir = self._active_dir / bundle.sha256_checksum
-            active_target_dir.mkdir(exist_ok=True)
             active_path = active_target_dir / bundle.filename
-            shutil.copy2(staged_path, active_path)
+            atomic_promote_file(staged_path, active_path)
             if self._storage_port:
                 await self._upload_promoted_cas_object(bundle, active_path)
 

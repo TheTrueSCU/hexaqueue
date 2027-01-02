@@ -27,6 +27,18 @@ inputs:
     description: "Terminal Hexaqueue run status (COMPLETED, FAILED, CANCELLED)"
     required: false
     default: ${{ github.event.client_payload.status || 'COMPLETED' }}
+  hexaqueue-summary:
+    description: "Optional human-readable completion summary from repository_dispatch payload"
+    required: false
+    default: ${{ github.event.client_payload.summary || '' }}
+  hexaqueue-details-url:
+    description: "Optional dashboard/run URL attached as Commit Status target_url"
+    required: false
+    default: ${{ github.event.client_payload.details_url || '' }}
+  hexaqueue-results-json:
+    description: "Optional JSON array of per-slice async/cluster results from repository_dispatch payload"
+    required: false
+    default: ${{ github.event.client_payload.results_json || '' }}
   status-context:
     description: "Commit Status context name required by branch protection"
     required: false
@@ -80,6 +92,9 @@ runs:
         HEAD_SHA: ${{ inputs.head-sha }}
         HQ_RUN_ID: ${{ inputs.hexaqueue-run-id }}
         HQ_STATUS: ${{ inputs.hexaqueue-status }}
+        HQ_SUMMARY: ${{ inputs.hexaqueue-summary }}
+        HQ_DETAILS_URL: ${{ inputs.hexaqueue-details-url }}
+        HQ_RESULTS_JSON: ${{ inputs.hexaqueue-results-json }}
         STATUS_CONTEXT: ${{ inputs.status-context }}
         VERIFY_PART1: ${{ inputs.verify-part1-jobs }}
         INPUT_PR: ${{ inputs.pr-number }}
@@ -110,6 +125,9 @@ runs:
         INPUT_PR: ${{ inputs.pr-number }}
         DURATION_WORKFLOW: ${{ inputs.duration-workflow }}
         DURATION_BRANCH: ${{ inputs.duration-branch }}
+        HQ_STATUS: ${{ inputs.hexaqueue-status }}
+        HQ_SUMMARY: ${{ inputs.hexaqueue-summary }}
+        HQ_RESULTS_JSON: ${{ inputs.hexaqueue-results-json }}
       run: |
         PR_NUMBER="${INPUT_PR:-}"
         if [ -z "$PR_NUMBER" ] && [ -n "$GH_RUN_ID" ]; then
@@ -126,4 +144,11 @@ runs:
         if [ -n "$GH_RUN_ID" ]; then
           RUN_ARGS=(--run-id "$GH_RUN_ID")
         fi
-        uvx --from "hexaqual>=0.14.0" hexaqual gh ci-duration --workflow "$DURATION_WORKFLOW" --branch "$DURATION_BRANCH" --summary "${RUN_ARGS[@]}" "${PR_ARGS[@]}" || true
+        ASYNC_ARGS=(--async-status "$HQ_STATUS")
+        if [ -n "${HQ_SUMMARY:-}" ]; then
+          ASYNC_ARGS+=(--async-summary "$HQ_SUMMARY")
+        fi
+        if [ -n "${HQ_RESULTS_JSON:-}" ]; then
+          ASYNC_ARGS+=(--async-results-json "$HQ_RESULTS_JSON")
+        fi
+        uvx --from "hexaqual>=0.23.0" hexaqual gh ci-duration --workflow "$DURATION_WORKFLOW" --branch "$DURATION_BRANCH" --summary "${ASYNC_ARGS[@]}" "${RUN_ARGS[@]}" "${PR_ARGS[@]}" || true

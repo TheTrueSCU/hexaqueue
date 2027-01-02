@@ -67,6 +67,18 @@ inputs:
     description: "Terminal Hexaqueue run status (COMPLETED, FAILED, CANCELLED; used when role=finalize)"
     required: false
     default: ${{ github.event.client_payload.status || 'COMPLETED' }}
+  hexaqueue-summary:
+    description: "Optional human-readable completion summary from repository_dispatch payload (used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.summary || '' }}
+  hexaqueue-details-url:
+    description: "Optional dashboard/run URL attached as Commit Status target_url (used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.details_url || '' }}
+  hexaqueue-results-json:
+    description: "Optional JSON array of per-slice async/cluster results from repository_dispatch payload (used when role=finalize)"
+    required: false
+    default: ${{ github.event.client_payload.results_json || '' }}
   status-context:
     description: "Commit Status context name required by branch protection (used when role=finalize)"
     required: false
