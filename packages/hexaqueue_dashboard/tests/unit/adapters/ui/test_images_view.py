@@ -169,3 +169,32 @@ def test_render_images_section_shows_accessible_admin_actions() -> None:
         c[1] for c in calls if c[0] == "button.props" and "aria-label" in str(c[1])
     ]
     assert len(aria_props) == 2
+
+
+def test_build_and_render_images_redacts_when_csp_details_hidden() -> None:
+    """When show_csp_details=False, raw image IDs, CSP names, and regions are masked."""
+    records = _sample_records()
+    rows = build_image_rows(
+        records,
+        active_image_id="hq-worker-old",
+        previous_image_id="hq-worker-prev",
+        show_csp_details=False,
+    )
+    assert rows[0]["image_id"] == "image-amd64-1"
+    assert rows[0]["csp_region"] == "cloud / redacted"
+    assert "GCP" not in rows[0]["csp_region"]
+    assert "us-west4" not in rows[0]["csp_region"]
+
+    ui, calls = _fake_ui()
+    render_images_section(
+        ui,
+        records,
+        active_image_id="hq-worker-old",
+        previous_image_id="hq-worker-prev",
+        is_admin=False,
+        show_csp_details=False,
+    )
+    labels = [c[1][0] for c in calls if c[0] == "label"]
+    assert any(
+        "Active: redacted | Previous (rollback): redacted" in lbl for lbl in labels
+    )

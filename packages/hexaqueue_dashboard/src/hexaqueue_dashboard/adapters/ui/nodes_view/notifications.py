@@ -467,6 +467,22 @@ def _render_notifications_button(
     )
 
 
+def _format_pool_heading(
+    pool_rows: list[dict[str, object]],
+    scaling: ClusterScalingSnapshot,
+    *,
+    show_csp_details: bool,
+) -> str:
+    """Format the burst-pool status card heading respecting ``show_csp_details``."""
+    if len(pool_rows) > 1:
+        return f"Burst Pools ({len(pool_rows)} configured)"
+    if pool_rows:
+        return f"Burst Pool: {pool_rows[0]['pool_label']}"
+    if show_csp_details:
+        return f"Burst Pool: {scaling.pool_id or 'default'}"
+    return "Burst Pool"
+
+
 def render_burst_pool_status_bar(
     scaling: ClusterScalingSnapshot | None,
     *,
@@ -519,10 +535,8 @@ def render_burst_pool_status_bar(
     retry_after = float(str(circuit.get("retry_after_seconds") or 0.0))
     trip_count = int(str(circuit.get("trip_count") or 0))
     trip_reason = circuit.get("reason")
-    pool_heading = (
-        f"Burst Pools ({len(pool_rows)} configured)"
-        if len(pool_rows) > 1
-        else f"Burst Pool: {scaling.pool_id or 'default'}"
+    pool_heading = _format_pool_heading(
+        pool_rows, scaling, show_csp_details=show_csp_details
     )
 
     with ui.card().classes("w-full bg-slate-900 border border-slate-700 p-3 mt-2"):
@@ -560,7 +574,7 @@ def render_burst_pool_status_bar(
                 ("Provisioned", current),
                 ("Ready", ready),
                 ("Budget Cap", budget_cap),
-                ("CSP State", csp_state),
+                ("CSP State" if show_csp_details else "Pool State", csp_state),
                 ("Strategy", scaling.budget_strategy or "default"),
             ],
             extra_classes="mt-1",

@@ -441,6 +441,7 @@ async def _render_cluster_body_content(
             active_image_id=active_id,
             previous_image_id=prev_id,
             is_admin=is_admin_view,
+            show_csp_details=ui_state.show_csp_details,
         )
         return
 

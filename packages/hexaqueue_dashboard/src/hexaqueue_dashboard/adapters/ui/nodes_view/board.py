@@ -260,9 +260,12 @@ def _render_topology_diagram(
     nodes: list[NodeTelemetryPulse],
     jobs: list[JobSpec] | None,
     scaling: ClusterScalingSnapshot | None,
+    *,
+    show_csp_details: bool = False,
 ) -> None:
     """Render the admin-only Cluster Topology SVG diagram."""
     from hexaqueue_core.adapters.topology import render_topology_diagram
+    from hexaqueue_core.domain.topology import redact_topology_manifest
     from hexaqueue_dashboard.adapters.ui.nodes_view.manifest import (
         build_cluster_topology_manifest,
         load_default_image_catalog,
@@ -280,6 +283,8 @@ def _render_topology_diagram(
             image_catalog=image_catalog,
             base_manifest=base_manifest,
         )
+        if not show_csp_details:
+            merged = redact_topology_manifest(merged, allow_csp_details=False)
         svg_markup = render_topology_diagram(merged, outformat="svg")
         if isinstance(svg_markup, bytes):
             svg_markup = svg_markup.decode("utf-8", errors="replace")
@@ -380,7 +385,9 @@ def render_nodes_section(
         )
 
     if show_topology:
-        _render_topology_diagram(nodes, jobs, scaling)
+        _render_topology_diagram(
+            nodes, jobs, scaling, show_csp_details=show_csp_details
+        )
     _render_live_node_metrics(visible_nodes, metrics_history)
     _render_infra_logs_panel(pipeline=pipeline, identity=identity)
 
@@ -498,12 +505,18 @@ def _render_active_nodes_table(
     table.on("launch_bastion", _on_launch_bastion)
 
 
-def _format_infra_logs_plain_text(result: InfraLogQueryResult) -> str:
+def _format_infra_logs_plain_text(
+    result: InfraLogQueryResult,
+    *,
+    show_csp_details: bool = True,
+) -> str:
     """Format InfraLogQueryResult entries as safe plain-text lines."""
     if not result.enabled:
         return result.status_message or "Infrastructure log search is disabled."
     if not result.entries:
-        return f"No infrastructure log entries found ({result.provider})."
+        if show_csp_details:
+            return f"No infrastructure log entries found ({result.provider})."
+        return "No infrastructure log entries found."
     lines: list[str] = []
     for entry in result.entries:
         ts = entry.timestamp.isoformat()
