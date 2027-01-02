@@ -23,7 +23,7 @@ from hexastack_auth.domain.exceptions import AuthError
 from hexastack_auth.domain.models import Identity
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from hexaqueue_core.domain.rbac import AuthzContext, CliSessionRecord
+from hexaqueue_core.domain.rbac import AuditLogEntry, AuthzContext, CliSessionRecord
 from hexaqueue_server.ports.rbac import RbacPolicyPort
 
 SESSION_COOKIE_NAME = "hxq_session"
@@ -141,12 +141,15 @@ def _record_cli_session(
     now = datetime.now(UTC)
     now_iso = now.isoformat()
     client_host = request.client.host if request.client is not None else "unknown"
+    session_id = uuid4().hex
+    device_label = payload.device_label.strip()
+    os_name = (payload.os_name or "unknown").strip() or "unknown"
     store.create_cli_session(
         CliSessionRecord(
-            session_id=uuid4().hex,
+            session_id=session_id,
             principal_id=principal_id,
-            device_label=payload.device_label.strip(),
-            os_name=(payload.os_name or "unknown").strip() or "unknown",
+            device_label=device_label,
+            os_name=os_name,
             client_ip=client_host,
             jti=jti,
             status="active",
@@ -155,6 +158,21 @@ def _record_cli_session(
             expires_at=(now + timedelta(seconds=3600)).isoformat(),
         )
     )
+    record_fn = getattr(store, "record_audit_event", None)
+    if callable(record_fn):
+        record_fn(
+            AuditLogEntry(
+                event_id=f"aud-{uuid4().hex[:12]}",
+                timestamp=now_iso,
+                actor_id=principal_id,
+                action="cli_session.create",
+                resource_type="cli_session",
+                resource_id=session_id,
+                outcome="allow",
+                reason=f"Created CLI/workstation session '{device_label}'",
+                metadata={"device_label": device_label, "os_name": os_name},
+            )
+        )
 
 
 def create_server_auth_router() -> APIRouter:
