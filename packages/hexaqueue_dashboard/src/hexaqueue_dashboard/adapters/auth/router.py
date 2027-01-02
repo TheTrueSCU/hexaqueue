@@ -1,3 +1,4 @@
+# hexaqual: max-lines=900
 """FastAPI auth router, API token management, audit log, and CLI session routes."""
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ from hexaqueue_core.domain.rbac import (
     AuthzContext,
     CliSessionRecord,
     Permission,
+)
+from hexaqueue_dashboard.adapters.auth.audit import (
+    record_rbac_audit as _record_rbac_audit,
 )
 from hexaqueue_dashboard.adapters.auth.manager import (
     SESSION_COOKIE_NAME,
@@ -265,7 +269,7 @@ def create_auth_router(
     )
     def upsert_principal(
         payload: PrincipalUpsertRequest,
-        _identity: Annotated[Identity, Depends(require_roles("admin"))],
+        identity: Annotated[Identity, Depends(require_roles("admin"))],
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
     ) -> PrincipalSummaryResponse:
         principal = RbacPrincipal(
@@ -276,6 +280,19 @@ def create_auth_router(
             is_active=payload.is_active,
         )
         manager.rbac_store.upsert_principal(principal)
+        _record_rbac_audit(
+            manager,
+            actor_id=identity.user_id,
+            action="rbac.principal.upsert",
+            resource_type="principal",
+            resource_id=principal.principal_id,
+            reason=f"Updated RBAC principal '{principal.principal_id}'",
+            metadata={
+                "roles": sorted(principal.roles),
+                "permissions": sorted(principal.permissions),
+                "is_active": principal.is_active,
+            },
+        )
         return PrincipalSummaryResponse(
             principal_id=principal.principal_id,
             roles=sorted(principal.roles),
@@ -289,10 +306,19 @@ def create_auth_router(
     )
     def delete_principal(
         principal_id: str,
-        _identity: Annotated[Identity, Depends(require_roles("admin"))],
+        identity: Annotated[Identity, Depends(require_roles("admin"))],
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
     ) -> dict[str, Any]:
         deleted = manager.rbac_store.delete_principal(principal_id)
+        if deleted:
+            _record_rbac_audit(
+                manager,
+                actor_id=identity.user_id,
+                action="rbac.principal.delete",
+                resource_type="principal",
+                resource_id=principal_id,
+                reason=f"Deleted RBAC principal '{principal_id}'",
+            )
         return {"deleted": deleted, "principal_id": principal_id}
 
     def _require_authenticated(
@@ -308,6 +334,19 @@ def create_auth_router(
             )
         return manager.verify_token(token)
 
+    _register_external_identity_routes(router, _require_authenticated, providers)
+    _register_token_and_audit_routes(router, _require_authenticated)
+    _register_cli_session_routes(router, _require_authenticated)
+    return router
+
+
+def _register_external_identity_routes(
+    router: APIRouter,
+    require_authenticated: Callable[[Request, DashboardAuthManager], Identity],
+    providers: dict[str, Callable[[], ExternalIdentityProviderPort]],
+) -> None:
+    """Register external identity listing, linking, and unlinking routes."""
+
     @router.get(
         "/me/external-identities",
         response_model=list[ExternalIdentityResponse],
@@ -317,7 +356,7 @@ def create_auth_router(
         request: Request,
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
     ) -> list[ExternalIdentityResponse]:
-        identity = _require_authenticated(request, manager)
+        identity = require_authenticated(request, manager)
         return [
             ExternalIdentityResponse(
                 provider=link.provider,
@@ -337,11 +376,22 @@ def create_auth_router(
         request: Request,
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
     ) -> dict[str, Any]:
-        identity = _require_authenticated(request, manager)
+        identity = require_authenticated(request, manager)
+        norm = provider.strip().lower()
         removed = manager.rbac_store.unlink_external_identity(
             identity.user_id, provider
         )
-        return {"unlinked": removed, "provider": provider.strip().lower()}
+        if removed:
+            _record_rbac_audit(
+                manager,
+                actor_id=identity.user_id,
+                action="external_identity.unlink",
+                resource_type="external_identity",
+                resource_id=f"{norm}:{identity.user_id}",
+                reason=f"Unlinked external identity provider '{norm}'",
+                metadata={"provider": norm},
+            )
+        return {"unlinked": removed, "provider": norm}
 
     def _resolve_provider(provider: str) -> ExternalIdentityProviderPort:
         norm = provider.strip().lower()
@@ -363,7 +413,7 @@ def create_auth_router(
         request: Request,
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
     ) -> DeviceFlowStartResult:
-        _require_authenticated(request, manager)
+        require_authenticated(request, manager)
         client = _resolve_provider(provider)
         if not client.is_configured:
             raise HTTPException(
@@ -388,7 +438,7 @@ def create_auth_router(
         request: Request,
         manager: Annotated[DashboardAuthManager, Depends(get_auth_manager)],
     ) -> dict[str, Any]:
-        identity = _require_authenticated(request, manager)
+        identity = require_authenticated(request, manager)
         client = _resolve_provider(provider)
         result = client.poll_and_fetch_user(payload.device_code)
         if result.status != "linked" or result.user is None:
@@ -410,6 +460,19 @@ def create_auth_router(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=str(exc),
             ) from exc
+        _record_rbac_audit(
+            manager,
+            actor_id=identity.user_id,
+            action="external_identity.link",
+            resource_type="external_identity",
+            resource_id=f"{link.provider}:{link.external_id}",
+            reason=f"Linked {link.provider} account '@{link.external_login}'",
+            metadata={
+                "provider": link.provider,
+                "external_id": link.external_id,
+                "external_login": link.external_login,
+            },
+        )
         return {
             "status": "linked",
             "provider": link.provider,
@@ -417,10 +480,6 @@ def create_auth_router(
             "external_login": link.external_login,
             "linked_at": link.linked_at,
         }
-
-    _register_token_and_audit_routes(router, _require_authenticated)
-    _register_cli_session_routes(router, _require_authenticated)
-    return router
 
 
 def _record_cli_login_session(
@@ -439,11 +498,13 @@ def _record_cli_login_session(
         fwd or (request.client.host if request.client is not None else "") or "unknown"
     )
     os_label = (payload.os_name or "").strip()[:128] or "unknown"
+    session_id = f"sess-{uuid4().hex[:12]}"
+    device_label = payload.device_label.strip()[:256]
     manager.rbac_store.create_cli_session(
         CliSessionRecord(
-            session_id=f"sess-{uuid4().hex[:12]}",
+            session_id=session_id,
             principal_id=identity.user_id,
-            device_label=payload.device_label.strip()[:256],
+            device_label=device_label,
             os_name=os_label,
             client_ip=client_ip[:64],
             jti=jti,
@@ -452,6 +513,15 @@ def _record_cli_login_session(
             expires_at=(now + timedelta(hours=1)).isoformat(),
             last_seen_at=now.isoformat(),
         )
+    )
+    _record_rbac_audit(
+        manager,
+        actor_id=identity.user_id,
+        action="cli_session.create",
+        resource_type="cli_session",
+        resource_id=session_id,
+        reason=f"Created CLI/workstation session '{device_label}'",
+        metadata={"device_label": device_label, "os_name": os_label},
     )
 
 
@@ -608,9 +678,21 @@ def _register_token_and_audit_routes(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Cannot revoke another principal's API token.",
                 )
-        revoked = manager.rbac_store.revoke_api_token(
-            token_id, datetime.now(UTC).isoformat()
-        )
+        revoked_at = datetime.now(UTC).isoformat()
+        revoked = manager.rbac_store.revoke_api_token(token_id, revoked_at)
+        if revoked:
+            manager.rbac_store.record_audit_event(
+                AuditLogEntry(
+                    event_id=f"aud-{uuid4().hex[:12]}",
+                    timestamp=revoked_at,
+                    actor_id=identity.user_id,
+                    action=Permission.RBAC_TOKENS_OWN,
+                    resource_type="api_token",
+                    resource_id=token_id,
+                    outcome="allow",
+                    reason=f"Revoked API token '{token_id}'",
+                )
+            )
         return {"revoked": revoked, "token_id": token_id}
 
     @router.get(
@@ -697,6 +779,15 @@ def _register_cli_session_routes(
         suspended = manager.rbac_store.suspend_cli_session(
             session_id, _session_owner_filter(identity)
         )
+        if suspended:
+            _record_rbac_audit(
+                manager,
+                actor_id=identity.user_id,
+                action="cli_session.suspend",
+                resource_type="cli_session",
+                resource_id=session_id,
+                reason=f"Suspended CLI/workstation session '{session_id}'",
+            )
         return {"suspended": suspended, "session_id": session_id}
 
     @router.post(
@@ -712,6 +803,15 @@ def _register_cli_session_routes(
         resumed = manager.rbac_store.resume_cli_session(
             session_id, _session_owner_filter(identity)
         )
+        if resumed:
+            _record_rbac_audit(
+                manager,
+                actor_id=identity.user_id,
+                action="cli_session.resume",
+                resource_type="cli_session",
+                resource_id=session_id,
+                reason=f"Resumed CLI/workstation session '{session_id}'",
+            )
         return {"resumed": resumed, "session_id": session_id}
 
     @router.post(
@@ -727,6 +827,15 @@ def _register_cli_session_routes(
         revoked = manager.rbac_store.revoke_cli_session(
             session_id, _session_owner_filter(identity), datetime.now(UTC).isoformat()
         )
+        if revoked:
+            _record_rbac_audit(
+                manager,
+                actor_id=identity.user_id,
+                action="cli_session.revoke",
+                resource_type="cli_session",
+                resource_id=session_id,
+                reason=f"Revoked CLI/workstation session '{session_id}'",
+            )
         return {"revoked": revoked, "session_id": session_id}
 
     @router.post(
@@ -741,6 +850,16 @@ def _register_cli_session_routes(
         count = manager.rbac_store.revoke_all_cli_sessions(
             identity.user_id, datetime.now(UTC).isoformat()
         )
+        if count > 0:
+            _record_rbac_audit(
+                manager,
+                actor_id=identity.user_id,
+                action="cli_session.revoke_all",
+                resource_type="cli_session",
+                resource_id=identity.user_id,
+                reason=f"Revoked {count} CLI/workstation session(s)",
+                metadata={"revoked_count": count},
+            )
         return {"revoked_count": count}
 
 

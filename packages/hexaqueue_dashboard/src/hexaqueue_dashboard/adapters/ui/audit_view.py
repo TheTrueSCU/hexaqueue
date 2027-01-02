@@ -11,8 +11,10 @@ Notes/Architectural Intent:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
+from hexaqueue_core.domain.rbac import AuditLogEntry
 from hexaqueue_core.domain.security import BoundaryAuditRecord
 
 AUDIT_TABLE_COLUMNS: tuple[dict[str, Any], ...] = (
@@ -72,8 +74,61 @@ __all__ = [
     "build_audit_rows",
     "filter_audit_records",
     "format_residency_provenance_rows",
+    "load_dashboard_audit_records",
+    "rbac_entry_to_boundary_record",
     "render_audit_trail_section",
 ]
+
+
+def rbac_entry_to_boundary_record(entry: AuditLogEntry) -> BoundaryAuditRecord:
+    """Project an RBAC ``AuditLogEntry`` into a ``BoundaryAuditRecord`` row.
+
+    Args:
+        entry: Structured RBAC audit ledger record.
+
+    Returns:
+        Normalized ``BoundaryAuditRecord`` for unified dashboard display.
+    """
+    try:
+        ts = datetime.fromisoformat(entry.timestamp.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=UTC)
+    except ValueError:
+        ts = datetime.now(UTC)
+    verdict = "ALLOWED" if entry.outcome == "allow" else "DENIED"
+    return BoundaryAuditRecord(
+        audit_id=entry.event_id,
+        timestamp_utc=ts,
+        action=entry.action,
+        authorization_verdict=verdict,
+        caller_spiffe_id=entry.actor_id,
+        target_boundary=f"rbac:{entry.resource_type}",
+        target_resource_id=entry.resource_id,
+        status_code=200 if entry.outcome == "allow" else 403,
+    )
+
+
+def load_dashboard_audit_records(
+    auth_manager: Any | None,
+    *,
+    limit: int = 200,
+) -> list[BoundaryAuditRecord]:
+    """Load persisted RBAC audit entries from ``auth_manager.rbac_store``.
+
+    Args:
+        auth_manager: Optional ``DashboardAuthManager`` exposing ``rbac_store``.
+        limit: Maximum number of audit entries to retrieve.
+
+    Returns:
+        List of ``BoundaryAuditRecord`` rows ordered newest-first, or ``[]``
+        when no backing store is available.
+    """
+    store = getattr(auth_manager, "rbac_store", None)
+    list_fn = getattr(store, "list_audit_events", None)
+    if not callable(list_fn):
+        return []
+    entries = list_fn(limit=limit)
+    return [rbac_entry_to_boundary_record(entry) for entry in entries]
 
 
 def filter_audit_records(

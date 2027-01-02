@@ -8,7 +8,9 @@ Notes/Architectural Intent:
 """
 
 import os
+from datetime import UTC, datetime
 from typing import Annotated, Any
+from uuid import uuid4
 
 from fastapi import (
     APIRouter,
@@ -30,8 +32,51 @@ from hexaqueue_core.domain.lease import (
     TrustTier,
     WorkerRegistration,
 )
+from hexaqueue_core.domain.rbac import AuditLogEntry
+from hexaqueue_core.domain.security import BoundaryAuditRecord
 from hexaqueue_core.ports.logging import LogChunk
 from hexaqueue_server.domain.lease_coordinator import SliceLeaseCoordinator
+
+
+async def _record_worker_lifecycle_audit(
+    request: Request,
+    *,
+    action: str,
+    worker_id: str,
+    actor_id: str,
+    reason: str,
+    boundary_suffix: str,
+    metadata: dict[str, object] | None = None,
+) -> None:
+    """Persist worker join/leave events to ``audit_logger`` and ``rbac_store``."""
+    audit_logger = getattr(request.app.state, "audit_logger", None)
+    if audit_logger is not None:
+        await audit_logger.log_access(
+            BoundaryAuditRecord(
+                action=action,
+                authorization_verdict="ALLOWED",
+                caller_spiffe_id=actor_id,
+                target_boundary=f"rest:post:/v1/worker/{boundary_suffix}",
+                target_resource_id=worker_id,
+                status_code=200,
+            )
+        )
+    rbac_store = getattr(request.app.state, "rbac_store", None)
+    record_fn = getattr(rbac_store, "record_audit_event", None)
+    if callable(record_fn):
+        record_fn(
+            AuditLogEntry(
+                event_id=f"aud-{uuid4().hex[:12]}",
+                timestamp=datetime.now(UTC).isoformat(),
+                actor_id=actor_id,
+                action=action,
+                resource_type="worker",
+                resource_id=worker_id,
+                outcome="allow",
+                reason=reason,
+                metadata=metadata or {},
+            )
+        )
 
 
 def get_lease_coordinator(request: Request) -> SliceLeaseCoordinator:
@@ -270,6 +315,20 @@ def create_worker_pool_router(
             authorization=authorization,
         )
         await coord.register_worker(effective_reg)
+        await _record_worker_lifecycle_audit(
+            request,
+            action="worker.join",
+            worker_id=effective_reg.worker_id,
+            actor_id=effective_reg.owner_id or effective_reg.worker_id,
+            reason=f"Worker '{effective_reg.worker_id}' joined ({effective_reg.trust_tier})",
+            boundary_suffix="register",
+            metadata={
+                "trust_tier": str(effective_reg.trust_tier),
+                "owner_id": effective_reg.owner_id or "",
+                "pool": effective_reg.labels.get("pool", ""),
+                "admin": is_verified_admin,
+            },
+        )
         if effective_reg.trust_tier in (TrustTier.TEAM, TrustTier.SHARED):
             get_logger(__name__).info(
                 f"audit.worker.register worker_id={effective_reg.worker_id} "
@@ -290,9 +349,19 @@ def create_worker_pool_router(
     )
     async def deregister_worker(
         worker_id: str,
+        request: Request,
         coord: Annotated[SliceLeaseCoordinator, Depends(_get_coord)],
     ) -> dict[str, str]:
         removed = await coord.deregister_worker(worker_id)
+        if removed:
+            await _record_worker_lifecycle_audit(
+                request,
+                action="worker.leave",
+                worker_id=worker_id,
+                actor_id=worker_id,
+                reason=f"Worker '{worker_id}' gracefully deregistered",
+                boundary_suffix=f"{worker_id}/deregister",
+            )
         return {
             "status": "deregistered" if removed else "not_found",
             "worker_id": worker_id,

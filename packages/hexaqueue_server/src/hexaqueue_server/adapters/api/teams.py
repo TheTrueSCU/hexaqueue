@@ -9,11 +9,17 @@ Notes/Architectural Intent:
 
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, cast
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from hexaqueue_core.domain.rbac import AuthzContext, TeamMembership, TeamSpec
+from hexaqueue_core.domain.rbac import (
+    AuditLogEntry,
+    AuthzContext,
+    TeamMembership,
+    TeamSpec,
+)
 from hexaqueue_server.adapters.api.auth import get_authz_context
 
 
@@ -73,6 +79,35 @@ def _require_admin_or_operator(ctx: AuthzContext) -> None:
         )
 
 
+def _record_team_audit(
+    store: Any,
+    ctx: AuthzContext,
+    *,
+    action: str,
+    resource_type: str,
+    resource_id: str,
+    reason: str,
+    metadata: dict[str, object] | None = None,
+) -> None:
+    """Record a team or membership mutation when the backing store supports auditing."""
+    record_fn = getattr(store, "record_audit_event", None)
+    if not callable(record_fn):
+        return
+    record_fn(
+        AuditLogEntry(
+            event_id=f"aud-{uuid4().hex[:12]}",
+            timestamp=datetime.now(UTC).isoformat(),
+            actor_id=ctx.principal_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            outcome="allow",
+            reason=reason,
+            metadata=metadata or {},
+        )
+    )
+
+
 def create_teams_router() -> APIRouter:
     """Construct APIRouter for ``/teams`` endpoints."""
     router = APIRouter(prefix="/teams", tags=["teams"])
@@ -108,6 +143,15 @@ def create_teams_router() -> APIRouter:
             created_at=datetime.now(UTC).isoformat(),
         )
         store.create_team(spec)
+        _record_team_audit(
+            store,
+            ctx,
+            action="team.create",
+            resource_type="team",
+            resource_id=spec.team_id,
+            reason=f"Created team '{spec.name}'",
+            metadata={"team_id": spec.team_id, "name": spec.name},
+        )
         return spec
 
     @router.get(
@@ -152,6 +196,15 @@ def create_teams_router() -> APIRouter:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Team '{team_id}' not found.",
             )
+        _record_team_audit(
+            store,
+            ctx,
+            action="team.delete",
+            resource_type="team",
+            resource_id=team_id,
+            reason=f"Deleted team '{team_id}'",
+            metadata={"team_id": team_id},
+        )
         return {"team_id": team_id, "deleted": True}
 
     @router.put(
@@ -185,6 +238,19 @@ def create_teams_router() -> APIRouter:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=str(exc),
             ) from exc
+        _record_team_audit(
+            store,
+            ctx,
+            action="team.member.upsert",
+            resource_type="team_member",
+            resource_id=f"{team_id}:{principal_id}",
+            reason=f"Set role '{body.role}' for '{principal_id}' in team '{team_id}'",
+            metadata={
+                "team_id": team_id,
+                "principal_id": principal_id,
+                "role": str(body.role),
+            },
+        )
         return membership
 
     @router.delete(
@@ -209,6 +275,15 @@ def create_teams_router() -> APIRouter:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Member '{principal_id}' not found in team '{team_id}'.",
             )
+        _record_team_audit(
+            store,
+            ctx,
+            action="team.member.remove",
+            resource_type="team_member",
+            resource_id=f"{team_id}:{principal_id}",
+            reason=f"Removed '{principal_id}' from team '{team_id}'",
+            metadata={"team_id": team_id, "principal_id": principal_id},
+        )
         return {"team_id": team_id, "principal_id": principal_id, "removed": True}
 
     return router

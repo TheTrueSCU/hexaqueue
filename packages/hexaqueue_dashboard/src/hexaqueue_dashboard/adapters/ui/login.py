@@ -20,6 +20,7 @@ from pydantic import SecretStr
 from hexaqueue_core.domain.rbac import AuthzContext, Permission
 from hexaqueue_core.domain.telemetry import NodeTelemetryPulse
 from hexaqueue_dashboard.adapters.auth import DashboardAuthManager
+from hexaqueue_dashboard.adapters.auth.audit import record_rbac_audit
 from hexaqueue_dashboard.adapters.github_device_flow import GitHubDeviceFlowClient
 from hexaqueue_dashboard.adapters.ui.status import render_live_status_widget
 from hexaqueue_dashboard.adapters.ui.workstations_view import (
@@ -319,7 +320,19 @@ def open_profile_dialog(
         status_label = ui.label("").classes("text-xs text-grey-4")
 
         def _unlink_github() -> None:
-            auth_manager.rbac_store.unlink_external_identity(identity.user_id, "github")
+            removed = auth_manager.rbac_store.unlink_external_identity(
+                identity.user_id, "github"
+            )
+            if removed:
+                record_rbac_audit(
+                    auth_manager,
+                    actor_id=identity.user_id,
+                    action="external_identity.unlink",
+                    resource_type="external_identity",
+                    resource_id=f"github:{identity.user_id}",
+                    reason="Unlinked GitHub identity from profile dialog",
+                    metadata={"provider": "github"},
+                )
             ui.notify("GitHub account unlinked.", type="info")
             dialog.close()
 
@@ -364,6 +377,19 @@ def open_profile_dialog(
             except ValueError as exc:
                 status_label.text = str(exc)
                 return
+            record_rbac_audit(
+                auth_manager,
+                actor_id=identity.user_id,
+                action="external_identity.link",
+                resource_type="external_identity",
+                resource_id=f"{gh_client.provider_name}:{result.user.external_id}",
+                reason=f"Linked {gh_client.provider_name} account '@{result.user.external_login}'",
+                metadata={
+                    "provider": gh_client.provider_name,
+                    "external_id": result.user.external_id,
+                    "external_login": result.user.external_login,
+                },
+            )
             ui.notify(f"Linked GitHub @{result.user.external_login}.", type="positive")
             dialog.close()
 

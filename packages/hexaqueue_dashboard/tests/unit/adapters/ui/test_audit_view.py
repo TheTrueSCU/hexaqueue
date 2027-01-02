@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
+from hexaqueue_core.domain.rbac import AuditLogEntry
 from hexaqueue_core.domain.security import BoundaryAuditRecord
 from hexaqueue_dashboard.adapters.ui.audit_view import (
     build_audit_rows,
     filter_audit_records,
     format_residency_provenance_rows,
+    load_dashboard_audit_records,
+    rbac_entry_to_boundary_record,
     render_audit_trail_section,
 )
 
@@ -155,3 +159,42 @@ def test_render_audit_trail_section_populated_and_empty() -> None:
     render_audit_trail_section(empty_ui, [])
     labels = [e.kwargs.get("text", "") for e in empty_ui.elements if e.kind == "label"]
     assert any("No audit events" in text for text in labels)
+
+
+def test_rbac_entry_to_boundary_record_and_loader() -> None:
+    """Verify RBAC audit entries map cleanly into BoundaryAuditRecord rows."""
+    allow_entry = AuditLogEntry(
+        event_id="evt-1",
+        timestamp="2026-12-28T12:00:00Z",
+        actor_id="alice",
+        action="rbac.tokens.own",
+        resource_type="api_token",
+        resource_id="tok-123",
+        outcome="allow",
+    )
+    deny_entry = AuditLogEntry(
+        event_id="evt-2",
+        timestamp="not-a-timestamp",
+        actor_id="bob",
+        action="audit.read",
+        resource_type="audit_log",
+        resource_id="all",
+        outcome="deny",
+    )
+
+    mapped_allow = rbac_entry_to_boundary_record(allow_entry)
+    assert mapped_allow.authorization_verdict == "ALLOWED"
+    assert mapped_allow.status_code == 200
+    assert mapped_allow.target_boundary == "rbac:api_token"
+    assert mapped_allow.caller_spiffe_id == "alice"
+
+    mapped_deny = rbac_entry_to_boundary_record(deny_entry)
+    assert mapped_deny.authorization_verdict == "DENIED"
+    assert mapped_deny.status_code == 403
+
+    assert load_dashboard_audit_records(None) == []
+    fake_store = SimpleNamespace(
+        list_audit_events=lambda limit=200: [allow_entry, deny_entry]
+    )
+    loaded = load_dashboard_audit_records(SimpleNamespace(rbac_store=fake_store))
+    assert [r.audit_id for r in loaded] == ["evt-1", "evt-2"]
