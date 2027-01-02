@@ -286,9 +286,6 @@ def test_finalize_async_posts_target_url_and_slice_failure_detail(
     tmp_path: Path,
 ) -> None:
     """Verify failure description includes first failing slice and target_url."""
-    import json
-    import subprocess
-
     script = (
         Path(__file__).resolve().parents[3]
         / ".github"

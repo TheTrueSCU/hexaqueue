@@ -163,8 +163,6 @@ echo "==> Resolved commit SHA: ${RESOLVED_SHA}"
 
 echo "==> Syncing worker environment via uv..."
 /usr/local/bin/uv sync --locked --package hexaqueue-worker
-# TODO(hexaqueue#509): remove once TheTrueSCU/hexastack#391 lazy-loads hexastack_core.testing.
-/usr/local/bin/uv pip install --python "${HEXAQUEUE_DIR}/.venv/bin/python" pytest
 
 # 5. Install disabled hexaqueue-worker.service unit file (boot script supplies worker.env)
 echo "==> Installing disabled hexaqueue-worker.service unit file..."

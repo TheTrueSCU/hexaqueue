@@ -73,8 +73,6 @@ if [ "$GOLDEN_IMAGE" = "false" ] || [ "$${HEXAQUEUE_REFRESH_ON_BOOT:-false}" = "
   cd /opt/hexaqueue
   git fetch --depth 1 origin main && git reset --hard origin/main
   /usr/local/bin/uv sync --locked --package hexaqueue-worker
-  # TODO(hexaqueue#509): remove once TheTrueSCU/hexastack#391 lazy-loads hexastack_core.testing.
-  /usr/local/bin/uv pip install --python /opt/hexaqueue/.venv/bin/python pytest
 fi
 
 # Boot-time step 1: join cross-cloud Tailscale mesh with ephemeral single-use key.
