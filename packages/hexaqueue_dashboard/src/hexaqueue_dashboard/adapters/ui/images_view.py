@@ -156,6 +156,7 @@ def build_image_rows(
     *,
     active_image_id: str | None = None,
     previous_image_id: str | None = None,
+    show_csp_details: bool = True,
 ) -> list[dict[str, Any]]:
     """Convert ``WorkerImageRecord`` items into NiceGUI table row dicts.
 
@@ -163,21 +164,31 @@ def build_image_rows(
         records: Sequence of golden image metadata records.
         active_image_id: Authoritative active pinned image ID.
         previous_image_id: Authoritative previous rollback image ID.
+        show_csp_details: When ``False``, redact raw image IDs, CSP provider
+            names, and regions.
 
     Returns:
         List of row dictionaries aligned with ``IMAGE_TABLE_COLUMNS``.
     """
     rows: list[dict[str, Any]] = []
-    for rec in records:
+    for idx, rec in enumerate(records):
         effective = resolve_effective_image_state(
             rec,
             active_image_id=active_image_id,
             previous_image_id=previous_image_id,
         )
+        display_id = (
+            rec.image_id if show_csp_details else f"image-{rec.arch.value}-{idx + 1}"
+        )
+        display_csp_region = (
+            f"{rec.csp.value} / {rec.region}"
+            if show_csp_details
+            else "cloud / redacted"
+        )
         rows.append(
             {
-                "image_id": rec.image_id,
-                "csp_region": f"{rec.csp.value} / {rec.region}",
+                "image_id": display_id,
+                "csp_region": display_csp_region,
                 "arch": rec.arch.value,
                 "state": effective,
                 "state_color": IMAGE_STATE_BADGE_COLORS.get(effective, "grey"),
@@ -200,6 +211,7 @@ def render_images_section(
     active_image_id: str | None = None,
     previous_image_id: str | None = None,
     is_admin: bool = False,
+    show_csp_details: bool = True,
     on_promote: Callable[[str], Any] | None = None,
     on_rollback: Callable[[], Any] | None = None,
 ) -> None:
@@ -211,6 +223,8 @@ def render_images_section(
         active_image_id: Authoritative active pinned image ID.
         previous_image_id: Authoritative previous rollback image ID.
         is_admin: When ``True``, renders Promote and Rollback action controls.
+        show_csp_details: When ``False``, redact raw image IDs, CSP names,
+            and regions.
         on_promote: Optional callback invoked with ``image_id`` on Promote.
         on_rollback: Optional callback invoked on Rollback.
     """
@@ -218,14 +232,24 @@ def render_images_section(
         records,
         active_image_id=active_image_id,
         previous_image_id=previous_image_id,
+        show_csp_details=show_csp_details,
+    )
+    active_label = (
+        (active_image_id or "none")
+        if show_csp_details
+        else ("redacted" if active_image_id else "none")
+    )
+    prev_label = (
+        (previous_image_id or "none")
+        if show_csp_details
+        else ("redacted" if previous_image_id else "none")
     )
     with ui_module.column().classes("w-full gap-3"):
         ui_module.label("Worker Golden Images").classes("text-lg font-semibold").props(
             "role=heading aria-level=2"
         )
         ui_module.label(
-            f"Active: {active_image_id or 'none'} | "
-            f"Previous (rollback): {previous_image_id or 'none'}"
+            f"Active: {active_label} | Previous (rollback): {prev_label}"
         ).classes("text-sm")
         ui_module.table(
             columns=list(IMAGE_TABLE_COLUMNS),
