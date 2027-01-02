@@ -1,0 +1,68 @@
+name: Examples Smoke
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "examples/**"
+      - "docs/tutorials/**"
+      - "packages/hexaqueue_core/**"
+      - ".github/workflows/examples_smoke.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "examples/**"
+      - "docs/tutorials/**"
+      - "packages/hexaqueue_core/**"
+      - ".github/workflows/examples_smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: examples-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  examples:
+    name: Run Example Unit Suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --locked --all-packages --all-extras --all-groups
+
+      - name: Test data-pipeline example
+        env:
+          PYTHONPATH: examples/data-pipeline/src
+        run: uv run pytest -q --no-header -o addopts="" examples/data-pipeline/tests/unit
+
+      - name: Test monte-carlo example
+        env:
+          PYTHONPATH: examples/monte-carlo/src
+        run: uv run pytest -q --no-header -o addopts="" examples/monte-carlo/tests/unit
+
+      - name: Test monopoly example
+        env:
+          PYTHONPATH: examples/monopoly/src
+        run: uv run pytest -q --no-header -o addopts="" examples/monopoly/tests/unit
