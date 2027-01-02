@@ -183,8 +183,8 @@ async def test_close_server_resources_handles_sync_and_async_closers() -> None:
     audit_logger = MagicMock()
 
     di = create_container()
-    di.add_instance(SchedulerStoragePort, scheduler_storage)
-    di.add_instance(ClusterSettingsPort, settings_port)
+    di.add_instance(scheduler_storage, SchedulerStoragePort)
+    di.add_instance(settings_port, ClusterSettingsPort)
 
     fastapi_app = FastAPI()
     fastapi_app.state.audit_logger = audit_logger
