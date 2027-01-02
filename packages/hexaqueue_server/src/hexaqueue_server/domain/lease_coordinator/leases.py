@@ -715,6 +715,7 @@ class _LeaseExecutionMixin(_CoordinatorBase):
         """
         reclaimed: list[str] = []
         reclaimed_job_ids: list[str] = []
+        reclaimed_tasks: list[SliceTaskDescriptor] = []
         async with self._condition:
             now = datetime.now(UTC)
             expired_ids = [
@@ -726,6 +727,7 @@ class _LeaseExecutionMixin(_CoordinatorBase):
                 lease = self._active_leases.pop(l_id)
                 self._sync_worker_idle_state(lease.worker_id, now)
                 reclaimed.append(l_id)
+                reclaimed_tasks.append(lease.task)
                 if lease.task.task_type == "job":
                     reclaimed_job_ids.append(lease.task.slice_id)
                 # Re-enqueue at the front of the queue
@@ -737,6 +739,9 @@ class _LeaseExecutionMixin(_CoordinatorBase):
             for l_id in reclaimed:
                 with contextlib.suppress(Exception):
                     await self._lease_store.delete_active_lease(l_id)
+            for task in reclaimed_tasks:
+                with contextlib.suppress(Exception):
+                    await self._lease_store.save_pending_task(task)
 
         if reclaimed_job_ids and self._controller is not None:
             mark_pending = getattr(self._controller, "mark_job_pending", None)
@@ -749,11 +754,14 @@ class _LeaseExecutionMixin(_CoordinatorBase):
                         )
 
         if reclaimed:
+            sample = ", ".join(reclaimed[:20])
+            if len(reclaimed) > 20:
+                sample = f"{sample} ... and {len(reclaimed) - 20} more"
             self._emit_alert(
                 NotificationAlertCategory.OPS_CRITICAL,
                 "leases-reclaimed",
                 f"[Hexaqueue] {len(reclaimed)} Expired Lease(s) Reclaimed",
-                f"Reclaimed expired leases: {', '.join(reclaimed)}",
+                f"Reclaimed expired leases: {sample}",
                 priority=NotificationPriority.HIGH,
                 tags=["leases", "workers", "hexaqueue"],
             )

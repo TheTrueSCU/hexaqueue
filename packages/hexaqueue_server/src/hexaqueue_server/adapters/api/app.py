@@ -466,6 +466,32 @@ async def _hydrate_lease_coordinator(di: ContainerPort) -> None:
         await hydrate_fn()
 
 
+async def _close_server_resources(
+    fastapi_app: FastAPI,
+    di: ContainerPort,
+    coordinator: Any,
+) -> None:
+    """Close storage engines and durable loggers during graceful shutdown."""
+    scheduler_storage = (
+        di.resolve(SchedulerStoragePort) if SchedulerStoragePort in di else None
+    )
+    if scheduler_storage is not None:
+        await scheduler_storage.close()
+    settings_port = (
+        di.resolve(ClusterSettingsPort) if ClusterSettingsPort in di else None
+    )
+    for resource in (
+        getattr(coordinator, "_lease_store", None),
+        settings_port,
+        getattr(fastapi_app.state, "audit_logger", None),
+    ):
+        close_fn: Any = getattr(resource, "close", None)
+        if callable(close_fn):
+            result = close_fn()
+            if inspect.isawaitable(result):
+                await result
+
+
 def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
     """Attach startup hydration and graceful shutdown storage flush to app."""
     original_lifespan = app.router.lifespan_context
@@ -513,13 +539,7 @@ def _attach_server_lifespan(app: FastAPI, di: ContainerPort) -> None:
                         await shutdown_fn()
                     elif hasattr(coordinator, "stop_reconciler"):
                         await coordinator.stop_reconciler()
-                scheduler_storage = (
-                    di.resolve(SchedulerStoragePort)
-                    if SchedulerStoragePort in di
-                    else None
-                )
-                if scheduler_storage is not None:
-                    await scheduler_storage.close()
+                await _close_server_resources(fastapi_app, di, coordinator)
 
     app.router.lifespan_context = _server_lifespan
 

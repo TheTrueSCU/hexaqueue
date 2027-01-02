@@ -258,6 +258,10 @@ class DatabaseBoundaryAuditLoggerAdapter(BoundaryAuditLoggerPort):
             actor=actor,
         )
 
+    def close(self) -> None:
+        """Dispose the underlying SQLAlchemy engine and connection pool."""
+        self._engine.dispose()
+
 
 def create_boundary_audit_logger(
     *,

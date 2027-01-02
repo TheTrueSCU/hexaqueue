@@ -281,7 +281,14 @@ class _CoordinatorBase:
         except ValueError:
             stale_ttl = 3600.0
         now = datetime.now(UTC)
-        leased_worker_ids = {lease.worker_id for lease in leases}
+        live_leases: list[SliceLease] = []
+        expired_lease_ids: list[str] = []
+        for lease in leases:
+            if lease.expires_at > now:
+                live_leases.append(lease)
+            else:
+                expired_lease_ids.append(lease.lease_id)
+        leased_worker_ids = {lease.worker_id for lease in live_leases}
         active_workers: list[tuple[WorkerRegistration, datetime]] = []
         pruned_worker_ids: list[str] = []
         for reg, last_seen in workers:
@@ -298,7 +305,7 @@ class _CoordinatorBase:
             for reg, last_seen in active_workers:
                 self._registered_workers[reg.worker_id] = reg
                 self._worker_last_seen[reg.worker_id] = last_seen
-            for lease in leases:
+            for lease in live_leases:
                 self._active_leases[lease.lease_id] = lease
             existing_slice_ids = {t.slice_id for t in self._pending_tasks}
             for task in tasks:
@@ -312,9 +319,12 @@ class _CoordinatorBase:
         for worker_id in pruned_worker_ids:
             with contextlib.suppress(Exception):
                 await self._lease_store.delete_worker(worker_id)
+        for lease_id in expired_lease_ids:
+            with contextlib.suppress(Exception):
+                await self._lease_store.delete_active_lease(lease_id)
         return {
             "workers": len(active_workers),
-            "active_leases": len(leases),
+            "active_leases": len(live_leases),
             "pending_tasks": len(tasks),
         }
 
