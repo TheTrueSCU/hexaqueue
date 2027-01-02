@@ -92,9 +92,30 @@ final_state="success"
 status_desc="CI + Hexaqueue (${HQ_STATUS})"
 if [ "$failed_jobs" -gt 0 ] || { [ "${HQ_STATUS:-}" != "COMPLETED" ] && [ "${HQ_STATUS:-}" != "SUCCEEDED" ]; }; then
   final_state="failure"
+  fail_detail=""
+  if [ -n "${HQ_RESULTS_JSON:-}" ] && command -v jq >/dev/null 2>&1; then
+    fail_detail=$(printf '%s' "$HQ_RESULTS_JSON" | jq -r '
+      if type == "array" then
+        (map(select((.status // "" | ascii_upcase) | IN("FAILED","FAILURE","ERROR","TIMED_OUT","CANCELLED","CANCELED"))) | first)
+        | if . == null then "" else ((.id // .slice_id // "slice") + (if (.error // "") != "" then ": " + .error else "" end)) end
+      else "" end
+    ' 2>/dev/null || true)
+  fi
+  if [ -z "$fail_detail" ] && [ -n "${HQ_SUMMARY:-}" ]; then
+    fail_detail="$HQ_SUMMARY"
+  fi
+  if [ -n "$fail_detail" ]; then
+    status_desc="CI + Hexaqueue (${HQ_STATUS}) - ${fail_detail}"
+  fi
 elif [ "$timed_out" = "true" ] && [ "${in_progress_jobs:-0}" -gt 0 ]; then
   final_state="pending"
   status_desc="Timed out waiting for ${in_progress_jobs} sibling job(s) in run ${GH_RUN_ID}"
+fi
+status_desc="${status_desc:0:140}"
+
+target_url="${HQ_DETAILS_URL:-}"
+if [ -z "$target_url" ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
+  target_url="${GITHUB_SERVER_URL:-https://github.com}/${REPO}/actions/runs/${GITHUB_RUN_ID}"
 fi
 
 echo "final_state=${final_state}" >> "$GITHUB_OUTPUT"
@@ -103,16 +124,28 @@ echo "failed_jobs=${failed_jobs}" >> "$GITHUB_OUTPUT"
 echo "failed-jobs=${failed_jobs}" >> "$GITHUB_OUTPUT"
 echo "timed_out=${timed_out}" >> "$GITHUB_OUTPUT"
 
-gh api "repos/${REPO}/statuses/${HEAD_SHA}" \
-  -f state="$final_state" \
-  -f context="$STATUS_CONTEXT" \
+status_args=(
+  "repos/${REPO}/statuses/${HEAD_SHA}"
+  -f state="$final_state"
+  -f context="$STATUS_CONTEXT"
   -f description="$status_desc"
+)
+if [ -n "$target_url" ]; then
+  status_args+=(-f target_url="$target_url")
+fi
+gh api "${status_args[@]}"
 
 {
   echo "### Async CI Finalization (ADR-009)"
   echo ""
   echo "- **CI Run**: \`${GH_RUN_ID:-n/a}\` (failed jobs: \`${failed_jobs}\`, in-progress: \`${in_progress_jobs}\`, timed out: \`${timed_out}\`)"
   echo "- **Hexaqueue Run**: \`${HQ_RUN_ID:-n/a}\` (\`${HQ_STATUS}\`)"
+  if [ -n "${HQ_SUMMARY:-}" ]; then
+    echo "- **Summary**: ${HQ_SUMMARY}"
+  fi
+  if [ -n "$target_url" ]; then
+    echo "- **Details**: ${target_url}"
+  fi
   echo "- **Status Context**: \`${STATUS_CONTEXT}\` → \`${final_state}\` (${status_desc})"
 } >> "$GITHUB_STEP_SUMMARY"
 
