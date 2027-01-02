@@ -104,3 +104,59 @@ async def test_aws_asg_not_found() -> None:
     adapter = AwsAutoScalingGroupAdapter()
     with pytest.raises(HexaqueueError, match="not found"):
         await adapter.get_pool_state("nonexistent")
+    with pytest.raises(HexaqueueError, match="not found"):
+        await adapter.scale_pool(
+            PoolScaleRequest(pool_id="nonexistent", target_nodes=1, reason="test")
+        )
+
+
+def test_aws_asg_from_credentials_variants() -> None:
+    """Verify from_credentials configures profile, access key, and IAM role clients."""
+    from unittest.mock import patch
+
+    from hexaqueue_core.domain.credentials import AwsCredentialsConfig
+
+    fake_boto = MagicMock()
+    with patch(
+        "hexaqueue_server.adapters.cloud.aws.optional_dependency",
+        return_value=fake_boto,
+    ):
+        prof_creds = AwsCredentialsConfig(profile="hq-dev", region="us-west-2")
+        AwsAutoScalingGroupAdapter.from_credentials(prof_creds)
+        fake_boto.Session.assert_called_once_with(profile_name="hq-dev")
+
+        key_creds = AwsCredentialsConfig(
+            access_key_id="AKIA123",
+            secret_access_key="SECRET",
+            session_token="TOK",
+            region="us-east-1",
+        )
+        AwsAutoScalingGroupAdapter.from_credentials(key_creds)
+        kwargs = fake_boto.client.call_args.kwargs
+        assert kwargs["aws_access_key_id"] == "AKIA123"
+        assert kwargs["aws_session_token"] == "TOK"
+
+        iam_creds = AwsCredentialsConfig(use_iam_role=True, region="eu-west-1")
+        AwsAutoScalingGroupAdapter.from_credentials(iam_creds)
+        assert fake_boto.client.call_args.kwargs["region_name"] == "eu-west-1"
+
+
+@pytest.mark.asyncio
+async def test_aws_asg_boto_error_wrapping() -> None:
+    """Verify empty responses and SDK exceptions raise HexaqueueError."""
+    mock_boto = MagicMock()
+    mock_boto.describe_auto_scaling_groups.return_value = {"AutoScalingGroups": []}
+    adapter = AwsAutoScalingGroupAdapter(boto_client=mock_boto)
+
+    with pytest.raises(HexaqueueError, match="not found"):
+        await adapter.get_pool_state("asg-missing")
+
+    mock_boto.describe_auto_scaling_groups.side_effect = RuntimeError("throttled")
+    with pytest.raises(HexaqueueError, match="Failed to describe AWS ASG"):
+        await adapter.get_pool_state("asg-err")
+    with pytest.raises(HexaqueueError, match="Failed to list AWS ASGs"):
+        await adapter.list_pools()
+    with pytest.raises(HexaqueueError, match="Failed to scale AWS ASG"):
+        await adapter.scale_pool(
+            PoolScaleRequest(pool_id="asg-err", target_nodes=2, reason="burst")
+        )
